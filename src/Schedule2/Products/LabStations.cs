@@ -10,23 +10,22 @@ using S1API.Products;
 using Schedule2.Assets;
 using Schedule2.Clinic;
 using Schedule2.Core.Clinic;
+using Schedule2.Core.Lab;
 using UnityEngine;
 
 namespace Schedule2.Products
 {
     internal static class LabStations
     {
-        internal const string BlotterStation = "schedule2:blotter_station";
-        internal const string PillPress = "schedule2:pill_press";
+        internal const string BlotterStation = LabRecipe.BlotterStation;
+        internal const string PillPress = LabRecipe.PillPress;
 
         private static readonly Log Logger = new Log("Schedule2.Lab");
         private static readonly Dictionary<int, InstalledStation> Stations = new();
         private static readonly Station[] Definitions =
         {
-            new(BlotterStation, "Blotter Station", "blotter_station", 2400,
-                LabProducts.Cartridge, "Blotter Cartridge", LabProducts.Lsd, 3, 120, "Print"),
-            new(PillPress, "Pill Press", "pill_press", 1800,
-                LabProducts.Mdma, "Unpressed MDMA", LabProducts.Ecstasy, 3, 60, "Press")
+            new(BlotterStation, "Blotter Station", "blotter_station", 2400),
+            new(PillPress, "Pill Press", "pill_press", 1800)
         };
 
         internal static void Initialize()
@@ -52,8 +51,10 @@ namespace Schedule2.Products
                     if (model == null || icon == null)
                         throw new InvalidOperationException("The authored model or icon is missing.");
                     string description = station.Id == PillPress
-                        ? "Press Unpressed MDMA into Ecstasy or reform a stack of mixed pills. Runs for 1 hour."
-                        : $"Load one {station.InputName} to make {station.Yield} units. Runs for {ClinicMemory.FormatRemaining(station.Minutes)}.";
+                        ? $"Select MDMA for Ecstasy, Pulse Base for 2C-B ({LabProducts.RequiredRank(LabRecipe.TwoCb)}), " +
+                          "or a pill mix to repress the stack. Runs for 1 hour."
+                        : $"Load one Blotter Cartridge to print {LabRecipe.Lsd.Yield} LSD blotters. " +
+                          $"Runs for {ClinicMemory.FormatRemaining(LabRecipe.Lsd.Minutes)}.";
                     var item = FurnitureCreator.CreateBuilder()
                         .WithBasicInfo(station.Id, station.Name, description)
                         .WithModel(model).WithFootprint(3, 2).WithBuildSound(S1API.Items.Buildable.BuildSoundType.Metal)
@@ -81,7 +82,7 @@ namespace Schedule2.Products
             var installed = new InstalledStation(target, buildable, station);
             installed.Prompt = InteractionPrompt.CreateBuilder(target)
                 .WithMessage($"Use {station.Name}").WithRange(2f).WithPriority(2)
-                .OnHovered(() => Refresh(installed)).OnInteractionStarted(() => Operate(installed)).Build();
+                .OnHovered(() => Refresh(installed)).OnInteractionStarted(() => Interact(installed, execute: true)).Build();
             Stations[instanceId] = installed;
         }
 
@@ -90,110 +91,126 @@ namespace Schedule2.Products
             float now = Time.unscaledTime;
             if (now < installed.MessageUntil || now < installed.NextRefresh) return;
             installed.NextRefresh = now + .25f;
-            Station station = installed.Station;
-            var batches = LabSaveData.Batches;
-            string? key = batches == null ? null : FindBatchKey(installed, batches);
-            string label;
-            if (key == null)
-            {
-                label = station.Id != PillPress ? $"{station.Action} · Load {station.InputName}" :
-                    FindPressInput() is { } input ? $"Repress {input.Quantity} × {input.ProductName}" : "Press · Load MDMA or a pill mix";
-            }
-            else
-            {
-                var batch = batches![key];
-                int remaining = batch.ReadyAt - ClinicModule.Now;
-                label = remaining > 0
-                    ? $"{station.Name} · {ClinicMemory.FormatRemaining(remaining)} left"
-                    : $"Collect {OutputCount(station, batch)} × {OutputName(station, batch)}";
-            }
-            installed.Show(label);
+            Interact(installed, execute: false);
         }
 
-        private static void Operate(InstalledStation installed)
+        // Re-evaluate the hovered action at interaction time, before changing inventory.
+        private static void Interact(InstalledStation installed, bool execute)
         {
             if (!GameBridge.IsHost)
             {
-                installed.Show("Ask the host to operate this station.", temporary: true);
+                installed.Show("Ask the host to operate this station.", blocked: true);
                 return;
             }
 
-            var batches = LabSaveData.Batches;
-            string? id = installed.Id;
-            if (batches == null || id == null) return;
+            if (LabSaveData.Batches is not { } batches || installed.Id is not { } id)
+            {
+                installed.Show("Station loading…", blocked: true);
+                return;
+            }
             Station station = installed.Station;
+            int rank = ClinicModule.Rank;
+            if (station.Id == BlotterStation && Locked(installed, LabRecipe.Lsd, rank)) return;
+            int now = ClinicModule.Now;
             string? batchKey = FindBatchKey(installed, batches);
-            if (batchKey != null)
+            var input = batchKey == null ? FindInput(station, now) : null;
+            if (batchKey == null && input == null)
             {
-                var batch = batches[batchKey];
-                if (batch.ReadyAt > ClinicModule.Now) return;
-                ItemDefinition? product = batch.UnpressedId == null ? ItemManager.GetDefinition(station.Output) :
-                    LabSaveData.Unpressed?.TryGetValue(batch.UnpressedId, out var descriptor) == true
-                        ? BatchProducts.Create(descriptor) : null;
-                if (product == null)
-                {
-                    installed.Show("This batch is unavailable. Reload the save to try again.", temporary: true);
-                    return;
-                }
-                int count = OutputCount(station, batch);
-                if (!GameBridge.TryGive(product, count))
-                {
-                    installed.Show("Make room in your inventory.", temporary: true);
-                    return;
-                }
-                batches.Remove(batchKey);
-                if (product is CustomProductDefinition custom) custom.Discover();
-                installed.Show($"Collected {count} × {product.Name}", temporary: true);
+                installed.Show(station.Id == PillPress ? "Select MDMA, Pulse Base or a pill mix" :
+                    "Bring a Blotter Cartridge from Oscar’s warehouse.", blocked: true);
                 return;
             }
 
-            var ready = new LabSaveData.Batch { StationId = station.Id, ReadyAt = ClinicModule.Now + station.Minutes };
-            if (station.Id == PillPress && FindPressInput() is { } input)
+            var batch = batchKey != null ? batches[batchKey] : input!.Value.Batch;
+            var recipe = batch.Recipe();
+            BatchProducts.BatchDescriptor? mix = null;
+            if (batch.UnpressedId != null)
+                LabSaveData.Unpressed?.TryGetValue(batch.UnpressedId, out mix);
+            if (batch.StationId != station.Id || (recipe == null && mix == null))
             {
-                if (!GameBridge.TryTakeCarried(input.Slot, input.Id, input.Quantity)) return;
-                ready.UnpressedId = input.Id;
-                ready.Quantity = input.Quantity;
-            }
-            else if (!GameBridge.TryTakeOne(station.Input))
-            {
-                installed.Show(station.Id == PillPress ? "Bring cooked MDMA or an unpressed mix from a Mixing Station." :
-                    $"Requires {station.InputName}. Oscar sells it at the warehouse.", temporary: true);
+                installed.Show("This batch is unavailable. Reload the save to try again.", blocked: true);
                 return;
             }
-            batches[id] = ready;
-            installed.MessageUntil = 0;
-            installed.NextRefresh = 0;
-            Refresh(installed);
+            var required = mix == null ? recipe : LabRecipe.Restriction(mix.Composition);
+            if (required != null && Locked(installed, required, rank)) return;
+
+            int quantity = batch.OutputCount();
+            string output = $"{quantity} × {mix?.Name ?? recipe!.Name}";
+            if (input is { } load)
+            {
+                if (!execute)
+                {
+                    installed.Show(recipe == null ? $"Repress {output}" : $"Load 1 {recipe.InputName} for {output}");
+                    return;
+                }
+                if (recipe != null && ItemManager.GetDefinition(recipe.Output) is not CustomProductDefinition)
+                {
+                    installed.Show($"{recipe.Name} is unavailable. Reload the save to try again.", temporary: true);
+                    return;
+                }
+                if (!GameBridge.TryTakeCarried(load.Slot, load.Id, mix == null ? 1 : batch.Quantity)) return;
+                batches[id] = batch;
+            }
+
+            int remaining = batch.ReadyAt - now;
+            if (remaining > 0)
+            {
+                installed.Show($"{output} · {ClinicMemory.FormatRemaining(remaining)} left", status: true);
+                return;
+            }
+            if (!execute)
+            {
+                installed.Show($"Collect {output}");
+                return;
+            }
+            ItemDefinition? product = mix == null ? ItemManager.GetDefinition(recipe!.Output) : BatchProducts.Create(mix);
+            if (product == null)
+            {
+                installed.Show("This batch is unavailable. Reload the save to try again.", temporary: true);
+                return;
+            }
+            if (!GameBridge.TryGive(product, quantity))
+            {
+                installed.Show("Make room in your inventory.", temporary: true);
+                return;
+            }
+            batches.Remove(batchKey ?? id);
+            if (product is CustomProductDefinition custom) custom.Discover();
+            installed.Show($"Collected {output}", temporary: true);
         }
 
-        private static (object Slot, string Id, int Quantity, string ProductName)? FindPressInput()
+        private static bool Locked(InstalledStation installed, LabRecipe recipe, int rank)
         {
-            if (LabSaveData.Unpressed is not { Count: > 0 } mixtures) return null;
+            if (recipe.Available(rank)) return false;
+            installed.Show($"{recipe.Name} requires {LabProducts.RequiredRank(recipe)}", blocked: true);
+            return true;
+        }
+
+        private static (object Slot, string Id, LabBatch Batch)? FindInput(Station station, int now)
+        {
             var inventory = GameBridge.NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory");
             var equipped = inventory == null ? null : GameBridge.GetMember(inventory, "EquippedItem");
             string? selected = equipped == null ? null : GameBridge.GetMember(equipped, "ID") as string;
-            if (selected == LabProducts.Mdma) return null;
 
-            (object Slot, string Id, int Quantity, string ProductName)? first = null;
+            // Keep the old fallback order (mix, then MDMA). An explicit choice
+            // always wins, including a locked recipe, so we never debit a substitute.
+            (object Slot, string Id, LabBatch Batch)? first = null;
             foreach (var (slot, id) in GameBridge.CarriedItems())
             {
-                if (!mixtures.TryGetValue(id, out var data) || GameBridge.GetMember(slot, "Quantity") is not int count || count < 1)
-                    continue;
-                var input = (slot, id, count, data.Name);
-                if (id == selected) return input;
-                first ??= input;
+                var batch = LabRecipe.ForInput(station.Id, id)?.Start(now);
+                if (station.Id == PillPress && LabSaveData.Unpressed?.ContainsKey(id) == true &&
+                    GameBridge.GetMember(slot, "Quantity") is int count && count > 0)
+                    batch = LabBatch.Repress(id, count, now);
+                if (batch == null) continue;
+                if (id == selected) return (slot, id, batch);
+                if (first == null || first.Value.Id == LabRecipe.PulseBase ||
+                    first.Value.Id == LabProducts.Mdma && batch.UnpressedId != null)
+                    first = (slot, id, batch);
             }
             return first;
         }
 
-        private static int OutputCount(Station station, LabSaveData.Batch batch) =>
-            batch.UnpressedId != null ? batch.Quantity : station.Yield;
-
-        private static string OutputName(Station station, LabSaveData.Batch batch) =>
-            batch.UnpressedId == null ? ItemManager.GetDefinition(station.Output)?.Name ?? station.Name :
-                LabSaveData.Unpressed?.TryGetValue(batch.UnpressedId, out var data) == true ? data.Name : "Pressed pills";
-
-        private static string? FindBatchKey(InstalledStation installed, Dictionary<string, LabSaveData.Batch> batches)
+        private static string? FindBatchKey(InstalledStation installed, Dictionary<string, LabBatch> batches)
         {
             if (installed.Id is not { } id) return null;
             if (batches.ContainsKey(id)) return id;
@@ -213,31 +230,18 @@ namespace Schedule2.Products
 
         private sealed class Station
         {
-            internal Station(string id, string name, string asset, int price, string input, string inputName,
-                string output, int yield, int minutes, string action)
+            internal Station(string id, string name, string asset, int price)
             {
                 Id = id;
                 Name = name;
                 Asset = asset;
                 Price = price;
-                Input = input;
-                InputName = inputName;
-                Output = output;
-                Yield = yield;
-                Minutes = minutes;
-                Action = action;
             }
 
             internal string Id { get; }
             internal string Name { get; }
             internal string Asset { get; }
             internal int Price { get; }
-            internal string Input { get; }
-            internal string InputName { get; }
-            internal string Output { get; }
-            internal int Yield { get; }
-            internal int Minutes { get; }
-            internal string Action { get; }
         }
 
         private sealed class InstalledStation
@@ -266,8 +270,11 @@ namespace Schedule2.Products
                 }
             }
 
-            internal void Show(string message, bool temporary = false)
+            internal void Show(string message, bool temporary = false, bool blocked = false, bool status = false)
             {
+                var state = blocked ? InteractionPromptState.Invalid :
+                    status || temporary ? InteractionPromptState.Label : InteractionPromptState.Default;
+                if (Prompt?.State != state) Prompt?.SetState(state);
                 if (_message != message) Prompt?.SetMessage(message);
                 _message = message;
                 if (temporary) MessageUntil = Time.unscaledTime + 2.5f;

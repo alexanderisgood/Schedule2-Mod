@@ -15,12 +15,14 @@ namespace Schedule2.Products
             LabProducts.Register();
             if (LabSaveData.Unpressed is { } entries) PillBatches.Restore(entries);
             LabStations.Register();
+            LabProducts.ApplyRanks();
         }
 
         public void OnLoadComplete()
         {
             OnPreLoad();
             LabProducts.StockWarehouse();
+            LabProducts.RegisterUnlocks();
         }
 
         public void OnPreSceneChange()

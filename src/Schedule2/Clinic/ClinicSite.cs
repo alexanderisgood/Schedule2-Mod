@@ -21,6 +21,8 @@ namespace Schedule2.Clinic
         private static readonly PropertyInfo? ActiveTerrains = typeof(Terrain).GetProperty("activeTerrains");
         private static readonly MethodInfo? OverlapBox = typeof(Physics).GetMethod("OverlapBox",
             new[] { typeof(Vector3), typeof(Vector3), typeof(Quaternion), typeof(int), typeof(QueryTriggerInteraction) });
+        private static readonly MethodInfo? RaycastAll = typeof(Physics).GetMethod("RaycastAll",
+            new[] { typeof(Vector3), typeof(Vector3), typeof(float), typeof(int), typeof(QueryTriggerInteraction) });
         // Public frontages near the west-side residential street and the motel block.
         private static readonly (Vector3 Entrance, float Yaw, string Address)[] StorefrontPlots =
         {
@@ -71,8 +73,8 @@ namespace Schedule2.Clinic
                 Vector3 candidate = Position + Facing * new Vector3(side, 0f, -4.05f);
                 if (!TryGround(candidate, out float height, out _, minNormalY: .86f)) continue;
                 candidate.y = height;
-                if (Physics.CheckBox(candidate + Vector3.up * .98f, new Vector3(.30f, .81f, .30f),
-                        Facing, Layers, QueryTriggerInteraction.Ignore)) continue;
+                if (!CheckClearance(candidate + Vector3.up * .98f, new Vector3(.30f, .81f, .30f),
+                        Position, Facing, false, null, out _)) continue;
                 if (!found)
                 {
                     spot = candidate;
@@ -81,8 +83,8 @@ namespace Schedule2.Clinic
                 Vector3 display = candidate + Facing * new Vector3(Mathf.Sign(side) * .85f, 0f, -.15f);
                 if (!TryGround(display, out float displayHeight, out _, minNormalY: .89f)) continue;
                 display.y = displayHeight;
-                if (Physics.CheckBox(display + Vector3.up * .56f, new Vector3(.54f, .54f, .34f),
-                        Facing, Layers, QueryTriggerInteraction.Ignore)) continue;
+                if (!CheckClearance(display + Vector3.up * .56f, new Vector3(.54f, .54f, .34f),
+                        Position, Facing, false, null, out _)) continue;
                 spot = candidate;
                 stand = display;
                 break;
@@ -205,7 +207,7 @@ namespace Schedule2.Clinic
         }
 
         private static bool CheckClearance(Vector3 boxCenter, Vector3 halfSize, Vector3 center, Quaternion facing,
-            bool allowLandscaping, List<GameObject> landscaping, out string reason)
+            bool allowLandscaping, List<GameObject>? landscaping, out string reason)
         {
             reason = "";
             if (!Physics.CheckBox(boxCenter, halfSize, facing, Layers, QueryTriggerInteraction.Ignore)) return true;
@@ -218,7 +220,8 @@ namespace Schedule2.Clinic
 
             foreach (var collider in colliders)
             {
-                if (RecordLandscaping(collider, center, facing, allowLandscaping, landscaping)) continue;
+                if (IsCharacter(collider)) continue;
+                if (landscaping != null && RecordLandscaping(collider, center, facing, allowLandscaping, landscaping)) continue;
                 var obstruction = collider.transform;
                 var parent = obstruction.parent;
                 reason = $"the clinic overlaps '{parent?.parent?.name}/{parent?.name}/{obstruction.name}' at {collider.bounds.center}";
@@ -292,14 +295,38 @@ namespace Schedule2.Clinic
             }
         }
 
+        // A late joiner can already have Vance, Mara or a player standing on the chosen plot.
+        // Ignore their colliders in both the clearance boxes and the downward ground probes.
+        private static bool IsCharacter(Collider collider)
+        {
+            for (Transform part = collider.transform; part != null; part = part.parent)
+                if (GameBridge.GetNativeComponent(part.gameObject, "ScheduleOne.NPCs.NPC") != null ||
+                    GameBridge.GetNativeComponent(part.gameObject, "ScheduleOne.PlayerScripts.Player") != null)
+                    return true;
+            return false;
+        }
+
         private static bool TryGround(Vector3 point, out float height, out string reason, float minNormalY = 0.94f)
         {
             height = 0f;
             reason = $"no level ground at {point}";
-            if (!Physics.Raycast(point + Vector3.up * 3f, Vector3.down, out var hit, 6f, Layers,
-                    QueryTriggerInteraction.Ignore) || hit.normal.y < minNormalY || hit.collider == null ||
-                    hit.collider.attachedRigidbody != null)
-                return false;
+            Vector3 start = point + Vector3.up * 3f;
+            if (!Physics.Raycast(start, Vector3.down, out var hit, 6f, Layers, QueryTriggerInteraction.Ignore) ||
+                hit.collider == null) return false;
+            if (IsCharacter(hit.collider))
+            {
+                if (RaycastAll?.Invoke(null, new object[] { start, Vector3.down, 6f, Layers, QueryTriggerInteraction.Ignore })
+                    is not IEnumerable<RaycastHit> hits) return false;
+                float nearest = float.PositiveInfinity;
+                foreach (var candidate in hits)
+                {
+                    if (candidate.distance >= nearest || candidate.collider == null || IsCharacter(candidate.collider)) continue;
+                    nearest = candidate.distance;
+                    hit = candidate;
+                }
+                if (float.IsPositiveInfinity(nearest)) return false;
+            }
+            if (hit.normal.y < minNormalY || hit.collider.attachedRigidbody != null) return false;
 
             string surface = hit.collider.gameObject.name;
             reason = $"'{surface}' below {point} is a traffic surface";

@@ -416,17 +416,15 @@ namespace Schedule2.Market
         {
             // Only stock the player can use in a handover counts as immediately available.
             var stock = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var productType = GameBridge.GetGameType("ScheduleOne.Product.ProductItemInstance");
             foreach (var (slot, id) in GameBridge.CarriedItems())
             {
-                if (GameBridge.GetMember(slot, "ItemInstance") is not { } item ||
-                    (productType != null && !productType.IsInstanceOfType(item) &&
-                        ItemManager.GetDefinition(id) is not ProductDefinition)) continue;
-                var total = AccessTools.Method(item.GetType(), "GetTotalAmount", Type.EmptyTypes);
-                int quantity = total?.Invoke(item, null) is int units ? units :
-                    GameBridge.GetMember(slot, "Quantity") is int count ? count : 0;
+                if (GameBridge.GetMember(slot, "IsRemovalLocked") is true ||
+                    GameBridge.GetMember(slot, "ItemInstance") is not { } item ||
+                    CustomerSales.PackagedProduct(item) is not { } product) continue;
+                var total = AccessTools.Method(product.GetType(), "GetTotalAmount", Type.EmptyTypes);
+                if (total?.Invoke(product, null) is not int units || units <= 0) continue;
                 stock.TryGetValue(id, out int existing);
-                stock[id] = existing + Math.Max(0, quantity);
+                stock[id] = existing + units;
             }
 
             foreach (var product in ProductManager.ListedProducts)

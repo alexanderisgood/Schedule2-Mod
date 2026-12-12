@@ -4,12 +4,15 @@ using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 using S1API.Items;
+using S1API.Leveling;
 using S1API.Logging;
 using S1API.Products;
 using S1API.GameTime;
 using S1API.Stations;
 using Schedule2.Assets;
+using Schedule2.Clinic;
 using Schedule2.Core.Effects;
+using Schedule2.Core.Lab;
 using Schedule2.Logistics;
 using UnityEngine;
 using ItemCreator = S1API.Items.Storable.ItemCreator;
@@ -23,8 +26,8 @@ namespace Schedule2.Products
         internal const string TwoCb = ProductEffect.TwoCb;
         internal const string Ecstasy = ProductEffect.Ecstasy;
         internal const string Mdma = ProductEffect.Mdma;
-        internal const string Cartridge = "schedule2:blotter_cartridge";
-        private const string PulseBase = "schedule2:pulse_base";
+        internal const string Cartridge = LabRecipe.Cartridge;
+        private const string PulseBase = LabRecipe.PulseBase;
         private const string CoolingBlend = "schedule2:cooling_blend";
         private const string KindId = "schedule2:psychedelics";
         private const string Provider = "schedule2:psychedelic_product";
@@ -34,8 +37,8 @@ namespace Schedule2.Products
         private static readonly FieldInfo? NativeItem = AccessTools.Field(typeof(ItemInstance), "S1ItemInstance");
         private static readonly Spec[] Products =
         {
-            new Spec(Lsd, "LSD Blotter", "lsd_blotter", 125, .04f, "Printed on a Blotter Station."),
-            new Spec(TwoCb, "2C-B", "two_cb", 95, .11f, "Brightly stamped tablets."),
+            new Spec(Lsd, LabRecipe.Lsd.Name, "lsd_blotter", 125, .04f, $"Print at the Blotter Station from {RequiredRank(LabRecipe.Lsd)}."),
+            new Spec(TwoCb, LabRecipe.TwoCb.Name, "two_cb", 95, .11f, $"Press Pulse Base at the Pill Press from {RequiredRank(LabRecipe.TwoCb)}."),
             new Spec(Ecstasy, "Ecstasy", "ecstasy", 82, .24f, "An MDMA tablet from the Pill Press."),
             new Spec(Mdma, "Unpressed MDMA", "mdma", 72, .24f, "Package it for sale or take it to the Pill Press.")
         };
@@ -123,8 +126,8 @@ namespace Schedule2.Products
             if (LabSaveData.Batches == null || !GameBridge.IsHost) return;
             var discovered = ProductManager.DiscoveredProducts;
             bool mdmaKnown = discovered.Any(definition => definition.ID == Mdma);
-            bool twoCbKnown = discovered.Any(definition => definition.ID == TwoCb);
-            if (mdmaKnown && twoCbKnown) return;
+            bool checkTwoCb = !discovered.Any(definition => definition.ID == TwoCb) && LabRecipe.TwoCb.Available(ClinicModule.Rank);
+            if (mdmaKnown && !checkTwoCb) return;
             foreach (var (_, id) in GameBridge.CarriedItems())
             {
                 if (id == Mdma && !mdmaKnown && ItemManager.GetDefinition(id) is CustomProductDefinition mdma)
@@ -132,10 +135,10 @@ namespace Schedule2.Products
                     mdma.Discover();
                     mdmaKnown = true;
                 }
-                if (id == TwoCb && !twoCbKnown && ItemManager.GetDefinition(id) is CustomProductDefinition twoCb)
+                if (id == TwoCb && checkTwoCb && ItemManager.GetDefinition(id) is CustomProductDefinition twoCb)
                 {
                     twoCb.Discover();
-                    twoCbKnown = true;
+                    checkTwoCb = false;
                 }
             }
         }
@@ -170,7 +173,8 @@ namespace Schedule2.Products
                     RegisterPresentation(spec, mix.ID);
             RegisterIngredient(Cartridge, "Blotter Cartridge", "blotter_cartridge", 145,
                 "A sealed cartridge for the Blotter Station.");
-            RegisterIngredient(PulseBase, "Pulse Base", "pulse_base", 78, "A sealed ingredient for the lab.", chemistry: true);
+            RegisterIngredient(PulseBase, "Pulse Base", "pulse_base", 78,
+                $"Use at the Chemistry Station or select it at the Pill Press for {LabRecipe.TwoCb.Yield} × 2C-B ({RequiredRank(LabRecipe.TwoCb)}).", chemistry: true);
             RegisterIngredient(CoolingBlend, "Cooling Blend", "cooling_blend", 26, "A lab supply in a teal pouch.", chemistry: true);
             RegisterRecipe();
         }
@@ -265,6 +269,41 @@ namespace Schedule2.Products
             var gesture = OpioidConsumption.BuildGesture(source, model, spec.Id is Lsd or Mdma ? .035f : .025f);
             Gestures[spec.Id] = gesture;
             return gesture;
+        }
+
+        internal static FullRank RequiredRank(LabRecipe recipe) => new((Rank)recipe.RankOrdinal, 1);
+
+        internal static void ApplyRanks()
+        {
+            // S1API copies rank data from the donor. Reapply our requirements to
+            // restored definitions too, before the native shop builds its listings.
+            Require(TwoCb, LabRecipe.TwoCb);
+            Require(Lsd, LabRecipe.Lsd);
+            Require(Cartridge, LabRecipe.Lsd);
+            Require(LabStations.BlotterStation, LabRecipe.Lsd);
+            // Pulse Base is also used by the existing MDMA recipe. Keep any
+            // earlier access while ensuring its donor cannot delay the new recipe.
+            if (ItemManager.GetDefinition(PulseBase) is StorableItemDefinition { RequiresLevelToPurchase: true } pulse &&
+                pulse.RequiredRank > RequiredRank(LabRecipe.TwoCb))
+                pulse.RequiredRank = RequiredRank(LabRecipe.TwoCb);
+
+            static void Require(string id, LabRecipe recipe)
+            {
+                if (ItemManager.GetDefinition(id) is not StorableItemDefinition item) return;
+                item.RequiredRank = RequiredRank(recipe);
+                item.RequiresLevelToPurchase = true;
+            }
+        }
+
+        internal static void RegisterUnlocks()
+        {
+            foreach (var recipe in new[] { LabRecipe.TwoCb, LabRecipe.Lsd })
+            {
+                var rank = RequiredRank(recipe);
+                if (ItemManager.GetDefinition(recipe.Output)?.Icon is { } icon &&
+                    !LevelManager.GetUnlockables(rank).Any(entry => entry.Title == recipe.Name))
+                    LevelManager.AddUnlockable(new Unlockable(rank, recipe.Name, icon));
+            }
         }
 
         internal static void StockWarehouse()

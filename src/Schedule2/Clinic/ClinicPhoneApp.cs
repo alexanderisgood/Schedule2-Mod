@@ -27,6 +27,8 @@ namespace Schedule2.Clinic
         private Text? _pickup;
         private Text? _mapLabel;
         private Button? _mapButton;
+        private Button? _checkIn;
+        private Text? _checkInLabel;
 
         protected override string AppName => "Schedule2VanceCare";
         protected override string AppTitle => "VanceCare";
@@ -85,7 +87,10 @@ namespace Schedule2.Clinic
                 _pickup = Label(note, "Checking appointment status…", 23, ClinicUI.Print, .045f, .06f, .955f, .94f);
                 _mapButton = ClinicUI.ClinicButton("Show on map", panel, "Locating clinic…", 27, OpenMap, out Text mapLabel);
                 _mapLabel = mapLabel;
-                ClinicUI.Stretch(_mapButton.GetComponent<RectTransform>(), new Vector2(.04f, .021f), new Vector2(.96f, .11f));
+                ClinicUI.Stretch(_mapButton.GetComponent<RectTransform>(), new Vector2(.04f, .021f), new Vector2(.49f, .11f));
+                _checkIn = ClinicUI.ClinicButton("Check in", panel, "Check in", 24, CheckIn, out Text checkInLabel);
+                _checkInLabel = checkInLabel;
+                ClinicUI.Stretch(_checkIn.GetComponent<RectTransform>(), new Vector2(.51f, .021f), new Vector2(.96f, .11f));
                 RefreshStatus();
             }
             catch (Exception exception)
@@ -118,6 +123,14 @@ namespace Schedule2.Clinic
             _mapLabel.color = hasMapMarker ? ClinicUI.Ink : ClinicUI.Print;
             _mapLabel.text = hasMapMarker ? "Show on map" : "Locating clinic…";
             _hours.text = $"{TimeLabel(ModConfig.ClinicOpenHour)}–{TimeLabel(ModConfig.ClinicCloseHour)}";
+            if (_checkIn != null && _checkInLabel != null)
+            {
+                bool canVisit = ClinicModule.CheckVisit() == null;
+                _checkIn.interactable = canVisit;
+                _checkIn.targetGraphic.color = canVisit ? ClinicUI.Green : ClinicUI.Sheet;
+                _checkInLabel.text = canVisit ? "Check in" : "Check in on site";
+                _checkInLabel.color = canVisit ? ClinicUI.Ink : ClinicUI.SecondaryPrint;
+            }
             if (!ClinicModule.Ready) return;
 
             bool open = ClinicModule.Open;
@@ -130,12 +143,12 @@ namespace Schedule2.Clinic
                     image.sprite = OpioidRegistry.GetProductDefinition(Prescriptions[i].Tier)?.Icon;
                 image.enabled = image.sprite != null;
             }
-            if (!GameBridge.IsHost)
+            if (!ClinicModule.Synced)
             {
-                _quota.text = "Host only";
+                _quota.text = "Syncing";
                 _heat.text = _trust.text = "";
                 foreach (Text label in _availability) label.text = "—";
-                _pickup.text = "Ask your host about appointments and pickups.";
+                _pickup.text = "Waiting for clinic records from the host.";
                 return;
             }
 
@@ -179,7 +192,22 @@ namespace Schedule2.Clinic
                 ? $"Access suspended for {ClinicMemory.FormatRemaining(state.BanUntil - now)}."
                 : state.PendingDrop.HasValue ? VanceSupply.OrderStatus()
                 : anyPickup ? "Collect your prescription at reception."
-                : open ? "Check in with Dr. Vance at the clinic." : "Come back during walk-in hours.";
+                : open ? "Check in here or at reception once you reach Vance Walk-In." : "Come back during walk-in hours.";
+        }
+
+        private void CheckIn()
+        {
+            if (ClinicModule.CheckVisit() != null) { RefreshStatus(); return; }
+            try
+            {
+                var phone = GameBridge.NativeSingleton("ScheduleOne.UI.Phone.Phone");
+                var close = phone?.GetType().GetMethod("SetIsOpen", new[] { typeof(bool) });
+                if (close == null) { if (_pickup != null) _pickup.text = "Check in at the reception desk."; return; }
+                CloseApp();
+                close.Invoke(phone, new object[] { false });
+                ClinicModule.OpenIntake();
+            }
+            catch (Exception error) { ClinicUI.ReportFailure("VanceCare check-in", error); }
         }
 
         private void OpenMap()

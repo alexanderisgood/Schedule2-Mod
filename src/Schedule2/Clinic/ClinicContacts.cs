@@ -8,19 +8,41 @@ namespace Schedule2.Clinic
     {
         private static readonly Log Logger = new Log("Schedule2.ClinicContacts");
 
+        internal static void EnsureDialogueDatabase(NPC npc)
+        {
+            // S1API needs a database for custom containers. Leave an inherited supplier
+            // database intact, since BuildAndSetDatabase would also reinitialize it.
+            if (GameBridge.GetMember(npc.Dialogue, "Handler") is { } handler &&
+                GameBridge.GetMember(handler, "Database") is UnityEngine.Object database && database != null)
+                return;
+            npc.Dialogue.BuildAndSetDatabase(_ => { });
+        }
+
+        // S1API registers the wrapper before FishNet spawns the NPC. A different mod's
+        // pending NPC can also keep the global readiness flag false after ours are ready.
+        internal static T? Spawned<T>() where T : NPC
+        {
+            if (NPC.Get<T>() is not T npc || npc.gameObject == null || !npc.gameObject.activeInHierarchy)
+                return null;
+            if (NPC.CustomNpcsReady) return npc;
+            return GameBridge.GetMember(npc, "S1NPC") is { } native &&
+                GameBridge.GetMember(native, "NetworkObject") is { } network &&
+                GameBridge.GetMember(network, "IsSpawned") is true ? npc : null;
+        }
+
         internal static void Refresh()
         {
-            if (!GameBridge.IsHost || Player.Local == null || !NPC.CustomNpcsReady ||
-                ClinicModule.Rank < OpioidCatalog.Codeine.RequiredRankIndex) return;
+            if (!GameBridge.IsHost || Player.Local == null) return;
 
             var state = ClinicModule.State;
-            if (NPC.Get<SeedDealer>() is { } mara && MakeKnown(mara) && !state.MaraTextSent)
+            if (ClinicModule.SeedsUnlocked && Spawned<SeedDealer>() is { } mara && MakeKnown(mara) && !state.MaraTextSent)
             {
                 state.MaraTextSent = Send(mara, "Mara here. I sell three kinds of poppy seeds from my stand outside " +
                     "Vance Walk-In in Westville. Look for my name on the map. For Pharmaceutical Cut, ask Oscar at the warehouse after 6 PM.");
             }
 
-            if (NPC.Get<DrVanceNPC>() is not { } doctor || !MakeKnown(doctor)) return;
+            if (ClinicModule.Rank < OpioidCatalog.Codeine.RequiredRankIndex ||
+                Spawned<DrVanceNPC>() is not { } doctor || !MakeKnown(doctor)) return;
             if (!state.VanceTextSent)
             {
                 state.VanceTextSent = Send(doctor, "Dr. Vance here. If you need a walk-in appointment, check " +

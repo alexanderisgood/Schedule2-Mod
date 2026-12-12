@@ -18,6 +18,7 @@ namespace Schedule2.Properties
         private static Func<string, string>? _selected;
         private static Func<string, bool>? _applied;
         private static BunkerBroadcast? _channel;
+        internal static BunkerBroadcast? Channel => _connected ? _channel : null;
         private static string? _received;
         private static bool _connected, _active, _warned;
         private static float _next;
@@ -43,7 +44,7 @@ namespace Schedule2.Properties
 
         internal static void Begin()
         {
-            if (_requests == null) return;
+            if (_requests == null && GameBridge.GetGameType("Il2CppFishNet.InstanceFinder") == null) return;
             _active = true;
             Connect();
         }

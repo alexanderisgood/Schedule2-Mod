@@ -5,7 +5,7 @@ using S1API.Entities.Appearances.BodyLayerFields;
 using S1API.Entities.Appearances.CustomizationFields;
 using S1API.Map;
 using S1API.Money;
-using Schedule2.Core.Opioids;
+using Schedule2.Core.Clinic;
 using Schedule2.Minigame;
 using Schedule2.Products;
 using UnityEngine;
@@ -44,6 +44,7 @@ namespace Schedule2.Clinic
         protected override void OnCreated()
         {
             base.OnCreated();
+            ClinicContacts.EnsureDialogueDatabase(this);
             Dialogue.BuildAndRegisterContainer(DialogueId, container => container
                 .AddNode("ENTRY", "If you're waiting for Vance, his door's over there. If you're growing something, pull up.", choices => choices
                     .Add("STOCK", "Show me the seed packets.", "NEXT")
@@ -69,21 +70,35 @@ namespace Schedule2.Clinic
 
         internal static string? CheckAccess()
         {
-            if (!ClinicModule.Ready || Player.Local is not { } player ||
-                Get<SeedDealer>() is not { IsVisible: true, IsConscious: true } dealer ||
-                dealer.IsPanicking || (player.Position - (ClinicLocation.SeedStandPosition ?? dealer.Position)).sqrMagnitude > 16f)
-                return "Visit Mara Finch's seed stand outside Vance Walk-In.";
-            return GameBridge.IsHost ? null : "Mara takes orders from the host.";
+            if (Player.Local is not { } player || (!GameBridge.IsHost && !ClinicModule.Synced))
+                return "Mara's stand is loading.";
+            return CheckAccess(player.Position);
         }
 
-        internal static string Purchase(string id, int price)
+        internal static string? CheckAccess(Vector3 playerPosition)
+        {
+            if (!ClinicModule.Ready || !ClinicLocation.IsPlaced ||
+                ClinicContacts.Spawned<SeedDealer>() is not { IsVisible: true, IsConscious: true } dealer ||
+                dealer.IsPanicking || dealer.Supplier?.Status == SupplierStatus.Meeting ||
+                (playerPosition - (ClinicLocation.SeedStandPosition ?? dealer.Position)).sqrMagnitude > 16f)
+                return "Visit Mara Finch's seed stand outside Vance Walk-In.";
+            return ClinicModule.SeedsUnlocked ? null : ClinicModule.SeedLockHint;
+        }
+
+        internal static string BuyLocal(string id)
         {
             if (CheckAccess() is { } blocked) return blocked;
-            if (OpioidRegistry.GetPrecursorDefinition(id) is not { } item) return "That item is out of stock.";
-            if (Money.GetCashBalance() < price) return "You need more cash.";
-            if (!GameBridge.TryGive(item, 1)) return "Make room in your inventory and try again.";
-            Money.ChangeCashBalance(-price);
-            return $"Bought {item.Name} for ${price}.";
+            foreach (var seed in PoppyGarden.SeedVarieties)
+            {
+                var packet = PoppyGarden.SeedInfo(seed);
+                if (packet.Id != id) continue;
+                if (OpioidRegistry.GetPrecursorDefinition(packet.Id) is not { } item) break;
+                if (Money.GetCashBalance() < packet.Price) return "You need more cash.";
+                if (!GameBridge.TryGiveLocal(item, 1)) return "Make room in your inventory and try again.";
+                Money.ChangeCashBalance(-packet.Price);
+                return $"Bought {item.Name} for ${packet.Price}.";
+            }
+            return "That item is out of stock.";
         }
     }
 }

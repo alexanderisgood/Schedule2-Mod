@@ -7,6 +7,14 @@ using Schedule2.Core.Opioids;
 namespace Schedule2.Core.Minigame
 {
     public enum ScamPhase { Intake, Diagnostic, Exam, ScriptPad, Forgery, Finished }
+    public enum VisitMove { Submit, Answer, Steady, Wince, Accept, Alter, Stamp, Timeout, Leave }
+
+    public struct VisitInput
+    {
+        public VisitMove Move { get; set; }
+        public double Elapsed { get; set; }
+        public int Choice { get; set; }
+    }
 
     public sealed class ScamAnswer
     {
@@ -78,6 +86,11 @@ namespace Schedule2.Core.Minigame
         public double Width { get; private set; }
         public int Pulse => 66 + Suspicion / 2;
         public bool HasSteadiedBreathing { get; private set; }
+        // Only joining players subscribe. The host replays inputs using its original
+        // seed and settings instead of accepting a proposed outcome or item count.
+        public event Action<VisitInput>? Input;
+        private void Record(VisitMove move, int choice = 0) =>
+            Input?.Invoke(new VisitInput { Move = move, Elapsed = _elapsed, Choice = choice });
         public bool CanSteadyBreathing => Phase == ScamPhase.Diagnostic && !HasSteadiedBreathing &&
             Suspicion > 0 && SecondsLeft > 2.5;
 
@@ -87,6 +100,7 @@ namespace Schedule2.Core.Minigame
         public void SubmitIntake()
         {
             if (Phase != ScamPhase.Intake) return;
+            Record(VisitMove.Submit);
             if (Suspicion >= 100) Finish(ClinicOutcome.Busted);
             else
             {
@@ -99,13 +113,18 @@ namespace Schedule2.Core.Minigame
         {
             _elapsed += Math.Max(0, deltaSeconds);
             if (Phase == ScamPhase.Diagnostic && SecondsLeft == 0) Answer(-1);
-            else if (Phase == ScamPhase.Exam && Cursor >= 1) ResolveExam(false);
-            else if (Phase == ScamPhase.Forgery && Cursor >= 1) Finish(ClinicOutcome.ForgeryCaught);
+            else if ((Phase == ScamPhase.Exam || Phase == ScamPhase.Forgery) && Cursor >= 1)
+            {
+                Record(VisitMove.Timeout);
+                if (Phase == ScamPhase.Exam) ResolveExam(false);
+                else Finish(ClinicOutcome.ForgeryCaught);
+            }
         }
 
         public void Answer(int index)
         {
             if (Phase != ScamPhase.Diagnostic) return;
+            Record(index == -1 ? VisitMove.Timeout : VisitMove.Answer, index);
             int delta = index >= 0 && index < Question.Answers.Count ? Question.Answers[index].SuspicionDelta : 20;
             if (ChangeSuspicion(delta)) return;
             _elapsed = 0;
@@ -120,6 +139,7 @@ namespace Schedule2.Core.Minigame
         public void SteadyBreathing()
         {
             if (!CanSteadyBreathing) return;
+            Record(VisitMove.Steady);
             HasSteadiedBreathing = true;
             _elapsed += 2.5;
             ChangeSuspicion(-15);
@@ -127,18 +147,22 @@ namespace Schedule2.Core.Minigame
 
         public void Wince()
         {
-            if (Phase == ScamPhase.Exam)
-                ResolveExam(true);
+            if (Phase != ScamPhase.Exam) return;
+            Record(VisitMove.Wince);
+            ResolveExam(true);
         }
 
         public void TakeStandard()
         {
-            if (Phase == ScamPhase.ScriptPad) Finish(ClinicOutcome.Standard);
+            if (Phase != ScamPhase.ScriptPad) return;
+            Record(VisitMove.Accept);
+            Finish(ClinicOutcome.Standard);
         }
 
         public void StartForgery()
         {
             if (Phase != ScamPhase.ScriptPad) return;
+            Record(VisitMove.Alter);
             Phase = ScamPhase.Forgery;
             _elapsed = 0;
             Center = NextCenter();
@@ -147,14 +171,47 @@ namespace Schedule2.Core.Minigame
 
         public void Stamp()
         {
-            if (Phase == ScamPhase.Forgery)
-                Finish(ReflexBluffLogic.Hit(Cursor, Center, Width) ? ClinicOutcome.Bumped : ClinicOutcome.ForgeryCaught);
+            if (Phase != ScamPhase.Forgery) return;
+            Record(VisitMove.Stamp);
+            Finish(ReflexBluffLogic.Hit(Cursor, Center, Width) ? ClinicOutcome.Bumped : ClinicOutcome.ForgeryCaught);
         }
 
         public void Leave()
         {
-            if (Phase != ScamPhase.Finished)
-                Finish(Phase == ScamPhase.Forgery ? ClinicOutcome.ForgeryCaught : ClinicOutcome.WalkedOut);
+            if (Phase == ScamPhase.Finished) return;
+            Record(VisitMove.Leave);
+            Finish(Phase == ScamPhase.Forgery ? ClinicOutcome.ForgeryCaught : ClinicOutcome.WalkedOut);
+        }
+
+        public bool Replay(IReadOnlyList<VisitInput> inputs)
+        {
+            if (inputs.Count is < 1 or > 24 || Phase != ScamPhase.Intake) return false;
+            foreach (var input in inputs)
+            {
+                if (Phase == ScamPhase.Finished || double.IsNaN(input.Elapsed) ||
+                    input.Elapsed < _elapsed - .00001 || input.Elapsed > 600) return false;
+                var before = (Phase, _questionIndex, _cue);
+                Tick(input.Elapsed - _elapsed);
+                if (before != (Phase, _questionIndex, _cue))
+                {
+                    if (input.Move != VisitMove.Timeout) return false;
+                    continue;
+                }
+                switch (input.Move)
+                {
+                    case VisitMove.Submit when Phase == ScamPhase.Intake: SubmitIntake(); break;
+                    case VisitMove.Answer when Phase == ScamPhase.Diagnostic &&
+                        input.Choice >= 0 && input.Choice < Question.Answers.Count: Answer(input.Choice); break;
+                    case VisitMove.Steady when CanSteadyBreathing: SteadyBreathing(); break;
+                    case VisitMove.Wince when Phase == ScamPhase.Exam: Wince(); break;
+                    case VisitMove.Accept when Phase == ScamPhase.ScriptPad: TakeStandard(); break;
+                    case VisitMove.Alter when Phase == ScamPhase.ScriptPad: StartForgery(); break;
+                    case VisitMove.Stamp when Phase == ScamPhase.Forgery: Stamp(); break;
+                    case VisitMove.Leave: Leave(); break;
+                    default: return false;
+                }
+            }
+            return Phase == ScamPhase.Finished;
         }
 
         private void StartExamCue()

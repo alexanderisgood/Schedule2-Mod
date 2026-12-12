@@ -84,6 +84,33 @@ namespace Schedule2.Products
             return RegisteredProducts.TryGetValue(tier, out CustomProductDefinition? def) ? def : null;
         }
 
+        internal static bool TryGivePrescription(OpioidTier tier, int count)
+        {
+            if (GetProductDefinition(tier) is not { } definition) return false;
+            if (!PrescriptionPackaging.TryGive(tier, count,
+                definition.ValidPackaging.Select(pack => (pack, pack.ID, pack.Quantity)),
+                (quantity, package) => GameBridge.TryGiveLocal(definition, quantity, package))) return false;
+
+            DiscoverPrescription(tier);
+            return true;
+        }
+
+        // Also called by the host after a remote grant is acknowledged. Discovery
+        // must never turn a successful inventory grant into a second claim.
+        internal static void DiscoverPrescription(OpioidTier tier)
+        {
+            try
+            {
+                if (!GameBridge.IsHost || GetProductDefinition(tier) is not { } definition) return;
+                if (!ProductManager.DiscoveredProducts.Any(product => product.ID == definition.ID))
+                    definition.Discover();
+            }
+            catch (Exception exception)
+            {
+                Logger.Warning($"Issued {tier} but could not discover it: {exception.GetBaseException().Message}");
+            }
+        }
+
         public static StorableItemDefinition? GetPrecursorDefinition(string itemId)
         {
             return RegisteredPrecursors.TryGetValue(itemId, out StorableItemDefinition? def) ? def : null;
@@ -154,7 +181,9 @@ namespace Schedule2.Products
             string description = cuts > 0
                 ? $"Purity {OpioidEconomyRules.PurityLabel(cuts)}. Buyers spot the cut {OpioidEconomyRules.CutDetectionChance(cuts):0.#%} of the time. " +
                     $"{OpioidEconomyRules.CutSideEffectChance(cuts):0.#%} chance of a side effect when used."
-                : spec.Description;
+                : spec.Tier == OpioidTier.Codeine
+                    ? "Vance issues packed bottles. For loose stock, use one Baggie per bottle at a Packaging Station."
+                    : spec.Description;
             var effect = ProductEffect.For(spec.Tier);
             int duration = OpioidConsumption.Duration(spec.Tier, cuts);
             return ProductBuilders[id] = new CustomProductDefinitionBuilder(id, kind)

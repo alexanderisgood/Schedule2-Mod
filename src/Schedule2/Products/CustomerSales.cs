@@ -11,6 +11,7 @@ using S1API.Products;
 using Schedule2.Clinic;
 using Schedule2.Core.Market;
 using Schedule2.Core.Opioids;
+using Schedule2.Logistics;
 using Schedule2.Market;
 using Schedule2.Playtest;
 
@@ -150,7 +151,9 @@ namespace Schedule2.Products
                 var qualities = Entries(entries).Select(entry => GameBridge.GetMember(entry, "Quality")).ToArray();
                 if (qualities.Length == 0 || qualities.Any(quality => quality == null)) return;
                 int minimum = qualities.Max(quality => Convert.ToInt32(quality));
-                __result = Entries(__0).All(item => GameBridge.GetMember(item, "Quality") is { } actual &&
+                // A substitute may change the recipe, never the packaging requirement.
+                __result = Entries(__0).All(item => PackagedProduct(item) is { } product &&
+                    GameBridge.GetMember(product, "Quality") is { } actual &&
                     Convert.ToInt32(actual) >= minimum);
             }
             catch (Exception exception)
@@ -296,12 +299,24 @@ namespace Schedule2.Products
             GameBridge.GetMember(customer, "NPC") is { } npc && GameBridge.GetMember(npc, "ID") is string id
                 ? NPC.Get(id) : null;
 
+        // IL2CPP can expose a product as its base ItemInstance, which hides both
+        // AppliedPackaging and GetTotalAmount. Read these from the native product.
+        private static object? ProductItem(object item) =>
+            GameBridge.GetGameType("ScheduleOne.Product.ProductItemInstance") is { } type
+                ? DispatchNative.Cast(item, type) : null;
+
+        internal static object? PackagedProduct(object item) =>
+            ProductItem(item) is { } product &&
+            GameBridge.GetMember(product, "AppliedPackaging") is UnityEngine.Object packaging && packaging != null
+                ? product : null;
+
         private static SaleContents ReadItems(object items)
         {
             var result = new SaleContents();
             foreach (var item in Entries(items))
             {
-                if (GameBridge.GetMember(item, "ID") is string id && Invoke(item, "GetTotalAmount") is int units)
+                if (ProductItem(item) is { } product && GameBridge.GetMember(product, "ID") is string id &&
+                    Invoke(product, "GetTotalAmount") is int units)
                     Add(result, id, units);
             }
             return result;

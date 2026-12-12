@@ -27,8 +27,14 @@ namespace Schedule2.Clinic
         internal static int Now => ClinicMemory.ToGameMinute(TimeManager.ElapsedDays, TimeManager.CurrentTime);
         internal static bool Open => TimeManager.IsCurrentTimeWithinRange(ModConfig.ClinicOpenHour, ModConfig.ClinicCloseHour)
             && TimeManager.CurrentTime != ModConfig.ClinicCloseHour;
-        internal static int Rank => OpioidRegistry.GetCurrentPlayerRankIndex();
-        internal static ClinicMemory State => ClinicSaveData.State;
+        internal static int Rank => !GameBridge.IsHost && ClinicCoop.HasSnapshot
+            ? ClinicCoop.HostRank : OpioidRegistry.GetCurrentPlayerRankIndex();
+        internal static ClinicMemory State => GameBridge.IsHost ? ClinicSaveData.State : ClinicCoop.Snapshot;
+        internal static bool Synced => GameBridge.IsHost || ClinicCoop.HasSnapshot;
+        internal static bool SeedsUnlocked => Synced && State.SeedsAvailable(Rank);
+        internal static string SeedLockHint =>
+            $"Mara stocks poppies once the Docks recipe unlocks. Complete Second Opinion and reach {OpioidCatalog.Heroin.RankName}, " +
+            $"{OpioidCatalog.Heroin.RequiredVanceTrust}% Vance trust and {OpioidCatalog.Heroin.RequiredDealerTrust}% dealer trust.";
 
         public int Order => 10;
 
@@ -55,13 +61,17 @@ namespace Schedule2.Clinic
             ClinicSaveData.Reset();
         }
 
-        internal static string? CheckAccess()
+        internal static string? CheckVisit()
         {
             if (!Ready || Player.Local == null) return "The clinic is loading.";
-            if (!GameBridge.IsHost) return "This appointment is handled by the host.";
+            if (!Synced) return "Waiting for clinic records. Check that both players have the same mod version.";
             if (!ClinicLocation.PlayerIsNearby) return "Visit Vance Walk-In for an appointment.";
             return null;
         }
+
+        // The wholesale ledger and shared clinic planters still belong to the world owner.
+        internal static string? CheckAccess() => CheckVisit() ??
+            (GameBridge.IsHost ? null : "The host manages the back room and clinic planters.");
 
         internal static void OpenIntake()
         {
@@ -78,13 +88,14 @@ namespace Schedule2.Clinic
         }
 
         internal static string? CheckTier(OpioidTier tier) =>
-            CheckAccess() ?? State.ClinicBlock(tier, Now, Rank, Open) ??
+            CheckVisit() ?? (ClinicCoop.Reserved ? "Vance is seeing another patient." : null) ??
+            State.ClinicBlock(tier, Now, Rank, Open) ??
             (Money.GetCashBalance() < OpioidEconomyRules.ClinicFee(tier) ? "You need more cash for the visit fee." : null);
 
         internal static ScamSession? Start(OpioidTier tier, AilmentCoverStory story)
         {
-            if (CheckTier(tier) != null) return null;
-            string outfit = GetOutfit();
+            if (!GameBridge.IsHost || CheckTier(tier) != null) return null;
+            string outfit = GetOutfit(Player.Local);
             int suspicion = State.BeginVisit(tier, Now, story.Id, outfit);
             var session = new ScamSession(tier, story, outfit, suspicion, State.Corruptibility,
                 ModConfig.DifficultyMultiplier, Random);
@@ -92,9 +103,10 @@ namespace Schedule2.Clinic
             return session;
         }
 
-        internal static string Complete(ScamSession session)
+        internal static string Complete(ScamSession session, Player? guest = null)
         {
-            if (!Ready || !GameBridge.IsHost || session.Outcome is not { } outcome)
+            if (!GameBridge.IsHost) return ClinicCoop.Finish(session);
+            if (!Ready || session.Outcome is not { } outcome)
                 return "The appointment ended.";
             OpioidTier tier = session.Tier;
             State.Record(tier, Now, session.Story.Id, session.Outfit, session.Suspicion, outcome, ModConfig.PoliceHeatMultiplier);
@@ -102,8 +114,8 @@ namespace Schedule2.Clinic
             if (outcome == ClinicOutcome.ForgeryCaught)
             {
                 LawController.ChangeIntensity(0.35f * ModConfig.PoliceHeatMultiplier);
-                if (Player.Local != null && ModConfig.PoliceHeatMultiplier > 0)
-                    LawManager.CallPolice(Player.Local);
+                if ((guest ?? Player.Local) is { } patient && ModConfig.PoliceHeatMultiplier > 0)
+                    LawManager.CallPolice(patient);
                 return "Vance spotted the alteration. Clinic access blocked for 48 hours.";
             }
 
@@ -120,6 +132,11 @@ namespace Schedule2.Clinic
             if (State.AuditHeat >= OpioidEconomyRules.AuditHeatThreshold)
                 LawController.ChangeIntensity(0.2f * ModConfig.PoliceHeatMultiplier);
             int yield = OpioidEconomyRules.GetClinicYield(tier, outcome == ClinicOutcome.Bumped);
+            if (guest != null)
+            {
+                ClinicCoop.Credit(guest, tier, yield);
+                return DrVanceDialogue.Finish;
+            }
             State.ScriptsToClaim.TryGetValue(tier, out int owed);
             State.ScriptsToClaim[tier] = owed + yield;
             return $"{DrVanceDialogue.Finish}\n{ClaimScript(tier)}";
@@ -127,22 +144,25 @@ namespace Schedule2.Clinic
 
         internal static string ClaimScript(OpioidTier tier)
         {
+            if (!GameBridge.IsHost) return ClinicCoop.Claim(tier);
             if (CheckAccess() is { } blocked) return blocked;
             if (State.PickupQuantity(tier) == 0) return "Nothing left to collect.";
             int given = State.ClaimScript(tier, GiveProduct);
             if (given == 0) return "Your prescription is still at reception. Check your inventory space and try again.";
-            string receipt = $"Received {given} × {OpioidCatalog.GetSpec(tier).DisplayName}.";
+            string receipt = Receipt(tier, given);
             return State.ScriptsToClaim.TryGetValue(tier, out int remaining)
                 ? $"{receipt} {remaining} more at reception." : receipt;
         }
 
-        internal static bool GiveProduct(OpioidTier tier, int count)
-        {
-            var definition = OpioidRegistry.GetProductDefinition(tier);
-            if (definition == null || !GameBridge.TryGive(definition, count)) return false;
-            definition.Discover();
-            return true;
-        }
+        internal static string Receipt(OpioidTier tier, int count) =>
+            $"Received {count} × {OpioidCatalog.GetSpec(tier).DisplayName}." +
+            (tier == OpioidTier.Codeine ? " Packed for sale. List it under Products → Opioids for orders." : "");
+
+        internal static bool GiveProduct(OpioidTier tier, int count) =>
+            GameBridge.IsHost && OpioidRegistry.TryGivePrescription(tier, count);
+
+        internal static string PurchaseSeed(string id) => GameBridge.IsHost
+            ? SeedDealer.BuyLocal(id) : ClinicCoop.PurchaseSeed(id);
 
         internal static void UpdateProgression()
         {
@@ -153,9 +173,9 @@ namespace Schedule2.Clinic
             OpioidRecipes.SetCutAvailability(Rank, State.CutRecipeDepths);
         }
 
-        private static string GetOutfit()
+        internal static string GetOutfit(Player player)
         {
-            var clothing = Player.Local?.GetCurrentBasicAvatarSettings();
+            var clothing = player.GetCurrentBasicAvatarSettings();
             if (clothing == null) return "";
             return string.Join("|", clothing.Top, (Color32)clothing.TopColor, clothing.Bottom, (Color32)clothing.BottomColor,
                 clothing.Shoes, (Color32)clothing.ShoesColor, clothing.Headwear, (Color32)clothing.HeadwearColor,

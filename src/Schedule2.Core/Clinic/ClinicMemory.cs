@@ -52,6 +52,8 @@ namespace Schedule2.Core.Clinic
         public bool IsMeetup { get; set; }
         public int PendingUnits { get; set; }
         public Dictionary<OpioidTier, int> ScriptsToClaim { get; set; } = new Dictionary<OpioidTier, int>();
+        // Host save, keyed by a stable player identifier. Guests cannot collect other players' scripts.
+        public Dictionary<string, Dictionary<OpioidTier, int>> GuestScripts { get; set; } = new();
         public OpioidTier? PendingDrop { get; set; }
         public PoppyGarden Poppies { get; set; } = new PoppyGarden();
         public Dictionary<OpioidTier, int> CutRecipeDepths { get; set; } = new Dictionary<OpioidTier, int>();
@@ -95,6 +97,9 @@ namespace Schedule2.Core.Clinic
 
         public bool CanAccess(OpioidTier tier, int rank) =>
             OpioidEconomyRules.CanAccessTier(tier, rank, VanceTrust, DealerTrust, SecondOpinion, ScamCount);
+
+        public bool SeedsAvailable(int rank) =>
+            CanAccess(OpioidTier.Heroin, rank) || CanAccess(OpioidTier.Fentanyl, rank);
 
         public void RefreshProgression(int rank, int dealerTrust)
         {

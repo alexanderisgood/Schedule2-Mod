@@ -37,8 +37,9 @@ namespace Schedule2.Clinic
         internal static bool IsPlaced => _root != null;
         internal static MapPOI? MapMarker { get; private set; }
         internal static Vector3 BackPosition => _root != null ? _root.transform.TransformPoint(BackOffset) : Vector3.zero;
-        internal static bool PlayerIsNearby => _root != null && Player.Local is { } player
-            && (_root.transform.position - player.Position).sqrMagnitude < 144;
+        internal static bool PlayerIsNearby => Player.Local is { } player && NearClinic(player.Position);
+        internal static bool NearClinic(Vector3 position) => _root != null &&
+            (_root.transform.position - position).sqrMagnitude < 144;
 
         internal static string Address => _site?.Address ?? "Westville";
         internal static Vector3? SeedStandPosition => _seedStandSpot ?? _seedDealerSpot;
@@ -184,16 +185,17 @@ namespace Schedule2.Clinic
 
         private static void PositionSeedDealer()
         {
-            if (_site is not { } site || !NPC.CustomNpcsReady || NPC.Get<SeedDealer>() is not { } dealer) return;
-            if (GameBridge.IsHost && dealer.IsConscious && !dealer.IsPanicking &&
+            if (_site is not { } site || ClinicContacts.Spawned<SeedDealer>() is not { } dealer) return;
+            if (dealer.IsConscious && !dealer.IsPanicking &&
                 !dealer.Dialogue.IsDialogueInProgress && dealer.Supplier?.Status != SupplierStatus.Meeting)
             {
-                if (_seedDealerSpot is { } spot && (dealer.Position - spot).sqrMagnitude > .25f)
+                bool host = GameBridge.IsHost;
+                if (host && _seedDealerSpot is { } spot && (dealer.Position - spot).sqrMagnitude > .25f)
                 {
                     dealer.Movement.Warp(spot);
                     dealer.Movement.FaceDirection(site.Facing * Vector3.back);
                 }
-                if (!dealer.IsVisible) GameBridge.ShowClinicContact(dealer);
+                if (!dealer.IsVisible) GameBridge.ShowClinicContact(dealer, networked: host);
             }
 
             if (_seedDealerMarker == null || _seedDealerMarker.IsRemoved)
@@ -209,7 +211,7 @@ namespace Schedule2.Clinic
 
         private static void PositionDoctor()
         {
-            if (_root == null || !GameBridge.IsHost || NPC.Get<DrVanceNPC>() is not DrVanceNPC doctor)
+            if (_root == null || ClinicContacts.Spawned<DrVanceNPC>() is not { } doctor)
                 return;
 
             if (doctor.Supplier?.Status == SupplierStatus.Meeting)
@@ -219,6 +221,14 @@ namespace Schedule2.Clinic
             }
             if (!doctor.IsConscious || doctor.IsPanicking || doctor.Dialogue.IsDialogueInProgress || ScamMinigameUI.AppointmentInProgress)
                 return;
+
+            // S1API hides idle suppliers on each client shortly after the network spawn,
+            // even if the host already placed and showed both contacts before this join.
+            if (!GameBridge.IsHost)
+            {
+                if (!doctor.IsVisible) GameBridge.ShowClinicContact(doctor, networked: false);
+                return;
+            }
 
             bool backWindow = !ClinicModule.Open && ClinicModule.State.SecondOpinion;
             Vector3 destination = _root.transform.TransformPoint(backWindow ? BackOffset : ExamOffset);

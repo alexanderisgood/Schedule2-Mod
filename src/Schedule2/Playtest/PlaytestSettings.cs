@@ -26,7 +26,7 @@ namespace Schedule2.Playtest
         private static Text? _tabLabel;
         private static CanvasGroup? _actions;
         private static Button? _tab;
-        private static Button? _switch, _motion, _sound;
+        private static Button? _switch, _motion, _sound, _nelson;
         private static Text? _motionLabel, _soundLabel;
         private static readonly Button?[,] Actions = new Button?[4, 5];
         private static RectTransform? _check;
@@ -163,8 +163,10 @@ namespace Schedule2.Playtest
             AddLabel("Name", effects, "Effects", Color.white, 0, 0, .18f, 1);
             _motion = AddButton("EffectMotion", effects, "", () => SetEffectOption(true), out _motionLabel);
             _sound = AddButton("EffectSound", effects, "", () => SetEffectOption(false), out _soundLabel);
-            Place(_motion.transform, .197f, .18f, .5925f, .82f);
-            Place(_sound.transform, .6045f, .18f, 1, .82f);
+            _nelson = AddButton("NelsonCall", effects, "Find Nelson's call", () => Run(NelsonCall.Locate), out _);
+            Place(_motion.transform, .197f, .18f, .454f, .82f);
+            Place(_sound.transform, .466f, .18f, .723f, .82f);
+            Place(_nelson.transform, .735f, .18f, 1, .82f);
             _status = AddLabel("Result", _panel, "", Color.white, .03f, .004f, .97f, .106f);
             _host.gameObject.SetActive(true);
         }
@@ -300,13 +302,16 @@ namespace Schedule2.Playtest
         // Keep the native tabs untouched and let the Schedule 2 tab close this page.
         private static void LinkControls(bool available)
         {
-            if (_tab == null || _switch == null || _motion == null || _sound == null) return;
+            if (_tab == null || _switch == null || _motion == null || _sound == null || _nelson == null) return;
             _switch.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnUp = _tab,
                 selectOnRight = _tab, selectOnDown = available ? Actions[0, 0] : _motion };
             _motion.navigation = new Navigation { mode = Navigation.Mode.Explicit,
                 selectOnUp = available ? Actions[3, 0] : _switch, selectOnRight = _sound };
             _sound.navigation = new Navigation { mode = Navigation.Mode.Explicit,
-                selectOnUp = available ? Actions[3, 1] : _switch, selectOnLeft = _motion };
+                selectOnUp = available ? Actions[3, 1] : _switch, selectOnLeft = _motion,
+                selectOnRight = _nelson.interactable ? _nelson : null };
+            _nelson.navigation = new Navigation { mode = Navigation.Mode.Explicit,
+                selectOnUp = available ? Actions[3, 1] : _switch, selectOnLeft = _sound };
             static Button? Below(int row, int col)
             {
                 while (col > 0 && Actions[row + 1, col] == null) --col;
@@ -376,6 +381,7 @@ namespace Schedule2.Playtest
         {
             bool enabled = ModConfig.PlaytestToolsEnabled;
             bool available = PlaytestActions.Available;
+            if (_nelson != null) _nelson.interactable = NelsonCall.Available;
             _motionLabel!.text = ModConfig.ReduceEffectMotion ? "Motion   Reduced" : "Motion   Full";
             _soundLabel!.text = ModConfig.EffectSound ? "Sounds   On" : "Sounds   Off";
             _toggle!.text = enabled ? "On" : "Off";

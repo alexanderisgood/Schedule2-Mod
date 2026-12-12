@@ -46,6 +46,7 @@ namespace Schedule2.Clinic
         protected override void OnCreated()
         {
             base.OnCreated();
+            ClinicContacts.EnsureDialogueDatabase(this);
             DrVanceDialogue.Configure(this);
         }
     }

@@ -182,7 +182,7 @@ namespace Schedule2.Properties
         // in managed memory across that call, independent of native wrapper identity.
         private void Send(object manager, MethodInfo method, string message, object[] args)
         {
-            if (_sending != null || message.Length > 128) throw new InvalidOperationException("Invalid bunker message.");
+            if (_sending != null || message.Length > CoopLink.MaxLength) throw new InvalidOperationException("Invalid co-op message.");
             _sending = message;
             try
             {
@@ -202,7 +202,7 @@ namespace Schedule2.Properties
         private TPacket ReadMessage<TReader, TPacket>(TReader reader)
         {
             _received = null;
-            if (_read.Invoke(reader, null) is string text && text.Length is > 0 and <= 128) _received = text;
+            if (_read.Invoke(reader, null) is string text && text.Length is > 0 and <= CoopLink.MaxLength) _received = text;
             return (TPacket)NewPacket();
         }
 
@@ -210,7 +210,9 @@ namespace Schedule2.Properties
         {
             var text = _received;
             _received = null;
-            if (text != null && !GameBridge.IsHost) BunkerJoin.Receive(text);
+            if (text == null || GameBridge.IsHost) return;
+            if (text[0] == 'S' && text.Length <= 128) BunkerJoin.Receive(text);
+            else CoopLink.Enqueue(null, text);
         }
 
         private void ReceiveReceipt<TConnection, TPacket>(TConnection sender, TPacket packet)
@@ -218,7 +220,9 @@ namespace Schedule2.Properties
             var text = _received;
             _received = null;
             if (text == null || sender == null || !GameBridge.IsHost || !Authenticated(sender)) return;
-            if (GameBridge.GetMember(sender, "ClientId") is int peer) BunkerJoin.Reply(peer, text);
+            if (GameBridge.GetMember(sender, "ClientId") is not int peer) return;
+            if (text[0] is 'A' or 'P' && text.Length <= 128) BunkerJoin.Reply(peer, text);
+            else CoopLink.Enqueue(peer, text);
         }
     }
 }

@@ -48,11 +48,20 @@ namespace Schedule2.Minigame
         private static CursorLockMode _priorLock;
         private static bool _priorVisible;
         internal static bool AppointmentInProgress => _session != null;
+        internal static bool IsOpen => _root != null && _root.activeInHierarchy;
+
+        internal static void StartVisit(ScamSession session)
+        {
+            _feedback = null;
+            _examReady = false;
+            _rendered = null;
+            _session = session;
+        }
 
         internal static void OpenIntake()
         {
             if (AppointmentInProgress) return;
-            string? blocked = ClinicModule.CheckAccess();
+            string? blocked = ClinicModule.CheckVisit();
             if (!ShowPage("Reception", blocked)) return;
             if (blocked != null) return;
             int filled = ClinicModule.State.DailyScripts(ClinicModule.Now);
@@ -132,7 +141,7 @@ namespace Schedule2.Minigame
                 var variety = PoppyGarden.SeedInfo(seed);
                 var item = OpioidRegistry.GetPrecursorDefinition(variety.Id);
                 Offer(variety.Name, Harvest(seed), item?.Icon, item == null ? "Sold out" : $"Buy  ${variety.Price}",
-                    () => OpenSeedDealer(SeedDealer.Purchase(variety.Id, variety.Price)), available: item != null);
+                    () => OpenSeedDealer(ClinicModule.PurchaseSeed(variety.Id)), available: item != null);
             }
             if (message != null) TextBlock(message, 16, ClinicUI.Teal, bold: true);
             TextBlock("Need Pharmaceutical Cut? Ask Oscar at the warehouse after 6 PM.", 14, ClinicUI.SecondaryPrint);
@@ -161,6 +170,7 @@ namespace Schedule2.Minigame
 
         internal static void Close(bool leaveAppointment = true)
         {
+            ClinicCoop.Dismiss();
             if (leaveAppointment && _session is { } session)
                 session.Leave();
 
@@ -201,7 +211,7 @@ namespace Schedule2.Minigame
             }
 
             if (_session is not { } session) return;
-            if (ClinicModule.CheckAccess() != null)
+            if (ClinicModule.CheckVisit() != null)
             {
                 Close();
                 return;
@@ -303,10 +313,9 @@ namespace Schedule2.Minigame
                     var story = stories[j];
                     ActionButton(story.Name, () =>
                     {
-                        _feedback = null;
-                        _examReady = false;
-                        _session = ClinicModule.Start(tier, story);
-                        if (_session == null) ShowNotice(ClinicModule.CheckTier(tier) ?? "Try again in a moment.");
+                        if (!GameBridge.IsHost) ShowNotice(ClinicCoop.RequestVisit(tier, story));
+                        else if (ClinicModule.Start(tier, story) is { } session) StartVisit(session);
+                        else ShowNotice(ClinicModule.CheckTier(tier) ?? "Try again in a moment.");
                     }, secondary: true, parent: row, height: 47);
                 }
             }
@@ -422,6 +431,7 @@ namespace Schedule2.Minigame
             _rendered = null;
             _feedback = null;
             string message = ClinicModule.Complete(session);
+            if (!GameBridge.IsHost) { ShowNotice(message); return; }
             string title = session.Outcome switch
             {
                 ClinicOutcome.Standard => "Prescription signed",

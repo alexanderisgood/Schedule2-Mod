@@ -51,8 +51,13 @@ namespace Schedule2
         }
 
         internal static bool TryGive(ItemDefinition definition, int count, PackagingDefinition? packaging = null)
+            => IsHost && TryGiveLocal(definition, count, packaging);
+
+        // PlayerInventory belongs to this process. Remote clinic purchases reach this
+        // method only on the requesting player after the host approves the transaction.
+        internal static bool TryGiveLocal(ItemDefinition definition, int count, PackagingDefinition? packaging = null)
         {
-            if (!IsHost || Player.Local == null || count <= 0) return false;
+            if (Player.Local == null || count <= 0) return false;
             object? inventory = NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory");
             if (inventory == null) return false;
             ItemInstance? items = packaging == null ? definition.CreateInstance(count) :
@@ -232,13 +237,13 @@ namespace Schedule2
         internal static object? NativeProduct(ProductDefinition definition) =>
             AccessTools.Property(typeof(ProductDefinition), "S1ProductDefinition")?.GetValue(definition);
 
-        internal static void ShowClinicContact(NPC contact)
+        internal static void ShowClinicContact(NPC contact, bool networked = true)
         {
             object native = AccessTools.Field(typeof(NPC), "S1NPC")?.GetValue(contact)
                 ?? throw new MissingFieldException(typeof(NPC).FullName, "S1NPC");
             var method = AccessTools.Method(native.GetType(), "SetVisible", new[] { typeof(bool), typeof(bool) })
                 ?? throw new MissingMethodException(native.GetType().FullName, "SetVisible");
-            method.Invoke(native, new object[] { true, true });
+            method.Invoke(native, new object[] { true, networked });
         }
 
         internal static bool SetClinicUI(bool open) => SetModalUI("Schedule2.Clinic", open);

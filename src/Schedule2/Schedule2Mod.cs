@@ -13,7 +13,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.123", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.124", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -72,6 +72,8 @@ namespace Schedule2
         public override void OnDeinitializeMelon()
         {
             UnsubscribeLifecycleEvents();
+            CoopLink.Reset();
+            NelsonCall.Reset();
             BunkerJoin.Unregister();
             DrugScreenEffects.Reset();
             ArcadeModule.Stop();
@@ -88,6 +90,8 @@ namespace Schedule2
             MarketMessages.UpdateNameInput();
             CustomerAddictionUI.UpdateHover();
             BunkerProperty.Tick();
+            CoopLink.Tick();
+            NelsonCall.Tick();
             ArcadeModule.Tick();
         }
 
@@ -204,6 +208,8 @@ namespace Schedule2
 
         private void HandlePreSceneChange()
         {
+            CoopLink.Reset();
+            NelsonCall.Reset();
             // Scene modules can edit the same terrain and instanced foliage. The clinic
             // holds a snapshot of the bunker's edits, so unwind in reverse load order.
             for (int index = _modules.Count - 1; index >= 0; index--)
