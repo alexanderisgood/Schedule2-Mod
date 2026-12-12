@@ -13,7 +13,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.121", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.122", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -72,6 +72,7 @@ namespace Schedule2
         public override void OnDeinitializeMelon()
         {
             UnsubscribeLifecycleEvents();
+            BunkerJoin.Unregister();
             DrugScreenEffects.Reset();
             ArcadeModule.Stop();
             // Also support unloading the mod in a running game. Unload clears the

@@ -19,12 +19,14 @@ namespace Schedule2.Properties
         public void Initialize() => BunkerProperty.Register();
         public void OnPreLoad()
         {
+            BunkerJoin.Begin();
             BunkerProperty.FindPlot(reportFailure: true);
             BunkerProperty.TryPrepare();
         }
         public void OnLoadComplete() => BunkerProperty.LoadComplete();
         public void OnPreSceneChange()
         {
+            BunkerJoin.Clear();
             BunkerProperty.Clear();
             BunkerSignSaveData.Reset();
         }
@@ -32,15 +34,18 @@ namespace Schedule2.Properties
 
     internal static class BunkerProperty
     {
-        private const string ExpansionId = "schedule2-bunker";
+        internal const string ExpansionId = "schedule2-bunker";
         private const string Code = "schedule2_sublevel";
-        private const string StateId = "interior";
+        internal const string StateId = "interior";
         private const float WarehousePremium = 1.4f;
         private const int EmployeeCapacity = 35;
         private const string NavigationSurface = "Unity.AI.Navigation.NavMeshSurface";
         private const float NavigationVoxelSize = .06f;
         private static readonly Log Logger = new Log("Schedule2.Bunker");
         private static readonly object[] Floors = new object[3];
+        internal static int FloorCount => Floors.Length;
+        private static int _registeredBays;
+        internal static int? AppliedBays => _gridsReady ? _registeredBays : null;
         private static Assembly? _framework;
         private static IList? _properties;
         private static object? _definition;
@@ -105,6 +110,7 @@ namespace Schedule2.Properties
             List(expansion, "WorldStates").Add(state);
             _initialized = api.GetMethod("Register")?.Invoke(null, new[] { expansion }) is true;
             if (!_initialized) return;
+            BunkerJoin.Register(api);
 
             // Property contents can load before S1API's regular load-complete event.
             var harmony = new HarmonyLib.Harmony("schedule2.bunker");
@@ -300,7 +306,7 @@ namespace Schedule2.Properties
 
                 if (!_terrainRuleSupported)
                     OpenTerrainShafts(site, garage, pipeline, built);
-                if (firstGarageDock >= 0) PrepareGarageDocks(_property, firstGarageDock);
+                _registeredBays = firstGarageDock >= 0 ? PrepareGarageDocks(_property, firstGarageDock) : 0;
                 PlaceAnchor(native, "SpawnPoint", site.Approach, site.EntranceFacing);
                 PlaceAnchor(native, "InteriorSpawnPoint", site.UpperLanding, site.Facing);
                 PlaceAnchor(native, "NPCSpawnPoint", site.UpperLanding, site.Facing);
@@ -393,7 +399,7 @@ namespace Schedule2.Properties
             return first;
         }
 
-        private static void PrepareGarageDocks(PropertyWrapper property, int first)
+        private static int PrepareGarageDocks(PropertyWrapper property, int first)
         {
             int bay = 0;
             foreach (var dock in property.LoadingDocks.Skip(first).Take(BunkerGarageSite.BayCount))
@@ -407,6 +413,7 @@ namespace Schedule2.Properties
                         is Behaviour decal && decal != null) decal.enabled = false;
             }
             Logger.Msg($"Sublevel Bunker registered {bay} native motor pool loading bays.");
+            return bay;
         }
 
         private static void AddTerrainRule(IList rules, BunkerSite site, string id, string effect, Bounds area)
@@ -549,6 +556,7 @@ namespace Schedule2.Properties
 
         internal static void Tick()
         {
+            BunkerJoin.Tick();
             if (_world == null) return;
             // Save loading needs the grids and docks, but player and vehicle interaction
             // must wait until the game has finished spawning the local player.
