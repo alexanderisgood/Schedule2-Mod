@@ -1,0 +1,161 @@
+# Schedule 2
+
+Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
+
+**[Download Schedule 2 v0.1.120 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.120/Schedule2-v0.1.120-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.120)
+
+This is a preview build. The latest changes passed local .NET and Unity tests. In-game verification for v0.1.120 is still pending. Back up your save before testing.
+
+---
+
+## Feature Overview
+
+- **Five-Tier Opioid Progression (`Codeine` -> `Percs` -> `Morphine` -> `Heroin` -> `Fentanyl`):**
+  - Every opioid features high addictiveness (`0.62` to `0.98`) with monotonic street value and rank progression (`Hoodlum I` through `Block Boss I`).
+  - **Dual Balance:** Supply scarcity (daily clinic caps, per-tier cooldowns, Prescription Audit heat, supplier order ceilings) combined with Hyland Point `FullRank` prestige, `vanceTrust`, and `dealerTrust` gates.
+  - **Hot-Batch OD & Purity Math:** Mixing Tier 4 (`Heroin`) or Tier 5 (`Fentanyl`) balances sale price (`0.70x–1.45x`) against quadratic overdose risk above safe purity thresholds.
+- **Vance Walk-In Pain & Wellness & Dr. Martin Vance, MD:**
+  - Find Vance Walk-In on the phone map in Westville, or open `VanceCare` and select **Show on map**. The storefront contains a reception and waiting area, exam room, and locked back storage room.
+  - In co-op, the host handles appointments, supplier orders and pickups.
+  - **Act I (`Hoodlum I`–`Hustler I`):** Scam Dr. Vance during clinic hours (`08:00–18:00`) for Codeine, Percs, and Morphine scripts.
+  - **Act II (`"Second Opinion"` Quest at `Hustler II`+):** Flip Dr. Vance into a black-market `NPCSupplier` with dead-drops, precursor sales, and an unlocked Back Storage Door.
+- **Four-Phase Doctor Scam Minigame:**
+  1. *Intake & Cover Story* (target tier, ailment cover story, 3-visit clinic memory, 48h ailment reuse & outfit disguise checks)
+  2. *Diagnostic Interrogation* (timed questions, consistency traps, red herrings, EKG/heartbeat tension)
+  3. *Physical Exam Timing Bluff* (moving timing bar with Tier 2–3 fake-out feints)
+  4. *Script Pad Risk Check* (walk out clean for `1x` yield or bump the script for `2x` yield at the risk of a 48h ban + police tip-off)
+- **Sublevel Bunker** has three underground floors, an eight-bay motor pool and space for 35 employees. Find it on the phone map and ask Ray about it at Ray's Realty. Its price is 40% above the Docks Warehouse price.
+- **Delivery Drivers** can take a vehicle you own to a property loading bay or a recruited dealer. Hire a driver through Manny and manage the run on the employee clipboard.
+- **Oscar’s arcade equipment** adds the Uzi and RPG with original models, shop icons, animated charge strips, sound effects and vehicle fires.
+- **Lab equipment and products** include the Blotter Station and Pill Press, LSD blotters, 2C-B tablets, and Ecstasy. Oscar carries the machines, their supplies, and 2C-B at the warehouse. Each machine has its own timed batches.
+- **[Player effects](#player-effects)** include five subtle opioid effects, randomised trips for LSD and 2C-B, a rhythm game and a friendship meter.
+
+---
+
+## Player effects
+
+Each effect starts with a brief hint. Your usual controls work throughout. These effects are local to the player. They pause visually in vehicles and menus, and the previous effect clears when a new one starts.
+
+### Clinic products
+
+| Product | Effect | What changes | Full duration |
+| --- | --- | --- | ---: |
+| Codeine Syrup | Warmth | A faint amber glow around the edges follows your breathing. | 43 s |
+| Percs | Slow Pulse | After a walk, pause to hear a few quiet heartbeats settle. | 54 s |
+| Morphine | Pain Relief | Stand still for three seconds to recover up to 2 HP. Move and rest again to recharge. A full effect restores at most 6 HP. | 65 s |
+| Heroin | Heavy Lids | At rest, the edges of your vision darken briefly and your gaze dips. | 59 s |
+| Fentanyl | Fent Lean | After a short pause, your character slumps forward and your gaze drops. Take a step or look around to straighten up. | 39 s |
+
+The lean animates the local avatar on compatible rigs. Other rigs use the first-person nod alone. Neither changes movement speed, jump height or the player's collision shape.
+
+### Lab products
+
+LSD and 2C-B roll one activity when the effect begins. The usual activity is the most common. After two consecutive rolls of the usual activity, the next use draws a surprise. Each product cycles through its three surprises in random order. The selected activity lasts the whole trip, even if you open a menu.
+
+| Product | Usual activity | Other possible activities | Full duration |
+| --- | --- | --- | ---: |
+| LSD Blotter | **Wild Bloom** paints flowers on the street and walls. Hold still to grow a spiral. | **Stray Cats** turns a cat into moths when you catch its eye. **Snow Globe** grows crystals that shatter when you move. **Soda Pop** plays a tune as you pop bubbles. | 112 s |
+| 2C-B | **Pinball** bounces neon marbles off walls. Aim the return when a ball hits the ground. | **Shadow Tag** challenges you to dodge a ghost. **Moon Boots** lets you jump again in midair. **Soda Pop** lets you play a tune with bubbles. | 66 s |
+| Ecstasy | **Disco Fever** builds a beat as you move. Jump in time to build a streak. | Always Disco Fever. | 54 s |
+| Unpressed MDMA | **Heart to Heart** shows a five-heart friendship meter as you look at someone. Jump to send out hearts. Friendship stays unchanged. | Always Heart to Heart. | 61 s |
+
+A blend keeps its main custom product’s effect and timer, scaled by that ingredient's share. If the main product comes from the base game, the strongest custom ingredient takes the lead. A second ingredient can tint the edges or add a small visual accent. Only the lead effect can grant recovery or an extra jump.
+
+Open **Settings → Schedule 2 → Effects** to reduce motion or turn off effect sounds. Reduced motion disables the camera animation, slump and moving edge patterns. Both settings are available with playtest tools off.
+
+For a solo test save, enable **Playtest tools** and choose **Clinic set ×5** or **Lab set ×4**. This puts one packaged sample of each missing product in free inventory slots. These are regular game items, so the usual player effects and risks still apply.
+
+---
+
+## Using the bunker
+
+Enter through Pump 03 on foot. If the service lift is away, call it at the landing. Step clear of the doors and use the panel inside to travel to B1. For vehicles, use the **Bunker Motor Pool** map marker. The vehicle lift leads to the circular garage and the passage to B1.
+
+| Floor | Rooms | Sign stripe |
+| --- | --- | --- |
+| B1 | Dispatch, receiving, break room and lockers | Teal |
+| B2 | West and east labs, washdown and packing | Amber |
+| B3 | Bulk stores, supplies, vent plant and maintenance | Red |
+
+Follow the stair signs between floors. When you reach B2 from B1, turn right at the red B3 arrow and cross the landing for the second flight. The host can rename rooms and bays. In the sign editor, clear the name or choose **Reset**, then **Save** to restore the original lettering.
+
+### Sending a delivery
+
+1. Assign the driver a locker and leave cash for wages. As host, select the driver on the clipboard and choose **Select vehicle**.
+2. Choose **Set delivery**, then the pickup bay, cargo and drop-off. For eligible products, choose **Dealers** to see recruited dealers. Confirm the quantity and select **Dispatch driver**.
+3. At pickup, load the matching product and packaging, then close the trunk. The driver waits until the complete load is present. In the motor pool, the driver calls the vehicle lift if the platform is upstairs.
+4. At a property, unload the van at the bay yourself or assign a Handler. Rack work is a separate job. At a dealer, the driver transfers the ordered stock directly and waits if the dealer runs out of space.
+
+The clipboard shows the current step and remaining quantity. **Cancel delivery** ends the assignment and leaves the remaining cargo in the van.
+
+Keep the motor pool lift lane clear. A driver leaving a side bay pulls across the aisle and backs into line with the shutter. If a second van blocks the turn, move it clear of the lane. The driver will resume the job.
+
+## Oscar’s arcade equipment
+
+Visit Oscar at the warehouse in single-player or as the co-op host. Equip either item from the hotbar. The charge strip turns amber as it refills and returns to blue-green with a chime when ready.
+
+| Item | Unlock | Price | In-game primary action |
+| --- | --- | ---: | --- |
+| Uzi · Rattler | Enforcer I | $12,500 | Hold for continuous fire. After 24 shots it recharges in 1.45 seconds. |
+| RPG · Eviction Notice | Kingpin I | $85,000 | Press once per shot. A fresh press is required after the 2.8-second recharge. |
+
+Both items recharge automatically. No separate ammunition purchase is required. A vehicle can flare up and cause a second explosion. Its fire subsides after seven seconds. Ownership, trunk inventory and delivery assignments stay intact. Nearby exposed NPCs can panic and take damage over four seconds, which can be fatal. Fire does not stack on a character who is already burning.
+
+Guest clients can load the item definitions in shared storage. Purchases, actions and effects are currently host-only. The mod does not broadcast its custom effects to guest clients.
+
+---
+
+## Installation
+
+1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
+2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
+3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.120/Schedule2-v0.1.120-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
+   `<Schedule I>/UserData/Schedule2/schedule2.bundle`
+
+> The DLL includes the artwork. A compatible bundle in `UserData/Schedule2/` takes priority and can hide newer artwork with the same asset names. When a disk bundle lacks required models or icons, the mod falls back to the embedded bundle. The storefront and bunker require authored models.
+
+---
+
+## Building & Testing (Developers)
+
+### Prerequisites
+
+- **.NET SDK 10.0.x** (targeting `netstandard2.1` for `Schedule2` / `Schedule2.Core` and `net10.0` for `Schedule2.Tests`)
+- **Git** or the GitHub source archive. The source includes the embedded artwork.
+- **Blender 5.3.1** (optional; required only for regenerating 3D models under `assets/blender/`)
+
+### Commands
+
+Run from the repository root:
+
+```bash
+# Restore NuGet dependencies (S1API.Forked 3.2.5, MelonLoader 0.7.3, xUnit)
+dotnet restore Schedule2.sln
+
+# Build the Release configuration (produces Schedule2.dll)
+dotnet build Schedule2.sln --configuration Release --no-restore
+
+# Run pure-C# unit test suite (runs on macOS, Linux CI, and Windows)
+dotnet test Schedule2.sln --configuration Release --no-build --verbosity normal
+
+# Regenerate both arcade models and their transparent inventory icons before rebuilding the DLL
+blender -b --factory-startup --python-exit-code 1 --python assets/blender/scripts/gen_arcade.py
+blender -b --factory-startup --python-exit-code 1 --python assets/blender/scripts/render_arcade.py
+
+# Check authored models and reimported exports, including labels and stair clearance
+blender -b --factory-startup --python-exit-code 1 --python assets/blender/scripts/verify_assets.py
+```
+
+Open `assets/unity` in Unity and choose **Schedule2 → Check bunker walking routes**. The check uses the imported interior to test round trips from B1 through the B2 landing and into rooms on all three floors with six combinations of agent radius and step height. It leaves the open scene unchanged.
+
+---
+
+## Solution Architecture
+
+- `src/Schedule2.Core/` (`netstandard2.1`): Pure-C# domain models, opioid economy & Hot-Batch math, clinic memory, and the `ScamSession` state machine — zero Unity/S1API/MelonLoader dependencies.
+- `src/Schedule2/` (`netstandard2.1`): Links `Schedule2.Core` source directly into a single deployable `Schedule2.dll` and implements MelonLoader/S1API integrations via auto-discovered `ISchedule2Module` modules.
+- `tests/Schedule2.Tests/` (`net10.0`): Automated xUnit suite covering economy invariants, Hot-Batch OD probabilities, clinic anti-cheese memory, and minigame state transitions.
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/DESIGN.md`](docs/DESIGN.md), and [`docs/ART_STYLE_GUIDE.md`](docs/ART_STYLE_GUIDE.md) for full details.

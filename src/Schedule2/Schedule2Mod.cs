@@ -1,0 +1,221 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using MelonLoader;
+using S1API.Lifecycle;
+using S1API.Logging;
+using Schedule2.Arcade;
+using Schedule2.Assets;
+using Schedule2.Config;
+using Schedule2.Market;
+using Schedule2.Playtest;
+using Schedule2.Properties;
+using Schedule2.Products;
+
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.120", "Schedule2 Team")]
+[assembly: MelonGame("TVGS", "Schedule I")]
+[assembly: MelonOptionalDependencies("MapExpansions")]
+
+namespace Schedule2
+{
+    /// <summary>
+    /// MelonLoader entry point for Schedule 2. Discovers all concrete <see cref="ISchedule2Module"/>
+    /// implementations in the executing assembly and forwards <see cref="GameLifecycle"/> events.
+    /// </summary>
+    public sealed class Schedule2Mod : MelonMod
+    {
+        private static readonly Log Logger = new Log("Schedule2");
+        private readonly List<ISchedule2Module> _modules = new List<ISchedule2Module>();
+        private bool _lifecycleSubscribed;
+
+        public override void OnInitializeMelon()
+        {
+            ModConfig.Initialize();
+            PlaytestSettings.Initialize();
+            try
+            {
+                BundleLoader.Initialize();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning($"Could not initialize the Schedule 2 asset bundle: {ex.GetBaseException().Message}");
+            }
+
+            DiscoverModules();
+
+            foreach (ISchedule2Module module in _modules)
+            {
+                try
+                {
+                    module.Initialize();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error($"Module '{module.GetType().Name}' failed during Initialize(): {ex}");
+                }
+            }
+
+            SubscribeLifecycleEvents();
+            Logger.Msg($"Schedule 2 initialized with {_modules.Count} module(s).");
+        }
+
+        // On process exit Melon deinitialization can run after Unity tears down native
+        // assets. Release the bundle while Unity is still handling the quit event.
+        public override void OnApplicationQuit()
+        {
+            DrugScreenEffects.Reset();
+            ArcadeModule.Stop();
+            BundleLoader.Unload(false);
+        }
+
+        public override void OnDeinitializeMelon()
+        {
+            UnsubscribeLifecycleEvents();
+            DrugScreenEffects.Reset();
+            ArcadeModule.Stop();
+            // Also support unloading the mod in a running game. Unload clears the
+            // handle, so a prior quit callback leaves nothing to unload here.
+            BundleLoader.Unload(false);
+        }
+
+        public override void OnSceneWasLoaded(int buildIndex, string sceneName) => BunkerProperty.SceneLoaded(sceneName);
+
+        public override void OnUpdate()
+        {
+            DrugScreenEffects.RestoreCamera();
+            MarketMessages.UpdateNameInput();
+            CustomerAddictionUI.UpdateHover();
+            BunkerProperty.Tick();
+            ArcadeModule.Tick();
+        }
+
+        public override void OnLateUpdate()
+        {
+            DrugScreenEffects.LateUpdate();
+            MarketMessages.KeepGroupPinned();
+        }
+
+        private void DiscoverModules()
+        {
+            _modules.Clear();
+
+            Type moduleInterface = typeof(ISchedule2Module);
+            Assembly assembly = Assembly.GetExecutingAssembly();
+
+            IEnumerable<Type> candidateTypes;
+            try
+            {
+                candidateTypes = assembly.GetTypes();
+            }
+            catch (ReflectionTypeLoadException ex)
+            {
+                candidateTypes = ex.Types.Where(t => t != null)!;
+                Logger.Warning($"Partial type load during module discovery: {ex.Message}");
+            }
+
+            List<ISchedule2Module> discovered = new List<ISchedule2Module>();
+            foreach (Type type in candidateTypes)
+            {
+                if (type == null || type.IsAbstract || type.IsInterface)
+                {
+                    continue;
+                }
+
+                if (!moduleInterface.IsAssignableFrom(type))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (Activator.CreateInstance(type) is ISchedule2Module instance)
+                    {
+                        discovered.Add(instance);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error($"Failed to instantiate module '{type.FullName}': {ex}");
+                }
+            }
+
+            discovered.Sort((a, b) => a.Order.CompareTo(b.Order));
+            _modules.AddRange(discovered);
+        }
+
+        private void SubscribeLifecycleEvents()
+        {
+            if (_lifecycleSubscribed)
+            {
+                return;
+            }
+
+            GameLifecycle.OnPreLoad += HandlePreLoad;
+            GameLifecycle.OnLoadComplete += HandleLoadComplete;
+            GameLifecycle.OnPreSceneChange += HandlePreSceneChange;
+            _lifecycleSubscribed = true;
+        }
+
+        private void UnsubscribeLifecycleEvents()
+        {
+            if (!_lifecycleSubscribed)
+            {
+                return;
+            }
+
+            GameLifecycle.OnPreLoad -= HandlePreLoad;
+            GameLifecycle.OnLoadComplete -= HandleLoadComplete;
+            GameLifecycle.OnPreSceneChange -= HandlePreSceneChange;
+            _lifecycleSubscribed = false;
+        }
+
+        private void HandlePreLoad()
+        {
+            foreach (ISchedule2Module module in _modules)
+            {
+                try
+                {
+                    module.OnPreLoad();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error($"Module '{module.GetType().Name}' failed during OnPreLoad(): {ex}");
+                }
+            }
+        }
+
+        private void HandleLoadComplete()
+        {
+            foreach (ISchedule2Module module in _modules)
+            {
+                try
+                {
+                    module.OnLoadComplete();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error($"Module '{module.GetType().Name}' failed during OnLoadComplete(): {ex}");
+                }
+            }
+        }
+
+        private void HandlePreSceneChange()
+        {
+            // Scene modules can edit the same terrain and instanced foliage. The clinic
+            // holds a snapshot of the bunker's edits, so unwind in reverse load order.
+            for (int index = _modules.Count - 1; index >= 0; index--)
+            {
+                var module = _modules[index];
+                try
+                {
+                    module.OnPreSceneChange();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error($"Module '{module.GetType().Name}' failed during OnPreSceneChange(): {ex}");
+                }
+            }
+        }
+    }
+}

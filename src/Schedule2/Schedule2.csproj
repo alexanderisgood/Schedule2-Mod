@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Schedule2</RootNamespace>
+    <AssemblyName>Schedule2</AssemblyName>
+    <NoWarn>NU1701</NoWarn>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Schedule2.Core\**\*.cs" Exclude="..\Schedule2.Core\bin\**;..\Schedule2.Core\obj\**" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\schedule2.bundle" Condition="Exists('Resources\schedule2.bundle')" />
+    <EmbeddedResource Include="Resources\Arcade\*.s2m;Resources\Arcade\*.png" />
+    <EmbeddedResource Include="Resources\Effects\marks.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="S1API.Forked" Version="3.2.5" />
+    <PackageReference Include="LavaGang.MelonLoader" Version="0.7.3" />
+    <PackageReference Include="Mono.Cecil" Version="0.11.4" />
+    <PackageReference Include="UnityEngine.Modules" Version="2021.3.33" />
+    <PackageReference Include="Unity3D.UnityEngine.UI" Version="2018.3.5.1" />
+  </ItemGroup>
+
+</Project>

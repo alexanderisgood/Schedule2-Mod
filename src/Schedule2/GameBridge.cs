@@ -1,0 +1,270 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using HarmonyLib;
+using S1API.Entities;
+using S1API.Items;
+using S1API.Products;
+using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.UI;
+
+namespace Schedule2
+{
+    // S1API 3.2.5 doesn't expose a public server state or player-inventory wrapper.
+    internal static class GameBridge
+    {
+        private static readonly ConcurrentDictionary<string, Type> GameTypes = new ConcurrentDictionary<string, Type>();
+        private static readonly Lazy<Func<bool>?> ServerState = new Lazy<Func<bool>?>(() =>
+        {
+            Type? instanceFinder = GetGameType("FishNet.InstanceFinder");
+            // S1API uses this static getter on both FishNet backends when spawning NPCs.
+            MethodInfo? getter = instanceFinder?.GetProperty("IsServer", BindingFlags.Public | BindingFlags.Static)
+                ?.GetMethod;
+            return getter?.CreateDelegate(typeof(Func<bool>)) as Func<bool>;
+        });
+        private static readonly Lazy<Func<Action, UnityAction>> ButtonListener = new Lazy<Func<Action, UnityAction>>(() =>
+        {
+            Type actionType = typeof(UnityAction);
+            if (typeof(Delegate).IsAssignableFrom(actionType))
+                return callback => (UnityAction)(object)Delegate.CreateDelegate(actionType, callback.Target, callback.Method);
+
+            // This is the same managed Action conversion the IL2CPP S1API uses for UnityEvent.
+            MethodInfo convert = actionType.GetMethod("op_Implicit", new[] { typeof(Action) })
+                ?? throw new MissingMethodException(actionType.FullName, "op_Implicit(System.Action)");
+            return (Func<Action, UnityAction>)convert.CreateDelegate(typeof(Func<Action, UnityAction>));
+        });
+
+        internal static bool IsHost => ServerState.Value?.Invoke() == true;
+
+        // Westville's trees have separate, non-trigger audio volumes. Their
+        // leaf name is also used by solid scenery, so match the sound hierarchy.
+        internal static Transform? MapTreeSound(Transform part)
+        {
+            if (part.name != "Collider") return null;
+            var sound = part.parent;
+            return sound?.name == "Tree rustle sound" && sound.parent?.name == "Tree rustle sounds" &&
+                sound.parent.parent?.name == "Map Sounds" ? sound : null;
+        }
+
+        internal static bool TryGive(ItemDefinition definition, int count, PackagingDefinition? packaging = null)
+        {
+            if (!IsHost || Player.Local == null || count <= 0) return false;
+            object? inventory = NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory");
+            if (inventory == null) return false;
+            ItemInstance? items = packaging == null ? definition.CreateInstance(count) :
+                (definition as CustomProductDefinition)?.CreatePackagedInstance(count, packaging);
+            if (items == null) return false;
+            object? native = AccessTools.Field(typeof(ItemInstance), "S1ItemInstance")?.GetValue(items);
+            if (native == null) return false;
+
+            var methods = inventory.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance);
+            var fits = methods.FirstOrDefault(method => (method.Name == "CanItemFitInInventory" || method.Name == "CanItemFit") &&
+                method.ReturnType == typeof(bool) && AcceptsInventoryItem(method, native, typeof(int)));
+            if (fits != null && fits.Invoke(inventory, Arguments(fits, native, count)) is false) return false;
+            var capacity = methods.FirstOrDefault(method => method.Name == "GetCapacityForItem" &&
+                method.ReturnType == typeof(int) && AcceptsInventoryItem(method, native, typeof(int)));
+            if (capacity != null && capacity.Invoke(inventory, Arguments(capacity, native, count)) is int space && space < count)
+                return false;
+            if (fits == null && capacity == null) return false;
+
+            var add = methods.FirstOrDefault(method => method.Name == "AddItemToInventory" &&
+                AcceptsInventoryItem(method, native, typeof(bool)));
+            return add != null && add.Invoke(inventory, Arguments(add, native, count)) is not false;
+        }
+
+        private static bool AcceptsInventoryItem(MethodInfo method, object item, Type supportedExtra)
+        {
+            ParameterInfo[] parameters = method.GetParameters();
+            return parameters.Length > 0 && parameters[0].ParameterType.IsInstanceOfType(item) &&
+                parameters.Skip(1).All(parameter => parameter.HasDefaultValue || parameter.ParameterType == supportedExtra);
+        }
+
+        private static object?[] Arguments(MethodInfo method, object native, int count)
+        {
+            object?[] values = method.GetParameters().Select(parameter =>
+                parameter.ParameterType == typeof(int) ? (object)count :
+                parameter.HasDefaultValue ? parameter.DefaultValue : false).ToArray();
+            values[0] = native;
+            return values;
+        }
+
+        internal static IEnumerable<(object Slot, string Id)> CarriedItems()
+        {
+            object? inventory = NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory");
+            object? slots = inventory == null ? null :
+                AccessTools.Method(inventory.GetType(), "GetAllInventorySlots", Type.EmptyTypes)?.Invoke(inventory, null);
+            if (slots == null) yield break;
+
+            Type type = slots.GetType();
+            PropertyInfo? itemAt = type.GetProperty("Item", new[] { typeof(int) });
+            if (itemAt == null || GetMember(slots, "Count") is not int count) yield break;
+            for (int index = 0; index < count; index++)
+            {
+                object? slot = itemAt.GetValue(slots, new object[] { index });
+                if (slot != null && GetMember(slot, "ItemInstance") is { } item &&
+                    GetMember(item, "ID") is string id)
+                    yield return (slot, id);
+            }
+        }
+
+        internal static bool TryTakeOne(string id)
+        {
+            if (!IsHost || Player.Local == null) return false;
+            foreach (var (slot, carriedId) in CarriedItems())
+            {
+                if (string.Equals(id, carriedId, StringComparison.OrdinalIgnoreCase) && TryTakeCarried(slot, id, 1))
+                    return true;
+            }
+            return false;
+        }
+
+        internal static bool TryTakeCarried(object slot, string id, int quantity)
+        {
+            if (!IsHost || Player.Local == null || quantity < 1 ||
+                GetMember(slot, "ItemInstance") is not { } item || GetMember(item, "ID") is not string carriedId ||
+                !string.Equals(id, carriedId, StringComparison.OrdinalIgnoreCase) ||
+                GetMember(slot, "Quantity") is not int count || count < quantity) return false;
+
+            if (count == quantity && AccessTools.Method(slot.GetType(), "ClearStoredInstance", new[] { typeof(bool) }) is { } clear)
+            {
+                clear.Invoke(slot, new object[] { true });
+                return true;
+            }
+            var change = AccessTools.Method(slot.GetType(), "ChangeQuantity", new[] { typeof(int) });
+            if (change == null) return false;
+            change.Invoke(slot, new object[] { -quantity });
+            return true;
+        }
+
+        internal static object? GetMember(object target, string name)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            for (Type? type = target.GetType(); type != null; type = type.BaseType)
+            {
+                if (type.GetProperty(name, flags) is { } property) return property.GetValue(target);
+                if (type.GetField(name, flags) is { } field) return field.GetValue(target);
+            }
+            return null;
+        }
+
+        internal static IEnumerable<Transform> Hierarchy(Transform root)
+        {
+            yield return root;
+            for (int index = 0; index < root.childCount; index++)
+                foreach (var child in Hierarchy(root.GetChild(index))) yield return child;
+        }
+
+        // Unity's generated IL2CPP bindings return a different array type from the Mono API.
+        // Mono uses CLR arrays, while the same Unity properties in the IL2CPP build use native arrays.
+        internal static object UnityArray(Type type, Array values) =>
+            type.IsArray ? values : Activator.CreateInstance(type, new object[] { values })!;
+
+        internal static void SetUnityArray(object instance, string name, Array values)
+        {
+            var property = instance.GetType().GetProperty(name) ?? throw new MissingMemberException(instance.GetType().Name, name);
+            property.SetValue(instance, UnityArray(property.PropertyType, values));
+        }
+
+        internal static IEnumerable<T> ComponentsInHierarchy<T>(Transform root) where T : Component
+        {
+            foreach (var node in Hierarchy(root))
+            {
+                T component = node.GetComponent<T>();
+                if (component != null) yield return component;
+            }
+        }
+
+        private static readonly MethodInfo GetComponent = typeof(GameObject).GetMethods()
+            .Single(method => method.Name == nameof(GameObject.GetComponent) &&
+                method.IsGenericMethodDefinition && method.GetParameters().Length == 0);
+
+        internal static object? GetNativeComponent(GameObject target, string monoName)
+        {
+            var type = GetGameType(monoName);
+            return type == null ? null : GetComponent.MakeGenericMethod(type).Invoke(target, null);
+        }
+
+        internal static Type? GetGameType(string monoName)
+        {
+            if (GameTypes.TryGetValue(monoName, out Type? cached)) return cached;
+            string il2CppName = "Il2Cpp" + monoName;
+            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                try
+                {
+                    Type? type = assembly.GetType(il2CppName, false) ?? assembly.GetType(monoName, false);
+                    if (type != null) return GameTypes.GetOrAdd(monoName, type);
+                }
+                catch (Exception exception) when (exception is TypeLoadException || exception is ReflectionTypeLoadException ||
+                    exception is FileNotFoundException || exception is FileLoadException || exception is BadImageFormatException)
+                {
+                    // A separate mod can have unresolved dependencies. Continue checking loaded assemblies.
+                }
+            }
+            return null;
+        }
+
+        internal static void OnButtonClick(Button button, Action callback) =>
+            button.onClick.AddListener(ButtonListener.Value(callback));
+
+        internal static Component? GetConsumeAnimation(ProductDefinition definition)
+        {
+            object? native = NativeProduct(definition);
+            return native == null ? null :
+                (AccessTools.Property(native.GetType(), "ConsumeAnimation")?.GetValue(native) ??
+                 AccessTools.Field(native.GetType(), "ConsumeAnimation")?.GetValue(native)) as Component;
+        }
+
+        internal static void SetMarketValue(ProductDefinition definition, float value)
+        {
+            if (Mathf.Approximately(definition.MarketValue, value)) return;
+            object? native = NativeProduct(definition);
+            if (native == null) return;
+            var property = AccessTools.Property(native.GetType(), "MarketValue");
+            if (property?.CanWrite == true) property.SetValue(native, value);
+            else AccessTools.Field(native.GetType(), "MarketValue")?.SetValue(native, value);
+        }
+
+        internal static object? NativeProduct(ProductDefinition definition) =>
+            AccessTools.Property(typeof(ProductDefinition), "S1ProductDefinition")?.GetValue(definition);
+
+        internal static void ShowClinicContact(NPC contact)
+        {
+            object native = AccessTools.Field(typeof(NPC), "S1NPC")?.GetValue(contact)
+                ?? throw new MissingFieldException(typeof(NPC).FullName, "S1NPC");
+            var method = AccessTools.Method(native.GetType(), "SetVisible", new[] { typeof(bool), typeof(bool) })
+                ?? throw new MissingMethodException(native.GetType().FullName, "SetVisible");
+            method.Invoke(native, new object[] { true, true });
+        }
+
+        internal static bool SetClinicUI(bool open) => SetModalUI("Schedule2.Clinic", open);
+
+        internal static bool SetModalUI(string uiId, bool open)
+        {
+            object? camera = NativeSingleton("ScheduleOne.PlayerScripts.PlayerCamera");
+            if (camera == null) return false;
+            var method = AccessTools.Method(camera.GetType(),
+                open ? "AddActiveUIElement" : "RemoveActiveUIElement", new[] { typeof(string) });
+            if (method == null) return false;
+            method.Invoke(camera, new object[] { uiId });
+            AccessTools.Method(camera.GetType(), "SetCanLook", new[] { typeof(bool) })
+                ?.Invoke(camera, new object[] { !open });
+            return true;
+        }
+
+        internal static object? NativeSingleton(string name)
+        {
+            for (var type = GetGameType(name); type != null; type = type.BaseType)
+            {
+                var instance = type.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly);
+                if (instance != null)
+                    return instance.GetValue(null);
+            }
+            return null;
+        }
+    }
+}

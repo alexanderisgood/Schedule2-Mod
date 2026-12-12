@@ -1,0 +1,583 @@
+using System;
+using System.Collections;
+using System.Linq;
+using System.Reflection;
+using HarmonyLib;
+using Schedule2.Logistics;
+using S1API.Entities;
+using S1API.Logging;
+using S1API.Property;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace Schedule2.Properties
+{
+    public sealed class BunkerModule : ISchedule2Module
+    {
+        public int Order => 6;
+
+        public void Initialize() => BunkerProperty.Register();
+        public void OnPreLoad()
+        {
+            BunkerProperty.FindPlot(reportFailure: true);
+            BunkerProperty.TryPrepare();
+        }
+        public void OnLoadComplete() => BunkerProperty.LoadComplete();
+        public void OnPreSceneChange()
+        {
+            BunkerProperty.Clear();
+            BunkerSignSaveData.Reset();
+        }
+    }
+
+    internal static class BunkerProperty
+    {
+        private const string ExpansionId = "schedule2-bunker";
+        private const string Code = "schedule2_sublevel";
+        private const string StateId = "interior";
+        private const float WarehousePremium = 1.4f;
+        private const int EmployeeCapacity = 35;
+        private const string NavigationSurface = "Unity.AI.Navigation.NavMeshSurface";
+        private const float NavigationVoxelSize = .06f;
+        private static readonly Log Logger = new Log("Schedule2.Bunker");
+        private static readonly object[] Floors = new object[3];
+        private static Assembly? _framework;
+        private static IList? _properties;
+        private static object? _definition;
+        private static object? _interiorState;
+        private static object? _garageExtension;
+        private static MethodInfo? _applyState;
+        private static bool _terrainRuleSupported;
+        private static BunkerWorld? _world;
+        private static BunkerSite? _site;
+        private static PropertyWrapper? _property;
+        private static float _nextRefresh;
+        private static bool _initialized;
+        private static bool _gridsReady;
+        private static bool _reportedFailure;
+        private static bool _navigationPatched;
+
+        internal static void Register()
+        {
+            var api = GameBridge.GetGameType("MapExpansions.MapExpansionsApi");
+            if (api == null)
+            {
+                Logger.Warning("MapExpansions is required for the Sublevel Bunker.");
+                return;
+            }
+            _framework = api.Assembly;
+            _applyState = api.GetMethod("TrySetWorldState");
+            _terrainRuleSupported = Enum.IsDefined(FrameworkType("ObjectEffect"), "CutHoles");
+            var expansion = New("ExpansionDefinition");
+            Set(expansion, "Id", ExpansionId);
+            Set(expansion, "DisplayName", "Sublevel Bunker");
+            Set(expansion, "Version", "1");
+
+            var property = New("PropertyDefinition");
+            Set(property, "Id", "sublevel");
+            Set(property, "Code", Code);
+            Set(property, "Name", "Sublevel Bunker");
+            Set(property, "Template", "barn");
+            Set(property, "SoldByRealtor", false);
+            Set(property, "EmployeeCapacity", (int?)EmployeeCapacity);
+            _properties = List(expansion, "Properties");
+            _properties.Add(property);
+            _definition = property;
+
+            var state = New("WorldStateDefinition");
+            _interiorState = state;
+            Set(state, "Id", StateId);
+            for (int index = 0; index < Floors.Length; index++)
+            {
+                var floor = New("PropertyExtensionDefinition");
+                Set(floor, "Id", $"level-b{3 - index}");
+                Set(floor, "PropertyCode", Code);
+                Set(floor, "GridIndex", 0);
+                Floors[index] = floor;
+                List(state, "PropertyExtensions").Add(floor);
+            }
+            _garageExtension = New("PropertyExtensionDefinition");
+            Set(_garageExtension, "Id", "motor-pool");
+            Set(_garageExtension, "PropertyCode", Code);
+            Set(_garageExtension, "GridIndex", 0);
+            List(state, "PropertyExtensions").Add(_garageExtension);
+            List(expansion, "WorldStates").Add(state);
+            _initialized = api.GetMethod("Register")?.Invoke(null, new[] { expansion }) is true;
+            if (!_initialized) return;
+
+            // Property contents can load before S1API's regular load-complete event.
+            var harmony = new HarmonyLib.Harmony("schedule2.bunker");
+            PatchNavigation(harmony);
+            if (GameBridge.GetGameType("ScheduleOne.Persistence.Loaders.PropertyLoader") is { } loader)
+            {
+                var prefix = new HarmonyMethod(typeof(BunkerProperty), nameof(TryPrepare)) { priority = Priority.First };
+                foreach (var method in AccessTools.GetDeclaredMethods(loader).Where(method => method.Name == "Load"))
+                    harmony.Patch(method, prefix: prefix);
+            }
+
+            // The map's water trigger extends below parts of dry land, including the excavation.
+            if (GameBridge.GetGameType("ScheduleOne.Map.WaterCollider") is { } water &&
+                AccessTools.Method(water, "OnTriggerEnter", new[] { typeof(Collider) }) is { } enteredWater)
+                harmony.Patch(enteredWater, prefix: new HarmonyMethod(typeof(BunkerProperty), nameof(AllowWaterRecovery)));
+
+            if (GameBridge.GetGameType("ScheduleOne.EntityFramework.BuildableItem") is { } furniture &&
+                AccessTools.Method(furniture, "SetCulled", new[] { typeof(bool) }) is { } setCulled)
+                harmony.Patch(setCulled, prefix: new HarmonyMethod(typeof(BunkerProperty), nameof(KeepFurnitureLoaded)));
+        }
+
+        private static bool KeepFurnitureLoaded(Component __instance, bool __0) =>
+            !__0 || !_gridsReady || _site is not { } site || !site.ContainsInterior(__instance.transform.position);
+
+        private static void PatchNavigation(HarmonyLib.Harmony harmony)
+        {
+            if (_navigationPatched || GameBridge.GetGameType(NavigationSurface) is not { } surface ||
+                AccessTools.Method(surface, "BuildNavMesh", Type.EmptyTypes) is not { } bake) return;
+            harmony.Patch(bake,
+                prefix: new HarmonyMethod(typeof(BunkerProperty), nameof(CollectBunkerGeometry)),
+                finalizer: new HarmonyMethod(typeof(BunkerProperty), nameof(RestoreBunkerGeometry)));
+            _navigationPatched = true;
+        }
+
+        private static void CollectBunkerGeometry(Component __instance, out Transform? __state)
+        {
+            __state = null;
+            if (_world?.Interior is not { } interior || interior == null ||
+                !__instance.name.StartsWith($"MapExpansions.{ExpansionId}/{StateId}.StateNav.", StringComparison.Ordinal))
+                return;
+
+            // Baking a world-space volume includes the overlying terrain and its navigation masks.
+            // Bake the underground shell alone and keep the game's original agent settings and area.
+            // Harmony can supply a base Component wrapper on IL2CPP. Resolve the surface
+            // on this state object if that wrapper does not expose the bake settings.
+            object surface = __instance;
+            if (surface.GetType().GetProperty("collectObjects") == null)
+                surface = GameBridge.GetNativeComponent(__instance.gameObject, NavigationSurface) ?? surface;
+            var type = surface.GetType();
+            var collect = AccessTools.Property(type, "collectObjects");
+            if (collect is not { CanWrite: true } || !collect.PropertyType.IsEnum ||
+                !Enum.IsDefined(collect.PropertyType, "Children"))
+            {
+                Logger.Warning($"Cannot isolate the bunker navigation geometry on {type.FullName}. Check the B2 and B3 routes.");
+                return;
+            }
+            collect.SetValue(surface, Enum.Parse(collect.PropertyType, "Children"));
+            // Keep the real step and capsule limits. At 6 cm the 25 cm treads and
+            // the narrow aisles beside the outer stair rails both remain connected.
+            if (AccessTools.Property(type, "voxelSize") is { CanWrite: true } voxel &&
+                AccessTools.Property(type, "overrideVoxelSize") is { CanWrite: true } manual)
+            {
+                manual.SetValue(surface, true);
+                voxel.SetValue(surface, NavigationVoxelSize);
+                Logger.Msg($"Bunker navigation geometry for {__instance.name} uses {NavigationVoxelSize * 100f:F0} cm cells.");
+            }
+            else Logger.Warning("Bunker navigation is using the default cell size. Check employee access to B2 and B3.");
+            __state = interior.parent;
+            interior.SetParent(__instance.transform, true);
+            Physics.SyncTransforms();
+        }
+
+        private static Exception? RestoreBunkerGeometry(Exception? __exception, Transform? __state)
+        {
+            if (__state != null && _world?.Interior is { } interior && interior != null)
+            {
+                interior.SetParent(__state, true);
+                Physics.SyncTransforms();
+            }
+            return __exception;
+        }
+
+        private static bool AllowWaterRecovery(Collider __0)
+        {
+            if (!_gridsReady || _property?.IsOwned != true || _site is not { } site || Player.Local is not { } player ||
+                __0 == null || !__0.transform.IsChildOf(player.Transform)) return true;
+
+            return _world?.ContainsUnderground(player.Position) != true;
+        }
+
+        internal static void SceneLoaded(string sceneName)
+        {
+            if (sceneName != "Main" || !_initialized || _definition == null) return;
+            Clear();
+            _properties!.Clear();
+            FindPlot(reportFailure: false);
+        }
+
+        internal static void FindPlot(bool reportFailure)
+        {
+            if (!_initialized || _definition == null || _site != null ||
+                !SceneManager.GetSceneByName("Main").isLoaded) return;
+            try
+            {
+                var properties = PropertyManager.GetAllProperties();
+                var warehouse = properties.FirstOrDefault(IsDocksWarehouse);
+                if (warehouse == null)
+                {
+                    if (reportFailure)
+                        Logger.Warning($"Docks Warehouse was unavailable in the property registry. Found: " +
+                            string.Join(", ", properties.Select(item => item.PropertyCode)));
+                    return;
+                }
+                if (!BunkerWorld.ModelsReady)
+                {
+                    if (reportFailure) Logger.Warning("The installed asset bundle is missing bunker models.");
+                    return;
+                }
+                // Register the property while the main scene is loading. MapExpansions resolves terrain
+                // after indexing the world, before the native property loader reads saved furniture.
+                var site = BunkerSite.PumpStation;
+                _world = new BunkerWorld(site);
+                _site = site;
+                var rules = List(_interiorState!, "Rules");
+                rules.Clear();
+                List(_garageExtension!, "Docks").Clear();
+                List(_garageExtension!, "Bounds").Clear();
+                if (_terrainRuleSupported) AddTerrainRule(rules, site, "shaft", "CutHoles", site.ShaftCut);
+                AddTerrainRule(rules, site, "pump-station", "ClearDetails",
+                    new Bounds(site.Position + site.EntranceFacing * Vector3.back * 1.35f, new Vector3(9, 3, 9)));
+                var garage = _world.GarageSite;
+                if (garage != null)
+                {
+                    if (_terrainRuleSupported)
+                        AddTerrainRule(rules, site, "motor-pool-shaft", "CutHoles", garage.ShaftCut);
+                    AddTerrainRule(rules, site, "motor-pool-apron", "ClearDetails",
+                        new Bounds(Vector3.Lerp(garage.Surface, garage.Approach, .36f), new Vector3(19f, 5f, 19f)));
+                }
+                ConfigureInteriorNavigation(_interiorState!, site, garage);
+                Set(_definition, "Price", (float?)(warehouse.Price * WarehousePremium));
+                Set(_definition, "SoldByRealtor", true);
+                // Keep the property's template geometry beyond the playable map. Its initialized
+                // component and native grid supply ownership, purchasing and persistent furniture.
+                Set(_definition, "Root", New("LocalPoint", new Vector3(-344f, -37f, -267f), 0f));
+                if (!_properties!.Contains(_definition)) _properties.Add(_definition);
+                Logger.Msg($"Sublevel Bunker site {site.Position}, yaw {site.Facing.eulerAngles.y:F0}. " +
+                    $"Entrance faces {site.EntranceFacing.eulerAngles.y:F0} at {site.Approach}. " +
+                    $"Shaft opens {site.TerrainName} over {site.ShaftCut.size}. " +
+                    $"{warehouse.PropertyName} costs ${warehouse.Price:N0}, bunker costs ${warehouse.Price * WarehousePremium:N0}.");
+            }
+            catch (Exception error)
+            {
+                Clear();
+                Logger.Error($"Could not set up the bunker site: {error.GetBaseException().Message}");
+            }
+        }
+
+        internal static void TryPrepare()
+        {
+            if (_site is not { } site || _gridsReady || _applyState == null || _reportedFailure) return;
+            try
+            {
+                _property ??= PropertyManager.GetAllProperties().FirstOrDefault(item => item.PropertyCode == Code);
+                if (_property == null || GameBridge.GetMember(_property, "InnerProperty") is not { } native) return;
+                var pipeline = FrameworkType("Lifecycle.BuildPipeline");
+                var built = pipeline.GetMethod("Get")?.Invoke(null, new object[] { ExpansionId });
+                if (built == null) return;
+                if (!ConfigureFloors(native, site)) return;
+                // Some installations load the navigation assembly with the main scene.
+                if (!_navigationPatched) PatchNavigation(new HarmonyLib.Harmony("schedule2.bunker"));
+                var garage = _world?.GarageSite;
+                int firstGarageDock = garage == null ? -1 : ConfigureGarageDocks(garage, native);
+
+                // The donor building is far from its actual rooms. Let the native method wake
+                // its furniture container and keep distance culling off for this property only.
+                var nativeType = native.GetType();
+                DispatchNative.SetMember(native, "ContentCullingEnabled", false);
+                var setContentCulled = AccessTools.Method(nativeType, "SetContentCulled", new[] { typeof(bool) });
+                setContentCulled?.Invoke(native, new object[] { false });
+
+                var args = new object?[] { ExpansionId, StateId, null };
+                if (_applyState.Invoke(null, args) is not true)
+                {
+                    if (firstGarageDock < 0) throw new InvalidOperationException(args[2]?.ToString());
+                    Logger.Warning($"Motor pool bays could not register: {args[2]}");
+                    List(_garageExtension!, "Docks").Clear();
+                    List(_garageExtension!, "Bounds").Clear();
+                    firstGarageDock = -1;
+                    args[2] = null;
+                    if (_applyState.Invoke(null, args) is not true)
+                        throw new InvalidOperationException(args[2]?.ToString());
+                }
+
+                if (!_terrainRuleSupported)
+                    OpenTerrainShafts(site, garage, pipeline, built);
+                if (firstGarageDock >= 0) PrepareGarageDocks(_property, firstGarageDock);
+                PlaceAnchor(native, "SpawnPoint", site.Approach, site.EntranceFacing);
+                PlaceAnchor(native, "InteriorSpawnPoint", site.UpperLanding, site.Facing);
+                PlaceAnchor(native, "NPCSpawnPoint", site.UpperLanding, site.Facing);
+                PlaceEmployeeIdlePoints(_property, native, site);
+                var poi = GameBridge.GetMember(native, "PoI") as Component;
+                if (poi != null) poi.gameObject.SetActive(false);
+                _gridsReady = true;
+                Logger.Msg($"Sublevel Bunker registered with three persistent build floors and {_property.EmployeeCapacity} employee slots.");
+            }
+            catch (Exception error)
+            {
+                _reportedFailure = true;
+                Logger.Error($"Could not register the bunker floors: {error.GetBaseException().Message}");
+            }
+        }
+
+        private static void OpenTerrainShafts(BunkerSite site, BunkerGarageSite? garage, Type pipeline, object built)
+        {
+            // MapExpansions 1.6.1 has terrain masks but does not expose them as a world-state rule.
+            var index = AccessTools.Property(pipeline, "Index")?.GetValue(null);
+            var main = index == null ? null : GameBridge.GetMember(index, "Main");
+            var terrains = main == null ? null : GameBridge.GetMember(main, "Terrains") as IEnumerable;
+            var terrain = terrains?.OfType<Terrain>().FirstOrDefault(item => item != null && item.name == site.TerrainName);
+            if (terrain == null) throw new InvalidOperationException($"Terrain '{site.TerrainName}' is unavailable.");
+            var mask = Activator.CreateInstance(FrameworkType("World.TerrainOps+HoleMask"), built)!;
+            var cut = mask.GetType().GetMethod("Cut")!;
+            int opened = AddCut(site.ShaftCut, "service lift shaft");
+            if (garage != null) opened += AddCut(garage.ShaftCut, "motor pool shaft");
+            if (opened > 0 && mask.GetType().GetMethod("Apply")!.Invoke(mask, null) is not 1)
+                throw new InvalidOperationException("The bunker lift shafts could not be cut into the terrain.");
+            Physics.SyncTransforms();
+            Logger.Msg($"Bunker lifts opened {opened} terrain cells on {terrain.name}.");
+
+            int AddCut(Bounds bounds, string name)
+            {
+                var area = Rect.MinMaxRect(bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z);
+                Func<float, float, float, bool> inside = (x, z, y) => area.Contains(new Vector2(x, z)) &&
+                    y >= bounds.min.y && y <= bounds.max.y;
+                var parameters = new object?[cut.GetParameters().Length];
+                parameters[0] = terrain;
+                parameters[1] = area;
+                parameters[2] = inside;
+                parameters[3] = name;
+                parameters[4] = 0f;
+                return (int)cut.Invoke(mask, parameters)!;
+            }
+        }
+
+        private static int ConfigureGarageDocks(BunkerGarageSite garage, object native)
+        {
+            if (GameBridge.GetMember(native, "LoadingDocks") is not { } array ||
+                (GameBridge.GetMember(array, "Length") ?? GameBridge.GetMember(array, "Count")) is not int first ||
+                PropertyManager.GetAllProperties().FirstOrDefault(property => property.PropertyCode == "bungalow") is not { } bungalow ||
+                bungalow.LoadingDocks.FirstOrDefault() is not { } template ||
+                GameBridge.GetMember(template, "S1LoadingDock") is not Component source ||
+                GameBridge.GetMember(source, "Parking") is not { } parking ||
+                DispatchNative.Members(parking, "ParkingSpots").FirstOrDefault() is not { } spot ||
+                GameBridge.GetMember(spot, "AlignmentPoint") is not Transform marker)
+            {
+                Logger.Warning("The motor pool could not find the native parking template.");
+                return -1;
+            }
+            var docks = List(_garageExtension!, "Docks");
+            docks.Clear();
+            var bounds = List(_garageExtension!, "Bounds");
+            bounds.Clear();
+            bounds.Add(new Bounds(garage.Floor + Vector3.up * 1.85f,
+                new Vector3(2f * BunkerGarageSite.Radius, 3.8f, 2f * BunkerGarageSite.Radius)));
+
+            Quaternion sourceFacing = source.transform.rotation;
+            Vector3 markerOffset = Quaternion.Inverse(sourceFacing) * (marker.position - source.transform.position);
+            float markerYaw = Mathf.DeltaAngle(sourceFacing.eulerAngles.y, marker.eulerAngles.y);
+            for (int index = 0; index < BunkerGarageSite.BayCount; index++)
+            {
+                var dock = New("PropertyDockDefinition");
+                var bayFacing = garage.BayFacing(index);
+                // The native marker is at the kerb end of the space. Face parked vans
+                // into the aisle so the drivers can pull out under their own power.
+                float yaw = bayFacing.eulerAngles.y + 180f - markerYaw;
+                Vector3 markerPosition = garage.BayPosition(index) + bayFacing * Vector3.forward * 1.45f;
+                Vector3 root = markerPosition + Vector3.up * .035f -
+                    Quaternion.Euler(0f, yaw, 0f) * markerOffset;
+                Set(dock, "Id", $"garage-bay-{index + 1:00}");
+                Set(dock, "Index", first + index);
+                Set(dock, "At", New("LocalPoint", root, yaw));
+                // The donor shares part of its parking hierarchy with its road entry.
+                // Keep the inherited points together. Dispatch routes the street approach separately.
+                docks.Add(dock);
+            }
+            return first;
+        }
+
+        private static void PrepareGarageDocks(PropertyWrapper property, int first)
+        {
+            int bay = 0;
+            foreach (var dock in property.LoadingDocks.Skip(first).Take(BunkerGarageSite.BayCount))
+            {
+                if (GameBridge.GetMember(dock, "S1LoadingDock") is not Component native || native == null) break;
+                bay++;
+                foreach (var renderer in GameBridge.ComponentsInHierarchy<Renderer>(native.transform))
+                    renderer.forceRenderingOff = true;
+                foreach (var child in GameBridge.Hierarchy(native.transform))
+                    if (GameBridge.GetNativeComponent(child.gameObject, "UnityEngine.Rendering.Universal.DecalProjector")
+                        is Behaviour decal && decal != null) decal.enabled = false;
+            }
+            Logger.Msg($"Sublevel Bunker registered {bay} native motor pool loading bays.");
+        }
+
+        private static void AddTerrainRule(IList rules, BunkerSite site, string id, string effect, Bounds area)
+        {
+            var rule = New("ObjectRule");
+            Set(rule, "Id", id);
+            Set(rule, "Side", Enum.Parse(FrameworkType("WorldSide"), "Main"));
+            Set(rule, "Effect", Enum.Parse(FrameworkType("ObjectEffect"), effect));
+            Set(rule, "Name", site.TerrainName!);
+            Set(rule, "Area", area);
+            rules.Add(rule);
+        }
+
+        private static void PlaceEmployeeIdlePoints(PropertyWrapper property, object native, BunkerSite site)
+        {
+            property.EnsureEmployeeIdlePoints(EmployeeCapacity);
+            var points = GameBridge.GetMember(native, "EmployeeIdlePoints");
+            if (points == null) return;
+            var item = points.GetType().GetProperty("Item", new[] { typeof(int) });
+            for (int index = 0; index < EmployeeCapacity; index++)
+            {
+                var point = points is Transform[] managed ? managed[index] :
+                    item?.GetValue(points, new object[] { index }) as Transform;
+                if (point == null) continue;
+                int floor = 2 - index / 12;
+                // Three pairs per wing in the clear strips beyond the furnishing grids.
+                // Leave the doors and the central landing free for staff in transit.
+                float side = index % 12 < 6 ? -1f : 1f;
+                var (x, z, yaw) = (index % 6) switch
+                {
+                    0 => (4.50f, -8.65f, 108f),
+                    1 => (6.45f, -9.70f, -60f),
+                    2 => (9.30f, -9.70f, 55f),
+                    3 => (11.05f, -8.55f, -111f),
+                    4 => (7.55f, 8.35f, 83f),
+                    _ => (9.60f, 8.95f, -104f)
+                };
+                point.SetPositionAndRotation(site.At(new Vector3(side * x, floor * BunkerSite.FloorRise, z)),
+                    site.Facing * Quaternion.Euler(0, side * yaw, 0));
+            }
+        }
+
+        private static void ConfigureInteriorNavigation(object state, BunkerSite site, BunkerGarageSite? garage)
+        {
+            var side = site.Facing * Vector3.right;
+            var end = site.Facing * Vector3.forward;
+            // Give the voxel bake space below the B3 slab and around the exterior walls.
+            const float belowFloor = 1.6f;
+            float top = 3f * BunkerSite.FloorRise + .15f;
+            var size = new Vector3(26.4f * Mathf.Abs(side.x) + 23.4f * Mathf.Abs(end.x), top + belowFloor,
+                26.4f * Mathf.Abs(side.z) + 23.4f * Mathf.Abs(end.z));
+            var bounds = garage?.NavigationBounds(site) ??
+                new Bounds(site.At(Vector3.up * ((top - belowFloor) * .5f)), size);
+            Set(state, "NavigationBounds", (Bounds?)bounds);
+            var probes = List(state, "NavigationProbes");
+            probes.Clear();
+            // Two points in the central B1 hall provide a clear first path at the service landing.
+            probes.Add(site.At(new Vector3(0f, 2f * BunkerSite.FloorRise + .04f, -6.35f)));
+            probes.Add(site.At(new Vector3(0f, 2f * BunkerSite.FloorRise + .04f, -4.15f)));
+            // Probe the shared turnaround as well as the hall and bottom floor, where
+            // clearance for wider NPCs can differ from the player's stair route.
+            probes.Add(site.At(new Vector3(0f, BunkerSite.FloorRise + .04f, 10.32f)));
+            probes.Add(site.At(new Vector3(0f, BunkerSite.FloorRise + .04f, -4.15f)));
+            probes.Add(site.At(new Vector3(0f, .04f, -4.15f)));
+        }
+
+        internal static void LoadComplete()
+        {
+            TryPrepare();
+            if (!_gridsReady || _site is not { } site) return;
+            _world?.ClearEntranceFoliage();
+            BunkerSite? previous = null;
+            if (_property?.IsOwned == true && Player.Local is { } player && player.Position.y < -3.5f &&
+                !site.ContainsInterior(player.Position) &&
+                PropertyManager.GetAllProperties().FirstOrDefault(IsDocksWarehouse) is { } warehouse &&
+                BunkerSite.TryFindLegacy(warehouse, out var oldSite))
+                previous = oldSite;
+            _world?.RestoreLanding(site, previous);
+        }
+
+        private static bool IsDocksWarehouse(PropertyWrapper item) =>
+            string.Equals(item.PropertyCode, "dockswarehouse", StringComparison.OrdinalIgnoreCase);
+
+        internal static bool VisitEntrance()
+        {
+            if (!_gridsReady || _site is not { } site || Player.Local == null) return false;
+            BunkerWorld.RecoverPlayer(site.Approach + Vector3.up * .12f, site.EntranceFacing);
+            return true;
+        }
+
+        private static bool ConfigureFloors(object property, BunkerSite site)
+        {
+            var grids = GameBridge.GetMember(property, "Grids");
+            if (grids == null || GameBridge.GetMember(grids, "Count") is not int count || count == 0) return false;
+            var donor = grids.GetType().GetProperty("Item", new[] { typeof(int) })?.GetValue(grids, new object[] { 0 }) as Component;
+            if (donor == null || GameBridge.GetMember(donor, "_coordinateToTile") == null) return false;
+
+            var siteInverse = Quaternion.Inverse(site.Facing);
+            for (int index = 0; index < Floors.Length; index++)
+            {
+                var floor = Floors[index];
+                Vector3 center = site.At(Vector3.up * (index * BunkerSite.FloorRise));
+                Set(floor, "GridOrigin", (Vector3?)center);
+                var bounds = List(floor, "Bounds");
+                bounds.Clear();
+                var right = site.Facing * Vector3.right;
+                var front = site.Facing * Vector3.forward;
+                float width = 26f * Mathf.Abs(right.x) + 23f * Mathf.Abs(front.x);
+                float length = 26f * Mathf.Abs(right.z) + 23f * Mathf.Abs(front.z);
+                bounds.Add(new Bounds(center + Vector3.up * 2f, new Vector3(width, 4f, length)));
+
+                var tiles = List(floor, "Tiles");
+                tiles.Clear();
+                // Reserve the stairs, hallways and fixed fixtures. Furniture fits in all four
+                // side rooms on each floor, regardless of the native template's grid facing.
+                Type coordinate = FrameworkType("GridCoordinate");
+                for (int x = -35; x <= 35; x++)
+                for (int z = -35; z <= 35; z++)
+                {
+                    Vector3 offset = siteInverse * donor.transform.TransformVector(new Vector3(x * .5f, 0f, z * .5f));
+                    if (InBuildArea(offset)) tiles.Add(Activator.CreateInstance(coordinate, x, z));
+                }
+            }
+            return true;
+        }
+
+        private static bool InBuildArea(Vector3 offset)
+        {
+            float side = Mathf.Abs(offset.x);
+            return (side is >= 3.25f and <= 12f && offset.z is >= -7.1f and <= .65f) ||
+                (side is >= 6.25f and <= 12f && offset.z is >= 4.1f and <= 6.6f);
+        }
+
+        private static void PlaceAnchor(object property, string member, Vector3 position, Quaternion facing)
+        {
+            if (GameBridge.GetMember(property, member) is Transform location)
+                location.SetPositionAndRotation(position, facing);
+        }
+
+        internal static void Tick()
+        {
+            if (_world == null) return;
+            _world.TickLift();
+            if (Time.unscaledTime < _nextRefresh) return;
+            _nextRefresh = Time.unscaledTime + .25f;
+            TryPrepare();
+            _world.Refresh(_gridsReady ? _property : null);
+        }
+
+        internal static string? RouteCrew(DispatchNative.Courier npc, bool intoBunker) => _world?.RouteCrew(npc, intoBunker);
+
+        internal static BunkerGarage? Garage => _gridsReady && _property?.IsOwned == true ? _world?.Garage : null;
+
+        internal static bool IsBunker(PropertyWrapper property) => property.PropertyCode == Code;
+
+        internal static void Clear()
+        {
+            _world?.Clear();
+            _world = null;
+            _site = null;
+            _property = null;
+            _gridsReady = false;
+            _reportedFailure = false;
+            _nextRefresh = 0;
+            if (_definition != null) Set(_definition, "SoldByRealtor", false);
+        }
+
+        private static Type FrameworkType(string name) => _framework!.GetType("MapExpansions." + name, true)!;
+        private static object New(string name, params object[] args) => Activator.CreateInstance(FrameworkType(name), args)!;
+        private static void Set(object target, string member, object? value) =>
+            target.GetType().GetProperty(member)!.SetValue(target, value);
+        private static IList List(object target, string member) =>
+            (IList)target.GetType().GetProperty(member)!.GetValue(target)!;
+    }
+}

@@ -1,0 +1,468 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using HarmonyLib;
+using S1API.Entities;
+using S1API.Map;
+using S1API.Property;
+using S1API.Logging;
+using Schedule2.Assets;
+using Schedule2.Clinic;
+using Schedule2.Logistics;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace Schedule2.Properties
+{
+    internal sealed class BunkerWorld
+    {
+        private const string Name = "Sublevel Bunker";
+        private const string MapId = "schedule2:sublevel_bunker";
+        private static readonly Quaternion ImportFacing = Quaternion.Euler(0f, 180f, 0f);
+        private const float ImportedSlabDepth = .24f;
+        private static readonly Log Logger = new Log("Schedule2.Bunker");
+        private readonly BunkerSite _site;
+        private readonly GameObject _root;
+        private readonly BunkerLift? _lift;
+        private readonly BunkerGarage? _garage;
+        private readonly BunkerSigns _signs = new();
+        private readonly ClinicLandscaping _entranceLandscaping = new();
+        private readonly Dictionary<int, Component> _furniture = new();
+        private readonly GameObject[] _lighting = new GameObject[3];
+        private GameObject? _stairLights;
+        private MapPOI? _marker;
+        private MapPOI? _garageMarker;
+        internal Transform Interior { get; }
+        internal BunkerGarageSite? GarageSite => _garage?.Site;
+        internal BunkerGarage? Garage => _garage;
+        private bool _wasInside;
+        private Camera? _interiorCamera;
+        private bool _previousOcclusion;
+        private float _previousFarClip;
+        private bool _limitedViewDistance;
+        private float _nextFurnitureScan;
+#if GARAGE_PLAYTEST
+        internal static bool CompareUnrestrictedRendering;
+#endif
+        private readonly MethodInfo? _setFurnitureCulled = AccessTools.Method(
+            GameBridge.GetGameType("ScheduleOne.EntityFramework.BuildableItem"), "SetCulled", new[] { typeof(bool) });
+        private readonly object[] _showFurniture = { false };
+
+        internal static bool ModelsReady => BundleLoader.LoadAuthoredPrefab("bunker_headhouse") != null &&
+            BundleLoader.LoadAuthoredPrefab("bunker_interior") != null &&
+            BundleLoader.LoadAuthoredPrefab("bunker_fitout") != null && BunkerLift.ModelsReady;
+
+        internal BunkerWorld(BunkerSite site)
+        {
+            _site = site;
+            _root = new GameObject(Name);
+            _root.SetActive(false);
+            SceneManager.MoveGameObjectToScene(_root, SceneManager.GetSceneByName("Main"));
+            try
+            {
+                var portal = AddModel("bunker_headhouse", site.Position, site.EntranceFacing * ImportFacing);
+                Quaternion orientation = site.Facing * ImportFacing;
+                Interior = new GameObject("Bunker navigation geometry").transform;
+                Interior.SetParent(_root.transform, false);
+                var shell = AddModel("bunker_interior", site.Basement - Vector3.up * ImportedSlabDepth, orientation);
+                shell.transform.SetParent(Interior, true);
+                AddModel("bunker_fitout", site.Basement, orientation, solid: false);
+                var concrete = GameBridge.ComponentsInHierarchy<MeshRenderer>(portal.transform)
+                    .SelectMany(BundleLoader.Materials)
+                    .FirstOrDefault(material => material != null && material.name.StartsWith("label_bunker_concrete"));
+                _lift = new BunkerLift(site, _root.transform, concrete, ImportFacing);
+                BunkerGarage? garage = null;
+                try
+                {
+                    if (BunkerGarageSite.Find(site) is { } garageSite)
+                    {
+                        garage = new BunkerGarage(garageSite, site, _root.transform, concrete);
+                        if (OpenGarageDoorway(shell, garage, concrete))
+                        {
+                            garage.Interior.SetParent(Interior, true);
+                            _garage = garage;
+                            garage.AddSigns(_signs, site);
+                            Logger.Msg($"Bunker motor pool: {BunkerGarageSite.BayCount} bays at {garageSite.Floor:F2}, " +
+                                $"surface entrance {garageSite.Surface:F2} facing {garageSite.Facing.eulerAngles.y:F0}.");
+                        }
+                        else Logger.Warning("The B1 wall could not be opened for the motor pool.");
+                    }
+                    else Logger.Warning("No clear terrain approach was found for the motor pool.");
+                }
+                catch (System.Exception error)
+                {
+                    Logger.Warning($"Could not install the motor pool: {error}");
+                }
+                finally
+                {
+                    if (_garage == null) garage?.Dispose();
+                }
+                if (concrete != null) _signs.BuildRooms(site, _root.transform,
+                    _garage?.SignMaterial ?? concrete, _garage != null);
+                AddLights();
+                _root.SetActive(true);
+                Physics.SyncTransforms();
+            }
+            catch
+            {
+                Clear();
+                throw;
+            }
+        }
+
+        internal void ClearEntranceFoliage()
+        {
+            // The pedestrian entrance and the vehicle lift share Main Terrain. Edit each
+            // tree batch once so disposal restores the original for both entrances.
+            var inverse = Quaternion.Inverse(_site.EntranceFacing);
+            bool OnApron(Vector3 point)
+            {
+                var local = inverse * (point - _site.Position);
+                return Mathf.Abs(local.x) <= 2.98f && local.z is >= -4.45f and <= 2.65f ||
+                       Mathf.Abs(local.x) <= 1.85f && local.z is >= -5.2f and < -4.45f;
+            }
+            bool OverlapsBranches(Vector3 point)
+            {
+                var local = inverse * (point - _site.Position);
+                return Mathf.Abs(local.x) < 4.45f && Mathf.Abs(local.y) < 3.6f &&
+                       local.z is > -5.8f and < 3.6f || GarageSite?.OverlapsEntranceFoliage(point) == true;
+            }
+            _entranceLandscaping.ClearTrees(_site.Position, OverlapsBranches, "bunker entrances",
+                point => Mathf.Abs(point.y - _site.Position.y) < 1.7f && OnApron(point));
+            _entranceLandscaping.ClearGroundCover(_site.Position, 6.1f, OnApron, "bunker lift");
+            if (GarageSite is not { } garage) return;
+            _entranceLandscaping.ClearGroundCover(garage.Surface, garage.ApronLength + 1.1f,
+                garage.OverlapsEntranceGroundCover, "bunker motor pool");
+        }
+
+        internal void Refresh(PropertyWrapper? property)
+        {
+            if (property == null) return;
+            if (Player.Local is not { } player) return;
+            _lift?.Refresh(property.IsOwned, property.Price);
+            _garage?.Refresh(property.IsOwned, player.Position);
+            _signs.Refresh(property.IsOwned);
+            if (_marker == null || _marker.IsRemoved)
+                _marker = new MapPOIBuilder(MapId).WithLabel(Name).WithPosition(_site.Approach)
+                    .WithTextVisibility(MapPOITextVisibility.Always).Build();
+            if (property.IsOwned && GarageSite is { } garageSite && (_garageMarker == null || _garageMarker.IsRemoved))
+                _garageMarker = new MapPOIBuilder(MapId + ":motor_pool").WithLabel("Bunker Motor Pool")
+                    .WithPosition(garageSite.Approach).WithTextVisibility(MapPOITextVisibility.Always).Build();
+            Vector3 offset = _site.InteriorOffset(player.Position);
+            bool inside = ContainsUnderground(player.Position);
+            if (_wasInside && !inside && offset.y < -.25f && Mathf.Abs(offset.x) < 14f && Mathf.Abs(offset.z) < 12.5f)
+                RecoverPlayer(_site.UpperLanding, _site.Facing);
+            bool inRooms = _site.ContainsInterior(player.Position) ||
+                GarageSite is { } garage && garage.ContainsUnderground(player.Position, _site) &&
+                player.Position.y < garage.Floor.y + BunkerGarageSite.WallHeight;
+#if GARAGE_PLAYTEST
+            inRooms &= !CompareUnrestrictedRendering;
+#endif
+            UpdateCamera(inside ? Camera.main : null, inRooms);
+            if (inside)
+            {
+                if (property.IsContentCulled) property.IsContentCulled = false;
+                if (!_wasInside || Time.unscaledTime >= _nextFurnitureScan)
+                {
+                    _nextFurnitureScan = Time.unscaledTime + 1.5f;
+                    FindFurniture(property);
+                }
+            }
+            _wasInside = inside;
+            int level = Mathf.Clamp(Mathf.FloorToInt((offset.y + .05f) / BunkerSite.FloorRise), 0, 2);
+            // Keep the visible landing lit before the player steps onto the first tread
+            // and until they leave the stairwell, in either direction.
+            bool nearLanding = inside && offset.z is >= .6f and <= 11.35f;
+            // The two views overlap across the centre lane. Crossing it on B2
+            // should not extinguish both landings in the middle of the turn.
+            bool upperFlight = nearLanding && level >= 1 && offset.x is > -5.18f and < .83f;
+            bool lowerFlight = nearLanding && level <= 1 && offset.x is > -.83f and < 5.18f;
+            for (int index = 0; index < _lighting.Length; index++)
+                _lighting[index].SetActive(inside && (index == level || (upperFlight && index >= 1) ||
+                    (lowerFlight && index <= 1)));
+            _stairLights?.SetActive(inside);
+        }
+
+        internal void Clear()
+        {
+            UpdateCamera(null, false);
+            _signs.Dispose();
+            _entranceLandscaping.Dispose();
+            _lift?.Dispose();
+            _garage?.Dispose();
+            _garageMarker?.Remove();
+            _marker?.Remove();
+            if (_root != null) Object.Destroy(_root);
+        }
+
+        internal void TickLift()
+        {
+            _lift?.Tick(Time.deltaTime);
+            _garage?.Tick();
+            _signs.TickEditor();
+        }
+
+        internal bool ContainsUnderground(Vector3 point) =>
+            _site.ContainsInterior(point) || _lift?.BelowSurface(point) == true ||
+            GarageSite?.ContainsUnderground(point, _site) == true;
+
+        internal string? RouteCrew(DispatchNative.Courier npc, bool intoBunker) =>
+            _lift?.RouteCrew(npc, intoBunker, _site.ContainsInterior(npc.Position) ||
+                GarageSite?.ContainsUnderground(npc.Position, _site) == true);
+
+        internal void RestoreLanding(BunkerSite site, BunkerSite? previous)
+        {
+            if (Player.Local is not { } player) return;
+            if (_lift?.BelowSurface(player.Position) == true ||
+                (!ContainsUnderground(player.Position) && previous?.ContainsInterior(player.Position) == true))
+                RecoverPlayer(site.UpperLanding, site.Facing);
+        }
+
+        private bool OpenGarageDoorway(GameObject shell, BunkerGarage garage, Material? concrete)
+        {
+            const float edge = BunkerGarageSite.BunkerWall;
+            const float doorwayHalfWidth = 1.54f;
+            const float doorwayHeight = 2.78f;
+            float level = 2f * BunkerSite.FloorRise;
+            var read = AccessTools.Method(typeof(Mesh), "GetTriangles", new[] { typeof(int), typeof(bool) });
+            var write = typeof(Mesh).GetMethods().FirstOrDefault(method => method.Name == "SetTriangles" &&
+                method.GetParameters() is var args && args.Length == 4 && args[1].ParameterType == typeof(int) &&
+                (args[0].ParameterType == typeof(int[]) || args[0].ParameterType.GenericTypeArguments.Contains(typeof(int)) &&
+                    args[0].ParameterType.Name.StartsWith("Il2CppStructArray", System.StringComparison.Ordinal)));
+            if (read == null || write == null) return false;
+            var wallParts = new List<(MeshFilter Filter, Mesh Original, int[][] Sections)>();
+            int concreteFaces = 0;
+            foreach (var filter in GameBridge.ComponentsInHierarchy<MeshFilter>(shell.transform))
+            {
+                var mesh = filter.sharedMesh;
+                if (mesh == null || !mesh.isReadable) continue;
+                if (GameBridge.GetMember(mesh, "vertices") is not { } vertexArray) continue;
+                var vertices = DispatchNative.Items(vertexArray).OfType<Vector3>()
+                    .Select(vertex => _site.InteriorOffset(filter.transform.TransformPoint(vertex))).ToArray();
+                var sections = new int[mesh.subMeshCount][];
+                bool changed = false;
+                for (int section = 0; section < sections.Length; section++)
+                {
+                    if (read.Invoke(mesh, new object[] { section, true }) is not { } nativeTriangles) return false;
+                    var triangles = DispatchNative.Items(nativeTriangles).OfType<int>().ToArray();
+                    var kept = new List<int>(triangles.Length);
+                    for (int index = 0; index < triangles.Length; index += 3)
+                    {
+                        var a = vertices[triangles[index]];
+                        var b = vertices[triangles[index + 1]];
+                        var c = vertices[triangles[index + 2]];
+                        bool fullWall = IsRearWall(a) && IsRearWall(b) && IsRearWall(c);
+                        if (fullWall)
+                        {
+                            concreteFaces++;
+                            changed = true;
+                            continue;
+                        }
+                        kept.Add(triangles[index]);
+                        kept.Add(triangles[index + 1]);
+                        kept.Add(triangles[index + 2]);
+                    }
+                    sections[section] = kept.ToArray();
+                }
+                if (changed) wallParts.Add((filter, mesh, sections));
+            }
+            if (concreteFaces < 8) return false;
+
+            var replacement = BunkerGarage.Child(Interior, "B1 rear wall and garage opening",
+                _site.At(new Vector3(0f, level, edge)), _site.Facing);
+            var material = concrete != null ? concrete : wallParts[0].Filter.GetComponent<Renderer>().sharedMaterial;
+            float panelWidth = 13f - doorwayHalfWidth;
+            for (int side = -1; side <= 1; side += 2)
+                BunkerGarage.Box(replacement, "Garage opening jamb wall",
+                    new Vector3(side * (doorwayHalfWidth + panelWidth / 2f), 1.94f, 0f),
+                    new Vector3(panelWidth, 3.88f, .28f), material);
+            BunkerGarage.Box(replacement, "Garage opening header",
+                new Vector3(0f, (doorwayHeight + 3.88f) / 2f, 0f),
+                new Vector3(2f * doorwayHalfWidth + .03f, 3.88f - doorwayHeight, .28f), material);
+            foreach (var part in wallParts)
+            {
+                var mesh = Object.Instantiate(part.Original);
+                mesh.name = part.Original.name + " with garage opening";
+                for (int section = 0; section < part.Sections.Length; section++)
+                    write.Invoke(mesh, new[] { GameBridge.UnityArray(write.GetParameters()[0].ParameterType, part.Sections[section]),
+                        (object)section, true, 0 });
+                garage.Remember(mesh);
+                part.Filter.sharedMesh = mesh;
+                part.Filter.GetComponent<MeshCollider>().sharedMesh = mesh;
+            }
+            return true;
+
+            bool IsRearWall(Vector3 point) => Mathf.Abs(point.z - edge) < .147f &&
+                point.y >= level - .008f && point.y <= level + 3.885f &&
+                Mathf.Abs(point.x) is > 12.94f and < 13.025f;
+        }
+
+        private void UpdateCamera(Camera? camera, bool enclosed)
+        {
+            if (_interiorCamera != camera)
+            {
+                if (_interiorCamera != null)
+                {
+                    _interiorCamera.useOcclusionCulling = _previousOcclusion;
+                    if (_limitedViewDistance) _interiorCamera.farClipPlane = _previousFarClip;
+                }
+                _interiorCamera = camera;
+                _limitedViewDistance = false;
+                if (camera == null) return;
+                // The bunker sits below the level's baked visibility cells.
+                _previousOcclusion = camera.useOcclusionCulling;
+                camera.useOcclusionCulling = false;
+            }
+            if (camera == null || enclosed == _limitedViewDistance) return;
+            if (enclosed)
+            {
+                _previousFarClip = camera.farClipPlane;
+                // The rooms and garage fit inside this distance, even along their longest diagonal.
+                camera.farClipPlane = Mathf.Min(_previousFarClip, 64f);
+            }
+            else camera.farClipPlane = _previousFarClip;
+            _limitedViewDistance = enclosed;
+        }
+
+        private void FindFurniture(PropertyWrapper property)
+        {
+            object? native = GameBridge.GetMember(property, "InnerProperty");
+            object? items = native == null ? null : GameBridge.GetMember(native, "BuildableItems");
+            if (items == null || GameBridge.GetMember(items, "Count") is not int count) return;
+            var indexer = items.GetType().GetProperty("Item", new[] { typeof(int) });
+            var indexArgs = new object[1];
+            for (int index = 0; index < count; index++)
+            {
+                indexArgs[0] = index;
+                if (indexer?.GetValue(items, indexArgs) is not Component item || item == null ||
+                    !_site.ContainsInterior(item.transform.position)) continue;
+                int id = item.GetInstanceID();
+                if (_furniture.ContainsKey(id)) continue;
+                _setFurnitureCulled?.Invoke(item, _showFurniture);
+                var meshes = CullTargets<MeshRenderer>(item, "MeshesToCull").ToArray();
+                var visualRoots = CullTargets<GameObject>(item, "GameObjectsToCull").ToArray();
+                if (meshes.Length == 0)
+                    meshes = visualRoots.SelectMany(root => GameBridge.ComponentsInHierarchy<MeshRenderer>(root.transform))
+                        .Where(IsVisible).ToArray();
+                if (meshes.Length == 0)
+                    meshes = GameBridge.ComponentsInHierarchy<MeshRenderer>(item.transform).Where(IsVisible).ToArray();
+
+                var network = GameBridge.GetNativeComponent(item.gameObject, "FishNet.Object.NetworkObject");
+                var observer = network == null ? null : GameBridge.GetMember(network, "NetworkObserver");
+                if (observer != null)
+                    AccessTools.Method(observer.GetType(), "SetUpdateHostVisibility", new[] { typeof(bool) })
+                        ?.Invoke(observer, _showFurniture);
+                foreach (var mesh in meshes)
+                    if (mesh != null) mesh.allowOcclusionWhenDynamic = false;
+                _furniture.Add(id, item);
+            }
+            foreach (int id in _furniture.Where(pair => pair.Value == null).Select(pair => pair.Key).ToArray())
+                _furniture.Remove(id);
+        }
+
+        private static bool IsVisible(MeshRenderer mesh) => mesh.enabled && mesh.gameObject.activeInHierarchy;
+
+        private static IEnumerable<T> CullTargets<T>(Component item, string member) where T : Object
+        {
+            var targets = GameBridge.GetMember(item, member);
+            if (targets is IEnumerable<T> enumerable)
+            {
+                foreach (var target in enumerable)
+                    if (target != null) yield return target;
+                yield break;
+            }
+            if (targets == null || (GameBridge.GetMember(targets, "Count") ?? GameBridge.GetMember(targets, "Length")) is not int count)
+                yield break;
+
+            var indexer = targets.GetType().GetProperty("Item", new[] { typeof(int) });
+            var arguments = new object[1];
+            for (int index = 0; index < count; index++)
+            {
+                arguments[0] = index;
+                if (indexer?.GetValue(targets, arguments) is T target && target != null) yield return target;
+            }
+        }
+
+        private GameObject AddModel(string asset, Vector3 position, Quaternion rotation, bool solid = true)
+        {
+            var prefab = BundleLoader.LoadAuthoredPrefab(asset)!;
+            var model = Object.Instantiate(prefab, _root.transform);
+            model.name = asset;
+            model.transform.SetPositionAndRotation(position, rotation);
+            if (solid)
+            {
+                foreach (var filter in GameBridge.ComponentsInHierarchy<MeshFilter>(model.transform))
+                {
+                    if (filter.sharedMesh == null) continue;
+                    filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
+                }
+            }
+            model.SetActive(true);
+            return model;
+        }
+
+        private void AddLights()
+        {
+            var corridor = new[] { -7.45f, -3.65f, .35f, 4.40f, 8.63f };
+            var roomCenters = new[] { -4.1f, 7.35f };
+            for (int level = 0; level < _lighting.Length; level++)
+            {
+                var group = new GameObject("B" + (3 - level) + " ceiling lights");
+                group.transform.SetParent(_root.transform, false);
+                _lighting[level] = group;
+                float height = level * BunkerSite.FloorRise + 3.57f;
+                var white = level == 1 ? new Color(.89f, .97f, 1f) : new Color(1f, .91f, .79f);
+                foreach (float z in corridor)
+                    AddCeilingLight(group.transform, _site.At(new Vector3(0f, height, z)), white, 6.1f, 2.25f);
+                foreach (float x in new[] { -8.38f, 8.38f })
+                foreach (float z in roomCenters)
+                    AddCeilingLight(group.transform, _site.At(new Vector3(x, height, z)), white, 7.6f, 2.7f);
+                group.SetActive(false);
+            }
+
+            _stairLights = new GameObject("Stairwell lights");
+            _stairLights.transform.SetParent(_root.transform, false);
+            for (int index = 0; index < 2; index++)
+            {
+                var fixture = new GameObject("Stairwell light");
+                fixture.transform.SetParent(_stairLights.transform, false);
+                fixture.transform.position = _site.At(new Vector3(index == 0 ? 2.62f : -2.62f,
+                    (index + 1) * BunkerSite.FloorRise + 1.75f, 6.05f));
+                var light = fixture.AddComponent<Light>();
+                light.type = LightType.Point;
+                light.range = 7f;
+                light.intensity = 2.05f;
+                light.color = new Color(1f, .91f, .76f);
+            }
+            _stairLights.SetActive(false);
+            AddCeilingLight(_root.transform, _site.Position + _site.EntranceFacing * new Vector3(0f, 2.59f, -2.20f),
+                new Color(1f, .88f, .67f), 5.7f, 2.1f);
+        }
+
+        private static void AddCeilingLight(Transform parent, Vector3 position, Color color, float range, float intensity)
+        {
+            var fixture = new GameObject("Overhead light");
+            fixture.transform.SetParent(parent, false);
+            fixture.transform.SetPositionAndRotation(position, Quaternion.Euler(90f, 0f, 0f));
+            var light = fixture.AddComponent<Light>();
+            light.type = LightType.Spot;
+            light.spotAngle = 116f;
+            light.innerSpotAngle = 54f;
+            light.range = range;
+            light.intensity = intensity;
+            light.color = color;
+        }
+
+        internal static void RecoverPlayer(Vector3 position, Quaternion rotation)
+        {
+            var movement = GameBridge.NativeSingleton("ScheduleOne.PlayerScripts.PlayerMovement");
+            if (movement == null && Player.Local is { } player)
+                movement = GameBridge.GetNativeComponent(player.Transform.gameObject, "ScheduleOne.PlayerScripts.PlayerMovement");
+            if (movement == null) return;
+            var teleport = AccessTools.Method(movement.GetType(), "Teleport",
+                new[] { typeof(Vector3), typeof(Quaternion), typeof(bool) });
+            if (teleport != null)
+                teleport.Invoke(movement, new object[] { position, rotation, true });
+        }
+    }
+}

@@ -1,0 +1,357 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using HarmonyLib;
+using S1API.Items;
+using S1API.Logging;
+using S1API.Products;
+using S1API.GameTime;
+using S1API.Stations;
+using Schedule2.Assets;
+using Schedule2.Core.Effects;
+using Schedule2.Logistics;
+using UnityEngine;
+using ItemCreator = S1API.Items.Storable.ItemCreator;
+using StorableItemDefinition = S1API.Items.Storable.StorableItemDefinition;
+
+namespace Schedule2.Products
+{
+    internal static class LabProducts
+    {
+        internal const string Lsd = ProductEffect.Lsd;
+        internal const string TwoCb = ProductEffect.TwoCb;
+        internal const string Ecstasy = ProductEffect.Ecstasy;
+        internal const string Mdma = ProductEffect.Mdma;
+        internal const string Cartridge = "schedule2:blotter_cartridge";
+        private const string PulseBase = "schedule2:pulse_base";
+        private const string CoolingBlend = "schedule2:cooling_blend";
+        private const string KindId = "schedule2:psychedelics";
+        private const string Provider = "schedule2:psychedelic_product";
+        private static readonly Log Logger = new Log("Schedule2.Lab");
+        private static readonly Dictionary<string, GameObject> Gestures = new();
+        private static readonly HashSet<string> Presentations = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly FieldInfo? NativeItem = AccessTools.Field(typeof(ItemInstance), "S1ItemInstance");
+        private static readonly Spec[] Products =
+        {
+            new Spec(Lsd, "LSD Blotter", "lsd_blotter", 125, .04f, "Printed on a Blotter Station."),
+            new Spec(TwoCb, "2C-B", "two_cb", 95, .11f, "Brightly stamped tablets."),
+            new Spec(Ecstasy, "Ecstasy", "ecstasy", 82, .24f, "An MDMA tablet from the Pill Press."),
+            new Spec(Mdma, "Unpressed MDMA", "mdma", 72, .24f, "Package it for sale or take it to the Pill Press.")
+        };
+        private static ProductKind? _kind;
+        private static ChemistryStationRecipe? _mdmaRecipe;
+        private static bool _metadataRegistered;
+
+        internal static string? HeldProduct(string? itemId, string? visualName) =>
+            Products.FirstOrDefault(spec => string.Equals(spec.Id, itemId, StringComparison.OrdinalIgnoreCase) ||
+                visualName?.StartsWith(spec.Asset, StringComparison.OrdinalIgnoreCase) == true)?.Id;
+
+        internal static void Initialize()
+        {
+            _kind ??= new ProductKindBuilder(KindId).WithCompatibilityDrugType(DrugType.MDMA).Build();
+            new ProductMixingProfileBuilder(_kind)
+                .WithMixerMap(ProductMixingMap.Methamphetamine)
+                .WithOutputFactoryCompatibility("schedule2:psychedelic_mix", 1)
+                .WithOutputFactory(BuildMix).Build();
+            CustomProductSaveProviderRegistry.Register(new LabSaveProvider());
+            TimeManager.OnTick += DiscoverPurchasedProduct;
+            PatchLegacyMdma();
+        }
+
+        private static void PatchLegacyMdma()
+        {
+            var item = GameBridge.GetGameType("ScheduleOne.ItemFramework.ItemInstance");
+            var slot = GameBridge.GetGameType("ScheduleOne.ItemFramework.ItemSlot");
+            var nativeProduct = GameBridge.GetGameType("ScheduleOne.Product.ProductItemInstance");
+            if (item == null || slot == null || nativeProduct == null ||
+                AccessTools.Method(slot, "SetStoredItem", new[] { item, typeof(bool) }) is not { } store) return;
+            try
+            {
+                var prefix = AccessTools.Method(typeof(LabProducts), nameof(UpgradeLegacyMdma)).MakeGenericMethod(item);
+                new HarmonyLib.Harmony("schedule2.lab-save-upgrade").Patch(store, prefix: new HarmonyMethod(prefix));
+            }
+            catch (Exception error)
+            {
+                Logger.Warning($"Could not attach the MDMA save upgrade: {error.GetBaseException().Message}");
+            }
+        }
+
+        private static void UpgradeLegacyMdma<T>(ref T __0) where T : class
+        {
+            if (__0 == null) return;
+            try
+            {
+                if (GameBridge.GetMember(__0, "ID") is not string id || id != Mdma ||
+                    GameBridge.GetMember(__0, "Quantity") is not int quantity || quantity < 1 ||
+                    ItemManager.GetDefinition(Mdma) is not CustomProductDefinition mdma ||
+                    GameBridge.GetGameType("ScheduleOne.Product.ProductItemInstance") is not { } productType) return;
+                if (DispatchNative.Cast(__0, productType) != null) return;
+                if (NativeItem?.GetValue(mdma.CreateInstance(quantity)) is T upgraded) __0 = upgraded;
+            }
+            catch (Exception error)
+            {
+                UI.ClinicUI.ReportFailure("Upgrading an older MDMA stack", error);
+            }
+        }
+
+        private static ProductMixingOutputDefinition BuildMix(ProductMixingOutput output)
+        {
+            var spec = FindSpec(output.SourceProductId, ItemManager.GetDefinition(output.SourceProductId)?.Name);
+            if (spec == null)
+                return new ProductMixingOutputDefinition(output.MixName, output.SourceKind, Math.Clamp(output.SourcePrice, 1f, 999f));
+
+            RegisterPresentation(spec, output.OutputId);
+            return new ProductMixingOutputDefinition($"{spec.Name} · {output.MixName}", output.SourceKind,
+                Math.Clamp(output.CalculateNativeValue(spec.Price), 1f, 999f));
+        }
+
+        private static Spec? FindSpec(string id, string? name) => Products.FirstOrDefault(spec => spec.Id == id ||
+            name?.StartsWith(spec.Name + " · ", StringComparison.Ordinal) == true);
+
+        internal static string? SubstanceId(ProductDefinition product) =>
+            product is CustomProductDefinition custom && custom.ProductKind.Id == KindId
+                ? FindSpec(product.ID, product.Name)?.Id : null;
+
+        internal static void CopyPresentation(string substance, string outputId)
+        {
+            if (FindSpec(substance, null) is { } spec) RegisterPresentation(spec, outputId, useBatchStrength: true);
+        }
+
+        private static void DiscoverPurchasedProduct()
+        {
+            if (LabSaveData.Batches == null || !GameBridge.IsHost) return;
+            var discovered = ProductManager.DiscoveredProducts;
+            bool mdmaKnown = discovered.Any(definition => definition.ID == Mdma);
+            bool twoCbKnown = discovered.Any(definition => definition.ID == TwoCb);
+            if (mdmaKnown && twoCbKnown) return;
+            foreach (var (_, id) in GameBridge.CarriedItems())
+            {
+                if (id == Mdma && !mdmaKnown && ItemManager.GetDefinition(id) is CustomProductDefinition mdma)
+                {
+                    mdma.Discover();
+                    mdmaKnown = true;
+                }
+                if (id == TwoCb && !twoCbKnown && ItemManager.GetDefinition(id) is CustomProductDefinition twoCb)
+                {
+                    twoCb.Discover();
+                    twoCbKnown = true;
+                }
+            }
+        }
+
+        internal static void Register()
+        {
+            if (SupplyPresentation.LoadIcon("lsd_blotter") is not { } kindIcon) return;
+            _kind ??= new ProductKindBuilder(KindId).WithCompatibilityDrugType(DrugType.MDMA).Build();
+            if (!_metadataRegistered)
+            {
+                new ProductKindMetadataBuilder(_kind).WithDisplayName("Psychedelics")
+                    .WithColor(new Color(.27f, .46f, .63f)).WithIcon(kindIcon).WithSortOrder(46)
+                    .WithSearchAliases("lsd", "2c-b", "ecstasy", "mdma").WithProductManagerVisibility(true).Build();
+                _metadataRegistered = true;
+            }
+
+            foreach (var spec in Products)
+            {
+                if (ItemManager.GetDefinition(spec.Id) is CustomProductDefinition) continue;
+                try
+                {
+                    RegisterPresentation(spec);
+                    ItemManager.EnsureItemRegistered(BuilderFor(spec).Build());
+                }
+                catch (Exception error)
+                {
+                    Logger.Warning($"Could not register {spec.Name}: {error.GetBaseException().Message}");
+                }
+            }
+            foreach (var mix in ItemManager.GetAllItemDefinitions().OfType<CustomProductDefinition>())
+                if (mix.ProductKind.Id == KindId && FindSpec(mix.ID, mix.Name) is { } spec)
+                    RegisterPresentation(spec, mix.ID);
+            RegisterIngredient(Cartridge, "Blotter Cartridge", "blotter_cartridge", 145,
+                "A sealed cartridge for the Blotter Station.");
+            RegisterIngredient(PulseBase, "Pulse Base", "pulse_base", 78, "A sealed ingredient for the lab.", chemistry: true);
+            RegisterIngredient(CoolingBlend, "Cooling Blend", "cooling_blend", 26, "A lab supply in a teal pouch.", chemistry: true);
+            RegisterRecipe();
+        }
+
+        private static void RegisterRecipe()
+        {
+            if (ItemManager.GetDefinition(Mdma) is not CustomProductDefinition ||
+                ItemManager.GetDefinition(PulseBase) is not StorableItemDefinition { HasStationItem: true } ||
+                ItemManager.GetDefinition(CoolingBlend) is not StorableItemDefinition { HasStationItem: true }) return;
+            try
+            {
+                _mdmaRecipe ??= ChemistryStationRecipes.CreateAndRegister(recipe => recipe
+                    .WithRecipeId("schedule2:unpressed_mdma")
+                    .WithTitle("Unpressed MDMA")
+                    .WithInitialAvailability(true, true)
+                    .WithIngredient(PulseBase, 1)
+                    .WithIngredient(CoolingBlend, 1)
+                    .WithProduct(Mdma, 2)
+                    .WithFinalLiquidColor(new Color(.95f, .58f, .21f))
+                    .WithCookTimeMinutes(75));
+                _mdmaRecipe.SetAvailability(true, true);
+            }
+            catch (Exception error)
+            {
+                Logger.Warning($"Could not register the Unpressed MDMA recipe: {error.GetBaseException().Message}");
+            }
+        }
+
+        private static CustomProductDefinitionBuilder BuilderFor(Spec spec)
+        {
+            // S1API owns the ID for the life of the process. The native registry
+            // can still be empty when our pre-load callback runs on the next save.
+            if (spec.Builder != null) return spec.Builder;
+            var donor = ItemManager.GetDefinition("meth") as ProductDefinition;
+            if (donor?.HasStationItem != true || _kind == null)
+                throw new InvalidOperationException("The native product template has not loaded.");
+            return spec.Builder = new CustomProductDefinitionBuilder(spec.Id, _kind)
+                .WithRepresentationsFrom(donor)
+                .WithName(spec.Name)
+                .WithDescription($"{spec.Description} {spec.Effect.Description} Fair price: ${spec.Price} per unit.")
+                .WithLegalStatus(LegalStatus.Illegal)
+                .WithProductPrice(spec.Price)
+                .WithBaseAddictiveness(spec.Addictiveness)
+                .WithEffectDurations(spec.Seconds, spec.Seconds)
+                .WithValidPackaging(ItemManager.GetAllItemDefinitions().OfType<PackagingDefinition>().ToArray())
+                .WithNativeMixerMap(ProductMixingMap.Methamphetamine)
+                .WithSaveProvider(Provider, 1, spec.Id);
+        }
+
+        private static void RegisterPresentation(Spec spec, string? productId = null, bool useBatchStrength = false)
+        {
+            string id = productId ?? spec.Id;
+            if (Presentations.Contains(id)) return;
+            var model = BundleLoader.LoadAuthoredPrefab(spec.Asset) ??
+                throw new InvalidOperationException($"Missing authored model {spec.Asset}.");
+            var icon = SupplyPresentation.LoadIcon(spec.Asset) ??
+                throw new InvalidOperationException($"Missing authored icon {spec.Asset}.");
+            // The upright pouch is printed on +Z. The tablets and blotter are printed on top.
+            var heldAngles = spec.Id == Mdma ? new Vector3(-14f, 204f, 8f) : new Vector3(-36f, 8f, 10f);
+            var profile = new ProductPresentationProfileBuilder()
+                .WithLooseVisual(() => model).WithStoredVisual(() => model)
+                .WithHeldVisual(() => model, new ProductPresentationTransform(Vector3.zero, heldAngles, Vector3.one * .66f))
+                .WithAvatarHeldVisual(() => model, new ProductPresentationTransform(Vector3.zero,
+                    new Vector3(-20f, 0f, 10f), Vector3.one * .55f))
+                .WithStationVisual(() => model).WithFunctionalProductVisual(() => model)
+                .WithIcon(() => icon).WithConsumptionPrefab(() => Gesture(spec, model)).Build();
+            ProductPresentationProfileRegistry.RegisterForProduct("schedule2", id, profile);
+
+            var consumption = new ProductConsumptionProfileBuilder()
+                .WithProviderCompatibility("schedule2:psychedelic_effect", 1)
+                .OnPlayerApply(context =>
+                {
+                    if (!context.IsLocalPlayer) return;
+                    if (useBatchStrength && BatchProducts.Composition(context.ProductId) is { } batch)
+                        DrugScreenEffects.PlayBatch(context.ProductId, batch);
+                    else DrugScreenEffects.Play(context.ProductId, new EffectPlan(spec.Effect));
+                })
+                .OnPlayerClear(context =>
+                {
+                    if (context.IsLocalPlayer) DrugScreenEffects.Clear(context.ProductId);
+                }).Build();
+            ProductConsumptionProfileRegistry.RegisterForProduct(id, consumption);
+            Presentations.Add(id);
+        }
+
+        private static GameObject Gesture(Spec spec, GameObject model)
+        {
+            if (Gestures.TryGetValue(spec.Id, out var cached) && cached != null) return cached;
+            var source = ItemManager.GetAllItemDefinitions().OfType<ShroomDefinition>()
+                .Select(GameBridge.GetConsumeAnimation).FirstOrDefault(animation => animation != null)
+                ?? throw new InvalidOperationException("The native hand-to-mouth animation is unavailable.");
+            var gesture = OpioidConsumption.BuildGesture(source, model, spec.Id is Lsd or Mdma ? .035f : .025f);
+            Gestures[spec.Id] = gesture;
+            return gesture;
+        }
+
+        internal static void StockWarehouse()
+        {
+            var shop = OpioidRegistry.FindOscarShop();
+            if (shop == null)
+            {
+                Logger.Warning("Oscar's warehouse shop was unavailable for lab equipment and supplies.");
+                return;
+            }
+
+            shop.RemoveItem(Mdma);
+            foreach (string id in new[] { LabStations.BlotterStation, LabStations.PillPress, Cartridge, PulseBase, CoolingBlend, TwoCb })
+            {
+                if (ItemManager.GetDefinition(id) is not { } item) continue;
+                if (id == TwoCb && item is ProductDefinition tablet) tablet.BasePurchasePrice = 62f;
+                if (!shop.HasItem(id) && shop.AddItem(item))
+                    Logger.Msg($"Stocked {item.Name} at {shop.Name}.");
+            }
+        }
+
+        private static void RegisterIngredient(string id, string name, string asset, int price, string description,
+            bool chemistry = false)
+        {
+            if (ItemManager.GetDefinition(id) is StorableItemDefinition existing)
+            {
+                ItemManager.PreserveRuntimeItem(existing);
+                return;
+            }
+            var model = BundleLoader.LoadAuthoredPrefab(asset);
+            var icon = SupplyPresentation.LoadIcon(asset);
+            var template = SupplyPresentation.StoredItemTemplate();
+            if (model == null || icon == null || template == null) return;
+            var stored = SupplyPresentation.TryReplaceMesh(template, model);
+            if (stored == null) return;
+            var builder = ItemCreator.CreateBuilder();
+            if (chemistry)
+            {
+                if (ItemManager.GetDefinition("acid") is not StorableItemDefinition { StationItemPrefab: { } station } source ||
+                    SupplyPresentation.TryReplaceMesh(station, model) is not { } stationItem) return;
+                builder = ItemCreator.CloneFrom(source).WithStationItem(stationItem);
+            }
+            var item = builder
+                .WithBasicInfo(id, name, description, ItemCategory.Ingredient)
+                .WithStackLimit(20).WithPricing(price, .5f).WithLegalStatus(LegalStatus.Illegal)
+                .WithIcon(icon).WithStoredItem(stored).Build();
+            ItemManager.PreserveRuntimeItem(item);
+        }
+
+        private sealed class LabSaveProvider : ICustomProductSaveProvider
+        {
+            public string ProviderId => Provider;
+            public int MaximumDescriptorVersion => 1;
+
+            public CustomProductDefinitionBuilder? Restore(CustomProductSaveDescriptor descriptor)
+            {
+                var spec = Products.FirstOrDefault(product =>
+                    string.Equals(product.Id, descriptor.ProductId, StringComparison.OrdinalIgnoreCase));
+                if (spec == null) return null;
+                RegisterPresentation(spec);
+                return BuilderFor(spec);
+            }
+        }
+
+        private sealed class Spec
+        {
+            internal CustomProductDefinitionBuilder? Builder;
+
+            internal Spec(string id, string name, string asset, int price, float addictiveness, string description)
+            {
+                Id = id;
+                Name = name;
+                Asset = asset;
+                Price = price;
+                Addictiveness = addictiveness;
+                Description = description;
+                Effect = ProductEffect.Find(id) ?? throw new ArgumentException(id);
+            }
+
+            internal string Id { get; }
+            internal string Name { get; }
+            internal string Asset { get; }
+            internal int Price { get; }
+            internal float Addictiveness { get; }
+            internal int Seconds => Effect.Seconds;
+            internal string Description { get; }
+            internal ProductEffect Effect { get; }
+        }
+    }
+}

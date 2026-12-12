@@ -1,0 +1,46 @@
+# Local project handoff
+/HANDOFF*.md
+
+# .NET / Visual Studio / Rider
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.cache
+TestResults/
+coverage/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Unity
+Library/
+Temp/
+Obj/
+Logs/
+MemoryCaptures/
+UserSettings/
+[Aa]ssets/unity/Library/
+[Aa]ssets/unity/Temp/
+[Aa]ssets/unity/Obj/
+[Aa]ssets/unity/Logs/
+[Aa]ssets/unity/UserSettings/
+[Aa]ssets/unity/MemoryCaptures/
+
+# Blender backup files
+*.blend1
+*.blend2
+*.blend3
+
+# Local MelonLoader / game output overrides
+UserData/
+Mods/
+
+# Generated working files
+__pycache__/
+*.pyc
+/assets/unity/TempBundleOut/

@@ -1,0 +1,269 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using Newtonsoft.Json;
+using S1API.Items;
+using S1API.Products;
+using S1API.Properties.Interfaces;
+using Schedule2.Core.Market;
+using Schedule2.Core.Effects;
+using Schedule2.Core.Opioids;
+using Schedule2.Logistics;
+using Schedule2.Market;
+using UnityEngine;
+
+namespace Schedule2.Products
+{
+    internal static class BatchProducts
+    {
+        private const string ProviderId = "schedule2:batch_recipe";
+        private static ProductKind? _kind;
+
+        internal static void Register()
+        {
+            _kind = new ProductKindBuilder("schedule2:batch")
+                .WithCompatibilityDrugType(DrugType.Methamphetamine).Build();
+            if (SupplyPresentation.LoadIcon("pharmaceutical_cut") is { } icon)
+            {
+                new ProductKindMetadataBuilder(_kind).WithDisplayName("Blends & Cuts")
+                    .WithColor(new Color(.25f, .48f, .49f)).WithIcon(icon)
+                    .WithSortOrder(47).WithSearchAliases("blend", "cut").WithProductManagerVisibility(true).Build();
+            }
+            new ProductMixingProfileBuilder(_kind)
+                .WithMixerMap(ProductMixingMap.Methamphetamine)
+                .WithOutputFactoryCompatibility("schedule2:batch_mix", 1)
+                .WithOutputFactory(ContinueMix).Build();
+            CustomProductSaveProviderRegistry.Register(new SaveProvider());
+            var effects = new ProductConsumptionProfileBuilder()
+                .WithProviderCompatibility("schedule2:batch_effect", 1)
+                .OnPlayerApply(context =>
+                {
+                    if (!context.IsLocalPlayer || Composition(context.ProductId) is not { } batch) return;
+                    DrugScreenEffects.PlayBatch(context.ProductId, batch);
+                })
+                .OnPlayerClear(context =>
+                {
+                    if (context.IsLocalPlayer) DrugScreenEffects.Clear(context.ProductId);
+                }).Build();
+            ProductConsumptionProfileRegistry.RegisterForProductKind(_kind, effects);
+        }
+
+        internal static BatchComposition? Composition(string id)
+        {
+            if (MarketSaveData.Compositions?.TryGetValue(id, out var composition) == true) return composition;
+            if (ItemManager.GetDefinition(id) is not ProductDefinition product) return null;
+            if (product is CustomProductDefinition custom)
+            {
+                if (custom.ProductKind.Id == OpioidCatalog.ProductKindId &&
+                    OpioidCatalog.TryGetProduct(custom.ID, custom.Name, out var opioid, out int cuts))
+                    return BatchComposition.Single(opioid.ProductId, cuts);
+                return LabProducts.SubstanceId(custom) is { } lab ? BatchComposition.Single(lab) : null;
+            }
+            string? substance = product.PrimaryDrugType switch
+            {
+                DrugType.Marijuana => "weed",
+                DrugType.Methamphetamine => "meth",
+                DrugType.Cocaine => "cocaine",
+                DrugType.Shrooms => "shrooms",
+                _ => null
+            };
+            return substance == null ? null : BatchComposition.Single(substance);
+        }
+
+        internal static string Name(string id) => id switch
+        {
+            "weed" => "Weed", "meth" => "Meth", "cocaine" => "Cocaine", "shrooms" => "Shrooms",
+            _ => ItemManager.GetDefinition(id)?.Name ?? id
+        };
+
+        internal static double HabitStrength(string id) =>
+            OpioidCatalog.TryGetBatch(id, out var spec, out _) ? spec.BaseAddictiveness : id switch
+            {
+                "weed" => .46, "meth" => .74, "cocaine" => .68, "shrooms" => .26,
+                LabProducts.Lsd => .12, LabProducts.TwoCb => .18, LabProducts.Ecstasy or LabProducts.Mdma => .28, _ => .34
+            };
+
+        internal static Recipe? Preview(ProductDefinition source, string addonId, Quality quality)
+        {
+            BatchComposition? primary = Composition(source.ID);
+            if (primary == null) return null;
+            bool cut = addonId == OpioidCatalog.CuttingAgentId;
+            var secondary = cut ? null : ItemManager.GetDefinition(addonId) as ProductDefinition;
+            var secondaryComposition = secondary == null ? null : Composition(secondary.ID);
+            string? unpressed = PillBatches.UnpressedName(primary.Primary);
+
+            float value = source.MarketValue > 0 ? source.MarketValue : source.BasePrice;
+            BatchComposition composition;
+            string[] effects;
+            string name;
+            if (cut || secondaryComposition != null)
+            {
+                composition = cut ? primary.Cut() : primary.Blend(secondaryComposition!);
+                effects = source.Properties.Concat(secondary?.Properties ?? Array.Empty<PropertyBase>())
+                    .Select(effect => effect.ID).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToArray();
+                if (secondary != null) value = (value + Math.Max(secondary.BasePrice, secondary.MarketValue)) / 2f;
+                if (cut && OpioidCatalog.TryGetBatch(primary.Primary, out var spec, out _)) value = spec.BasePrice;
+                name = cut ? $"Cut {Name(primary.Primary)} ({composition.Substances.Values.Sum():0.##%})" :
+                    $"{Name(primary.Primary)} & {Name(secondaryComposition!.Primary)} Blend";
+            }
+            else
+            {
+                if (unpressed == null || ItemManager.GetDefinition(addonId) is not { } ingredient ||
+                    NativeMixerProperties(source, ingredient) is not { } mixed) return null;
+                composition = primary;
+                effects = DispatchNative.Items(mixed).Select(effect => DispatchNative.ReadString(effect, "ID"))
+                    .Where(id => id.Length != 0).ToArray();
+                var manager = GameBridge.GetGameType("ScheduleOne.Product.ProductManager");
+                if (manager?.GetMethod("CalculateProductValue", new[] { typeof(float), mixed.GetType() })
+                    ?.Invoke(null, new[] { (object)source.BasePrice, mixed }) is float mixedValue)
+                    value = mixedValue;
+                name = $"{Name(primary.Primary)} · {ingredient.Name}";
+            }
+            string template = source is CustomProductDefinition
+                ? primary.Primary switch { "weed" => "ogkush", "cocaine" => "cocaine", _ => "meth" }
+                : source.ID;
+            var data = new BatchDescriptor
+            {
+                Composition = composition, Effects = effects, Template = template, Name = name,
+                Price = Math.Clamp(value, 1f, 999f), Quality = cut ? (Quality)Math.Max(0, (int)quality - 1) : quality
+            };
+            return new Recipe(cut ? 2 : 1, data, unpressed);
+        }
+
+        private static object? NativeMixerProperties(ProductDefinition source, ItemDefinition ingredient)
+        {
+            if (GameBridge.NativeProduct(source) is not { } product ||
+                GameBridge.GetMember(ingredient, "S1ItemDefinition") is not { } item ||
+                GameBridge.GetGameType("ScheduleOne.Product.PropertyItemDefinition") is not { } propertyType ||
+                DispatchNative.Cast(item, propertyType) is not { } propertyItem ||
+                DispatchNative.Members(propertyItem, "Properties").FirstOrDefault() is not { } effect ||
+                GameBridge.GetMember(product, "Properties") is not { } properties ||
+                GameBridge.GetMember(product, "DrugType") is not { } drugType ||
+                GameBridge.GetGameType("ScheduleOne.Effects.EffectMixCalculator") is not { } calculator)
+                return null;
+
+            return calculator.GetMethods().FirstOrDefault(method => method.IsStatic && method.Name == "MixProperties" &&
+                method.GetParameters().Length == 3 && method.GetParameters()[1].ParameterType.IsInstanceOfType(effect))
+                ?.Invoke(null, new[] { properties, effect, drugType });
+        }
+
+        internal static string Describe(BatchComposition composition) => string.Join("  ·  ",
+            composition.Substances.OrderByDescending(part => part.Value).ThenBy(part => part.Key)
+                .Select(part => $"{Name(part.Key)} {part.Value:0.##%}"));
+
+        internal static CustomProductDefinition? Create(BatchDescriptor data)
+        {
+            string json = JsonConvert.SerializeObject(data, Formatting.None);
+            string id = DescriptorId("schedule2:batch_", json);
+            var product = ItemManager.GetDefinition(id) as CustomProductDefinition;
+            if (product == null) product = Build(id, data, json)?.Build();
+            // S1API can restore the definition before this save has the same recipe.
+            else if (MarketSaveData.Compositions?.ContainsKey(id) == false) Remember(id, data.Composition);
+            if (product != null && OpioidCatalog.TryGetBatch(data.Composition.Primary, out var opioid, out _))
+                OpioidEquipPresentation.ConfigurePrefab(product, opioid.Tier);
+            return product;
+        }
+
+        internal static string DescriptorId(string prefix, string json)
+        {
+            using var hash = SHA256.Create();
+            return prefix + BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(json)))
+                .Replace("-", "").ToLowerInvariant().Substring(0, 24);
+        }
+
+        private static CustomProductDefinitionBuilder? Build(string id, BatchDescriptor data, string json)
+        {
+            if (_kind == null || (ItemManager.GetDefinition(data.Template) as ProductDefinition ??
+                                  ItemManager.GetDefinition("meth") as ProductDefinition) is not { } template) return null;
+            Remember(id, data.Composition);
+            var builder = new CustomProductDefinitionBuilder(id, _kind).WithRepresentationsFrom(template);
+            string description = Describe(data.Composition);
+            if (EffectPlan.FromBatch(data.Composition) is { } effect)
+            {
+                builder.WithEffectDurations(effect.Seconds, effect.Seconds);
+                description += $" {effect.Main.Name} — {effect.Main.Hint}";
+            }
+            return builder.WithName(data.Name).WithDescription(description)
+                .WithProductPrice(data.Price).WithDefaultQuality(data.Quality).WithLegalStatus(LegalStatus.Illegal)
+                .WithProperties(data.Effects.Select(effect => new EffectId(effect)).ToArray())
+                .WithBaseAddictiveness((float)Math.Clamp(data.Composition.Substances.Sum(part =>
+                    part.Value * HabitStrength(part.Key)), 0d, 1d))
+                .WithValidPackaging(ItemManager.GetAllItemDefinitions().OfType<PackagingDefinition>().ToArray())
+                .WithNativeMixerMap(ProductMixingMap.Methamphetamine).WithSaveProvider(ProviderId, 1, json);
+        }
+
+        private static ProductMixingOutputDefinition ContinueMix(ProductMixingOutput output)
+        {
+            var composition = Composition(output.SourceProductId);
+            if (composition != null) Remember(output.OutputId, composition);
+            return new ProductMixingOutputDefinition(output.MixName, output.SourceKind,
+                Math.Clamp(output.CalculateNativeValue(output.SourcePrice), 1f, 999f));
+        }
+
+        private static void Remember(string id, BatchComposition composition)
+        {
+            if (MarketSaveData.Compositions is { } entries) entries[id] = composition;
+            if (OpioidCatalog.TryGetBatch(composition.Primary, out var spec, out _))
+                OpioidRegistry.RegisterPresentation(id, spec);
+            else LabProducts.CopyPresentation(composition.Primary, id);
+        }
+
+        internal static void RestorePresentations()
+        {
+            if (MarketSaveData.Compositions is not { } entries) return;
+            foreach (var pair in entries.ToArray())
+            {
+                Remember(pair.Key, pair.Value);
+                if (ItemManager.GetDefinition(pair.Key) is CustomProductDefinition product &&
+                    OpioidCatalog.TryGetBatch(pair.Value.Primary, out var opioid, out _))
+                    OpioidEquipPresentation.ConfigurePrefab(product, opioid.Tier);
+            }
+        }
+
+        internal sealed class Recipe
+        {
+            internal Recipe(int yield, BatchDescriptor descriptor, string? unpressedName)
+            {
+                Yield = yield;
+                Descriptor = descriptor;
+                UnpressedName = unpressedName;
+            }
+
+            internal int Yield { get; }
+            internal BatchDescriptor Descriptor { get; }
+            internal string? UnpressedName { get; }
+        }
+
+        internal sealed class BatchDescriptor
+        {
+            public BatchComposition Composition { get; set; } = new();
+            public string[] Effects { get; set; } = Array.Empty<string>();
+            public string Template { get; set; } = "";
+            public string Name { get; set; } = "";
+            public float Price { get; set; }
+            public Quality Quality { get; set; }
+        }
+
+        private sealed class SaveProvider : ICustomProductSaveProvider
+        {
+            public string ProviderId => BatchProducts.ProviderId;
+            public int MaximumDescriptorVersion => 1;
+            public CustomProductDefinitionBuilder? Restore(CustomProductSaveDescriptor descriptor) =>
+                JsonConvert.DeserializeObject<BatchDescriptor>(descriptor.ProviderData) is { } data
+                    ? Build(descriptor.ProductId, data, descriptor.ProviderData) : null;
+        }
+
+        private sealed class EffectId : PropertyBase
+        {
+            internal EffectId(string id) => ID = id;
+            public override string ID { get; }
+            public override string Name => ID;
+            public override string name => ID;
+            public override string Description => "";
+            public override int Tier => 0;
+            public override float Addictiveness => 0;
+        }
+    }
+}

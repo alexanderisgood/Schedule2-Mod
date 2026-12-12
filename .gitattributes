@@ -1,0 +1,19 @@
+# Auto-detect text files and normalize line endings
+* text=auto
+
+# C# and project files
+*.cs text eol=lf
+*.csproj text eol=lf
+*.sln text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.json text eol=lf
+
+# Store authored assets directly so GitHub's source archives are self-contained.
+*.blend binary
+*.fbx binary
+*.bundle binary
+*.png binary
+*.s2m binary
