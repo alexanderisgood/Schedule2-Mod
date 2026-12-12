@@ -4,6 +4,7 @@ using Newtonsoft.Json;
 using S1API.Items;
 using S1API.Logging;
 using Schedule2.Assets;
+using Schedule2.Core.Market;
 using Schedule2.Core.Opioids;
 using UnityEngine;
 using ItemCreator = S1API.Items.Storable.ItemCreator;
@@ -30,7 +31,7 @@ namespace Schedule2.Products
         {
             if (LabSaveData.Unpressed is not { } entries) return null;
             var data = recipe.Descriptor;
-            string id = BatchProducts.DescriptorId("schedule2:unpressed_", JsonConvert.SerializeObject(data, Formatting.None));
+            string id = BatchTransfer.DescriptorId("schedule2:unpressed_", JsonConvert.SerializeObject(data, Formatting.None));
             var packet = Register(id, data);
             if (packet != null) entries[id] = data;
             return packet;

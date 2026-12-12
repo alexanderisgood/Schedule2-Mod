@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using Newtonsoft.Json;
 using S1API.Items;
 using S1API.Products;
@@ -18,7 +16,7 @@ namespace Schedule2.Products
 {
     internal static class BatchProducts
     {
-        private const string ProviderId = "schedule2:batch_recipe";
+        internal const string ProviderId = "schedule2:batch_recipe";
         private static ProductKind? _kind;
 
         internal static void Register()
@@ -151,12 +149,12 @@ namespace Schedule2.Products
 
         internal static string Describe(BatchComposition composition) => string.Join("  ·  ",
             composition.Substances.OrderByDescending(part => part.Value).ThenBy(part => part.Key)
-                .Select(part => $"{Name(part.Key)} {part.Value:0.##%}"));
+                .Select(part => FormattableString.Invariant($"{Name(part.Key)} {part.Value:0.##%}")));
 
         internal static CustomProductDefinition? Create(BatchDescriptor data)
         {
             string json = JsonConvert.SerializeObject(data, Formatting.None);
-            string id = DescriptorId("schedule2:batch_", json);
+            string id = BatchTransfer.DescriptorId(BatchTransfer.Prefix, json);
             var product = ItemManager.GetDefinition(id) as CustomProductDefinition;
             if (product == null) product = Build(id, data, json)?.Build();
             // S1API can restore the definition before this save has the same recipe.
@@ -166,11 +164,26 @@ namespace Schedule2.Products
             return product;
         }
 
-        internal static string DescriptorId(string prefix, string json)
+        internal static bool RestoreFromHost(string id, string json)
         {
-            using var hash = SHA256.Create();
-            return prefix + BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(json)))
-                .Replace("-", "").ToLowerInvariant().Substring(0, 24);
+            // Only called for an entry requested from the active host manifest and
+            // verified by BatchTransfer. Build using the same provider as a saved game.
+            var data = CoopLink.Read<BatchDescriptor>(json);
+            if (data == null || data.Template is not { Length: > 0 and <= 128 } ||
+                data.Name is not { Length: > 0 and <= 512 } || !float.IsFinite(data.Price) ||
+                data.Price is < 1 or > 999 || !Enum.IsDefined(typeof(Quality), data.Quality) ||
+                data.Effects == null || data.Effects.Length > 32 ||
+                data.Effects.Any(effect => effect is not { Length: > 0 and <= 128 }) ||
+                data.Composition?.Substances is not { Count: > 0 and <= 32 } parts ||
+                data.Composition.Primary is not { Length: > 0 and <= 128 } primary || !parts.ContainsKey(primary) ||
+                data.Composition.Cuts < 0 || parts.Any(part => part.Key.Length is 0 or > 128 ||
+                    !double.IsFinite(part.Value) || part.Value is < 0 or > 1) || parts.Values.Sum() > 1.000001)
+                return false;
+            if (ItemManager.GetDefinition(id) is CustomProductDefinition) return true;
+            var product = Build(id, data, json)?.Build();
+            if (product == null) return false;
+            ItemManager.EnsureItemRegistered(product);
+            return true;
         }
 
         private static CustomProductDefinitionBuilder? Build(string id, BatchDescriptor data, string json)

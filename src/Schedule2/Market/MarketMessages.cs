@@ -32,8 +32,6 @@ namespace Schedule2.Market
         private static Text? _entryText;
         private static Text? _title;
         private static Text? _reputation;
-        private static RectTransform? _connectionsPanel;
-        private static Text? _connectionsReputation;
         private static Text? _postLabel;
         private static Text? _priceLabel;
         private static float _noticeUntil;
@@ -51,27 +49,32 @@ namespace Schedule2.Market
             try
             {
                 Type? messages = GameBridge.GetGameType("ScheduleOne.UI.Phone.Messages.MessagesApp");
-                if (messages == null) return;
-                var setOpen = AccessTools.Method(messages, "SetOpen", new[] { typeof(bool) });
+                var setOpen = messages == null ? null : AccessTools.Method(messages, "SetOpen", new[] { typeof(bool) });
                 if (setOpen != null)
                     harmony.Patch(setOpen, postfix: new HarmonyMethod(typeof(MarketMessages), nameof(OnSetOpen)));
 
-                var conversation = AccessTools.Method(messages, "SetCurrentConversation");
+                var conversation = messages == null ? null : AccessTools.Method(messages, "SetCurrentConversation");
                 if (conversation != null)
                     harmony.Patch(conversation, prefix: new HarmonyMethod(typeof(MarketMessages), nameof(CloseGroup)));
 
-                var onExit = AccessTools.Method(messages, "OnExit");
+                var onExit = messages == null ? null : AccessTools.Method(messages, "OnExit");
                 if (onExit != null && onExit.GetParameters().Length == 1)
                     harmony.Patch(onExit, prefix: new HarmonyMethod(typeof(MarketMessages), nameof(OnExit)));
-
-                Type? connections = GameBridge.GetGameType("ScheduleOne.UI.Phone.ContactsApp.ContactsApp");
+            }
+            catch (Exception exception)
+            {
+                ClinicUI.ReportFailure("Attaching the customer group to Messages", exception);
+            }
+            try
+            {
+                Type? connections = GameBridge.GetGameType(RegionInfluence.Contacts);
                 var openConnections = connections == null ? null : AccessTools.Method(connections, "SetOpen", new[] { typeof(bool) });
                 if (openConnections != null)
                     harmony.Patch(openConnections, postfix: new HarmonyMethod(typeof(MarketMessages), nameof(OnConnectionsOpen)));
             }
             catch (Exception exception)
             {
-                ClinicUI.ReportFailure("Attaching the customer group to Messages", exception);
+                ClinicUI.ReportFailure("Attaching regional details to Contacts", exception);
             }
 
             try
@@ -263,33 +266,21 @@ namespace Schedule2.Market
 
         private static void OnConnectionsOpen(object __instance, bool __0)
         {
-            if (!__0 || CustomerMarket.Group is not { Joined: true } group) return;
+            if (!__0) return;
             try
             {
-                if (_connectionsReputation == null &&
-                    GameBridge.GetMember(__instance, "uiScreen") is Component screen &&
-                    screen.GetComponent<RectTransform>() is { } rect && rect != null)
-                {
-                    _connectionsPanel = Box(rect, Header, .72f, .93f, .995f, .997f);
-                    ClinicUI.Round(_connectionsPanel.GetComponent<Image>());
-                    _connectionsReputation = Label(_connectionsPanel, "", 18, .035f, .03f, .965f, .97f, Green);
-                    _connectionsReputation.alignment = TextAnchor.MiddleCenter;
-                    _connectionsPanel.SetAsLastSibling();
-                }
-                UpdateConnections(group);
+                RegionInfluence.Opened(__instance);
             }
             catch (Exception exception)
             {
-                ClinicUI.ReportFailure("Showing street reputation in Connections", exception);
+                ClinicUI.ReportFailure("Opening regional details in Contacts", exception);
             }
         }
 
         internal static void Reset()
         {
             ResetMessages();
-            if (_connectionsPanel != null) UnityEngine.Object.Destroy(_connectionsPanel.gameObject);
-            _connectionsPanel = null;
-            _connectionsReputation = null;
+            RegionInfluence.Reset();
         }
 
         private static void ResetMessages()
@@ -427,7 +418,6 @@ namespace Schedule2.Market
                     string preview = state is { Joined: true } ? Preview(state) : "Share a daily stock list with customers.";
                     _preview.text = preview;
                 }
-                if (state is { Joined: true } connected) UpdateConnections(connected);
                 if (_group == null || !_group.gameObject.activeSelf || _rows == null ||
                     state is not { Joined: true } group) return;
 
@@ -443,12 +433,6 @@ namespace Schedule2.Market
             {
                 ClinicUI.ReportFailure("Refreshing the customer group", exception);
             }
-        }
-
-        private static void UpdateConnections(MarketState group)
-        {
-            if (_connectionsReputation != null)
-                _connectionsReputation.text = ReputationText(group, "\n");
         }
 
         internal static string MemberText(MarketState group)

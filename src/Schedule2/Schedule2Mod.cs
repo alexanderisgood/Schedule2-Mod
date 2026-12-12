@@ -13,7 +13,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.124", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.125", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -32,6 +32,7 @@ namespace Schedule2
         public override void OnInitializeMelon()
         {
             ModConfig.Initialize();
+            BatchJoin.Install();
             PlaytestSettings.Initialize();
             try
             {
@@ -88,6 +89,7 @@ namespace Schedule2
         {
             DrugScreenEffects.RestoreCamera();
             MarketMessages.UpdateNameInput();
+            RegionInfluence.Tick();
             CustomerAddictionUI.UpdateHover();
             BunkerProperty.Tick();
             CoopLink.Tick();

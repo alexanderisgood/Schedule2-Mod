@@ -5,15 +5,16 @@ using S1API.Entities;
 using S1API.Logging;
 using Schedule2.Clinic;
 using Schedule2.Market;
+using Schedule2.Products;
 using Schedule2.Properties;
 
 namespace Schedule2
 {
-    // Post-load requests share the existing reliable FishNet channel. The bunker
-    // handshake remains synchronous and independent of the gameplay message queue.
+    // Saved recipes run before player spawn. Clinic and customer requests wait
+    // for load completion. Bunker acknowledgements stay on their own immediate path.
     internal static class CoopLink
     {
-        internal const int MaxLength = 4096;
+        internal const int MaxLength = Core.Market.BatchTransfer.MaxLength;
         private static readonly Log Logger = new("Schedule2.Coop");
         private static readonly Queue<(int? Peer, string Text)> Inbox = new();
         private static readonly JsonSerializerSettings Options = new()
@@ -44,6 +45,11 @@ namespace Schedule2
 
         internal static void Enqueue(int? peer, string text)
         {
+            if (text.Length is > 1 and <= MaxLength && text[0] == 'R')
+            {
+                BatchJoin.Enqueue(peer, text);
+                return;
+            }
             if (!ClinicModule.Ready || text.Length < 2 || text[0] is not ('C' or 'D') || Inbox.Count >= 64) return;
             Inbox.Enqueue((peer, text));
         }
@@ -61,6 +67,7 @@ namespace Schedule2
 
         internal static void Tick()
         {
+            BatchJoin.Tick();
             if (!ClinicModule.Ready) return;
             for (int i = 0; i < 8 && Inbox.Count > 0; i++)
             {
@@ -83,6 +90,7 @@ namespace Schedule2
         internal static void Reset()
         {
             Inbox.Clear();
+            BatchJoin.Reset();
             ClinicCoop.Reset();
             DependenceSync.Reset();
         }

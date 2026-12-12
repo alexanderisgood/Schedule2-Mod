@@ -2,9 +2,9 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.124 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.124/Schedule2-v0.1.124-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.124)
+**[Download Schedule 2 v0.1.125 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.125/Schedule2-v0.1.125-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.125)
 
-For co-op, update the host and every joining player to v0.1.124. This release adds guest clinic visits, shared customer records and a way to locate the missing Mixing Mania call. Automated checks passed. The new features still need confirmation in a live session. Back up your save before updating.
+For co-op, update the host and every joining player to v0.1.125. If a guest was stuck on Spawning Player with a missing saved batch, restart both games with this version. The guest requests the saved recipes before S1API checks the product list. A simulated join passed. Live co-op still needs confirmation. Back up your save before updating.
 
 ---
 
@@ -32,6 +32,7 @@ For co-op, update the host and every joining player to v0.1.124. This release ad
 - **Lab equipment and products** include the Blotter Station and Pill Press, LSD blotters, 2C-B tablets, and Ecstasy. Oscar carries the machines and supplies. The host operates the stations.
   - **Hustler I** unlocks 2C-B at Oscar’s shop and at the Pill Press. Select one Pulse Base for two tablets in one game hour. Select MDMA for Ecstasy.
   - **Bagman I** unlocks the LSD equipment. Load one Blotter Cartridge at the Blotter Station for three blotters in two game hours.
+- **Cartel influence** appears at the bottom of the Contacts map for the selected unlocked region. Street reputation shares this strip after joining the customer group, leaving the customer’s name visible.
 - **Customer history** appears under **View addiction by drug** during a handover. Hover or click to see each recorded substance and how its level changed. The host supplies these records in co-op.
 - **Mixing Mania** has a host action under **Settings → Schedule 2 → Find Nelson’s call**. With the Uncle Nelson objective active, use it to locate a payphone. It can restore a missing call when the game identifies one clear match. It leaves other calls and quest progress alone.
 - **[Player effects](#player-effects)** include five subtle opioid effects, randomised trips for LSD and 2C-B, a rhythm game and a friendship meter.
@@ -116,7 +117,7 @@ Guest clients can load the item definitions in shared storage. Purchases, action
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.124/Schedule2-v0.1.124-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.125/Schedule2-v0.1.125-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 
