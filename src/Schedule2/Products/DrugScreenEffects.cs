@@ -54,7 +54,7 @@ namespace Schedule2.Products
                 _root.SetActive(false);
                 _art = new EffectArt(_root.transform);
                 _stage = new EffectStage(plan, _owner, _root, _art);
-                _overlay = new EffectOverlay(_root.transform, plan, _art, cuts);
+                _overlay = new EffectOverlay(_root.transform, plan, cuts);
                 Logger.Msg($"Started {plan.Activity.Name} for {plan.Seconds}s" +
                            (plan.Accent == null ? "." : $" with {plan.Accent.Name}."));
             }

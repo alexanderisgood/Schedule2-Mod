@@ -27,6 +27,7 @@ namespace Schedule2.Logistics
         public void Initialize()
         {
             var harmony = new HarmonyLib.Harmony("Schedule2.Dispatch");
+            ClientVehicleVisibility.Install(harmony);
             if (GameBridge.GetGameType("ScheduleOne.Employees.Packager") is { } handler &&
                 AccessTools.Method(handler, "UpdateBehaviour", Type.EmptyTypes) is { } work)
                 harmony.Patch(work, prefix: new HarmonyMethod(typeof(DispatchModule), nameof(AllowHandlerWork)));
@@ -54,7 +55,7 @@ namespace Schedule2.Logistics
         }
 
         private static bool AllowHandlerWork(object __instance) =>
-            !IsDriver(__instance);
+            !Ready || !GameBridge.IsHost || !IsDriver(__instance);
 
         private static bool AllowGateToClose(Component __instance)
         {
@@ -92,10 +93,15 @@ namespace Schedule2.Logistics
                 DispatchSaveData.Drivers?.Any(driver => driver.Id == id) == true;
         }
 
-        public void OnPreLoad() => Ready = false;
+        public void OnPreLoad()
+        {
+            Ready = false;
+            ClientVehicleVisibility.BeginLoad();
+        }
 
         public void OnLoadComplete()
         {
+            ClientVehicleVisibility.FinishLoad();
             if (_update != null) MelonCoroutines.Stop(_update);
             Ready = true;
             if (GameBridge.IsHost)
@@ -117,6 +123,7 @@ namespace Schedule2.Logistics
 
         public void OnPreSceneChange()
         {
+            ClientVehicleVisibility.Clear();
             Ready = false;
             if (_update != null) MelonCoroutines.Stop(_update);
             _update = null;

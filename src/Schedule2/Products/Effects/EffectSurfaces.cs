@@ -171,7 +171,7 @@ namespace Schedule2.Products
                     // Sound is rate limited across balls. Score every visible rebound,
                     // including a pair of hits that happen in the same frame.
                     if (m.Bounces >= 3 && Vector3.Dot(_forward, m.Position - _eye) > 0)
-                        Respond($"Ricochet   ×{m.Bounces}", .85f);
+                        TriggerPulse();
                     if (m.Bounces == 8) m.Life = Mathf.Min(m.Life, .39f);
                 }
                 Color ink = Hue(m.Hue, .79f);

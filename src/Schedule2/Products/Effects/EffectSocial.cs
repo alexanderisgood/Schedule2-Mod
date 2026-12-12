@@ -39,7 +39,7 @@ namespace Schedule2.Products
                 _audio.Play(EffectCue.Bumper, Notes[(_beat.Streak - 1) % Notes.Length], .77f);
                 Burst(EffectMark.Note, View(2.7f, 0, .15f), 11, .226f, Hue(.19f * beat), 2.15f, 1.12f, 1);
                 Burst(EffectMark.Spark, View(2.7f, 0, .15f), 10, .18f, White, 2.68f);
-                Respond(_beat.Streak == 8 ? "Disco fever!" : $"On beat!   ×{_beat.Streak}");
+                TriggerPulse();
             }
 
             // Snap to world coordinates, then project onto the pavement, ramps and

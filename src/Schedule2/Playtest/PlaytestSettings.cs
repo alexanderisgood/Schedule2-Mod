@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using HarmonyLib;
 using Schedule2.Config;
+using Schedule2.Logistics;
 using Schedule2.UI;
 using UnityEngine;
 using UnityEngine.UI;
@@ -18,6 +20,10 @@ namespace Schedule2.Playtest
         private static Font? _font;
         private static RectTransform? _host;
         private static RectTransform? _panel;
+        private static readonly List<GameObject> NativePanels = new();
+        private static GameObject? _covered;
+        private static bool _open;
+        private static Text? _tabLabel;
         private static CanvasGroup? _actions;
         private static Button? _tab;
         private static Button? _switch, _motion, _sound;
@@ -37,9 +43,13 @@ namespace Schedule2.Playtest
                 if (open == null) throw new MissingMethodException(SettingsType, "OnOpen");
                 var harmony = new HarmonyLib.Harmony("schedule2.playtest-settings");
                 harmony.Patch(open, postfix: new HarmonyMethod(typeof(PlaytestSettings), nameof(OnSettingsOpen)));
-                var category = AccessTools.Method(type, "ShowCategory", new[] { typeof(int) });
-                if (category != null)
-                    harmony.Patch(category, prefix: new HarmonyMethod(typeof(PlaytestSettings), nameof(ClosePanel)));
+                // Builds of the game use different category argument types.
+                foreach (var method in AccessTools.GetDeclaredMethods(type))
+                {
+                    if (method.Name is not ("ShowCategory" or "OnClose")) continue;
+                    try { harmony.Patch(method, prefix: new HarmonyMethod(typeof(PlaytestSettings), nameof(ClosePanel))); }
+                    catch (Exception error) { ClinicUI.ReportFailure("Settings " + method.Name, error); }
+                }
             }
             catch (Exception exception)
             {
@@ -51,23 +61,53 @@ namespace Schedule2.Playtest
         {
             try
             {
+                ClosePanel();
                 var categories = GameBridge.GetMember(__instance, "Categories");
                 if (categories == null) return;
-                var first = categories is Array array
-                    ? array.GetValue(0)
-                    : AccessTools.Method(categories.GetType(), "get_Item", new[] { typeof(int) })
-                        ?.Invoke(categories, new object[] { 0 });
-                if (first == null || GameBridge.GetMember(first, "Panel") is not GameObject category) return;
-                var anchor = category.GetComponent<RectTransform>();
+                NativePanels.Clear();
+                foreach (var item in DispatchNative.Items(categories))
+                    if (GameBridge.GetMember(item, "Panel") is GameObject page && page != null)
+                        NativePanels.Add(page);
+                if (NativePanels.Count == 0) return;
+                var anchor = NativePanels[0].GetComponent<RectTransform>();
                 if (anchor == null || anchor.parent == null) return;
-                if (_host == null || _host.parent != anchor.parent) Build(anchor);
+                if (_host == null || _host.parent != anchor.parent || _panel == null || _tab == null)
+                {
+                    RemoveHost();
+                    Build(anchor);
+                    // A click on the already selected tab can leave the same native page active.
+                    foreach (var item in DispatchNative.Items(categories))
+                    {
+                        try
+                        {
+                            if (GameBridge.GetMember(item, "Button") is Button button && button != null)
+                                GameBridge.OnButtonClick(button, ClosePanel);
+                        }
+                        catch (Exception error) { ClinicUI.ReportFailure("Settings tab shortcut", error); }
+                    }
+                }
                 _host!.SetAsLastSibling();
-                ClosePanel();
             }
             catch (Exception exception)
             {
+                RemoveHost();
                 ClinicUI.ReportFailure("Schedule 2 settings screen", exception);
             }
+        }
+
+        private static void RemoveHost()
+        {
+            _open = false;
+            _covered = null;
+            if (_host != null)
+            {
+                _host.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(_host.gameObject);
+            }
+            _host = _panel = null;
+            _tab = null;
+            _tabLabel = null;
+            Array.Clear(Actions, 0, Actions.Length);
         }
 
         private static void Build(RectTransform anchor)
@@ -84,6 +124,8 @@ namespace Schedule2.Playtest
             }
 
             _host = ClinicUI.Panel("Schedule2Settings", anchor.parent, Color.clear);
+            // A binding or skin failure must never strand a raycast blocker over Settings.
+            _host.gameObject.SetActive(false);
             _host.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
             _host.anchorMin = anchor.anchorMin;
             _host.anchorMax = anchor.anchorMax;
@@ -91,11 +133,13 @@ namespace Schedule2.Playtest
             _host.sizeDelta = anchor.sizeDelta;
             _host.anchoredPosition = anchor.anchoredPosition;
 
-            _tab = AddButton("Schedule2Tab", _host, "Schedule 2", TogglePanel, out _);
+            _tab = AddButton("Schedule2Tab", _host, "Schedule 2", TogglePanel, out _tabLabel);
+            _tab.targetGraphic.color = Tab;
             // The in-game menu adds a seventh category. Keep this shortcut on the title line.
             Place(_tab.transform, .815f, 1.12f, 1f, 1.215f);
 
             _panel = ClinicUI.Panel("PlaytestTools", _host, Surface, blocksRaycasts: true);
+            _panel.gameObject.SetActive(false);
             Place(_panel, 0f, 0f, 1f, 1f);
             AddLabel("Heading", _panel, "Playtest tools", Color.white, .03f, .79f, .24f, .98f);
             BuildSwitch(anchor);
@@ -122,6 +166,7 @@ namespace Schedule2.Playtest
             Place(_motion.transform, .197f, .18f, .5925f, .82f);
             Place(_sound.transform, .6045f, .18f, 1, .82f);
             _status = AddLabel("Result", _panel, "", Color.white, .03f, .004f, .97f, .106f);
+            _host.gameObject.SetActive(true);
         }
 
         private static void BuildSwitch(RectTransform anchor)
@@ -182,7 +227,7 @@ namespace Schedule2.Playtest
                 image.type = Image.Type.Sliced;
             }
             else ClinicUI.Round(image);
-            var colors = ColorBlock.defaultColorBlock;
+            var colors = button.colors;
             colors.highlightedColor = new Color(.82f, .82f, .82f);
             colors.pressedColor = new Color(.67f, .67f, .67f);
             button.colors = colors;
@@ -213,22 +258,42 @@ namespace Schedule2.Playtest
         private static void TogglePanel()
         {
             if (_panel == null || _tab == null) return;
-            if (_panel.gameObject.activeSelf)
+            if (_open)
             {
                 ClosePanel();
                 return;
             }
-            _panel.gameObject.SetActive(true);
-            _tab.targetGraphic.color = Control;
-            Refresh("");
+            try
+            {
+                _covered = NativePanels.Find(page => page != null && page.activeInHierarchy);
+                Refresh("");
+                _tab.targetGraphic.color = Control;
+                if (_tabLabel != null) _tabLabel.text = "Back";
+                _open = true;
+                _panel.gameObject.SetActive(true);
+            }
+            catch (Exception error)
+            {
+                ClosePanel();
+                ClinicUI.ReportFailure("Opening Schedule 2 settings", error);
+            }
         }
 
         private static void ClosePanel()
         {
+            _open = false;
+            _covered = null;
             if (_panel != null) _panel.gameObject.SetActive(false);
-            if (_tab == null) return;
-            _tab.targetGraphic.color = Tab;
-            _tab.navigation = Navigation.defaultNavigation;
+            if (_tabLabel != null) _tabLabel.text = "Schedule 2";
+            if (_tab != null && _tab.targetGraphic != null) _tab.targetGraphic.color = Tab;
+        }
+
+        // A native tab can switch pages directly, without going through ShowCategory.
+        internal static void LateUpdate()
+        {
+            if (!_open) return;
+            if (_panel == null || !_panel.gameObject.activeInHierarchy ||
+                NativePanels.Find(page => page != null && page.activeInHierarchy) != _covered) ClosePanel();
         }
 
         // Automatic navigation can select Display controls hidden behind our panel.
@@ -236,7 +301,6 @@ namespace Schedule2.Playtest
         private static void LinkControls(bool available)
         {
             if (_tab == null || _switch == null || _motion == null || _sound == null) return;
-            _tab.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnDown = _switch, selectOnLeft = _switch };
             _switch.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnUp = _tab,
                 selectOnRight = _tab, selectOnDown = available ? Actions[0, 0] : _motion };
             _motion.navigation = new Navigation { mode = Navigation.Mode.Explicit,
@@ -318,7 +382,13 @@ namespace Schedule2.Playtest
             _check!.gameObject.SetActive(enabled);
             _detail!.text = available ? PlaytestActions.Describe() : "";
             _actions!.interactable = available;
-            LinkControls(available);
+            // IL2CPP wraps Navigation (it contains object references) differently from Mono.
+            // Isolate optional controller links from opening/closing the native settings screen.
+            if (typeof(Navigation).IsValueType)
+            {
+                try { LinkControls(available); }
+                catch (Exception error) { ClinicUI.ReportFailure("Settings controller navigation", error); }
+            }
             _actions.alpha = available ? 1f : .68f;
             _status!.text = result.Length > 0 || available ? result :
                 enabled ? "Load a save as the host and play solo to use these tools." :

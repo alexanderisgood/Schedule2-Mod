@@ -24,14 +24,11 @@ namespace Schedule2.Products
         private Vector3 _eye, _feet, _forward, _right, _up, _flat;
         private Quaternion _facing;
         private bool _placed, _reduced, _moving, _grounded, _jump;
-        private float _time, _dt, _speed, _next, _showUntil, _pulse, _soundAt;
+        private float _time, _dt, _speed, _next, _pulse, _soundAt;
         private int _missingHealth;
-        private string _feedback = "";
         internal float Lift { get; private set; }
         internal int Recovery { get; private set; }
         internal float Pulse => _pulse;
-        internal string Feedback => _time < _showUntil ? _feedback : "";
-        internal float FeedbackAlpha => EffectPlan.Ease((_showUntil - _time) / .34f);
         internal float Groove => _beat.Groove;
 
         internal EffectStage(EffectPlan plan, Transform player, GameObject root, EffectArt art,
@@ -56,7 +53,7 @@ namespace Schedule2.Products
             _walkTime = _settle = EdgePulse = 0;
             _audio.SetLevel(0);
             _placed = false;
-            _pulse = _showUntil = _speed = 0;
+            _pulse = _speed = 0;
             _catLife = _lastPop = _stepCount = 0;
             _following = false;
             _chase.Reset();
@@ -136,12 +133,7 @@ namespace Schedule2.Products
             _art.End();
         }
 
-        private void Respond(string text, float duration = 1.25f)
-        {
-            _pulse = 1;
-            _feedback = text;
-            _showUntil = _time + duration;
-        }
+        private void TriggerPulse() => _pulse = 1;
 
         private void Accent(EffectLook look)
         {

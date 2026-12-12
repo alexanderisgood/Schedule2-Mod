@@ -73,7 +73,7 @@ namespace Schedule2.Products
                 _audio.Play(EffectCue.Purr, .94f + .049f * (_found % 4), .67f);
                 Burst(EffectMark.Moth, body, 14, .23f, White, 1.63f, 1.85f, -1.17f);
                 Burst(EffectMark.Spark, body, 12, .144f, _look.Light, 1.07f);
-                Respond(_found == 1 ? "Here, kitty!" : $"Cats spotted   ×{_found}");
+                TriggerPulse();
                 return;
             }
             Face(EffectMark.Glow, body + _forward * .06f, 1.67f, new Color(.84f, .4f, 1), .51f * alpha);
@@ -170,7 +170,7 @@ namespace Schedule2.Products
                 if (reaction == ChaseEvent.Warning)
                 {
                     _audio.Play(EffectCue.Heartbeat, 1.17f, .8f);
-                    Respond("Move to dodge!", 1.32f);
+                    TriggerPulse();
                 }
                 else if (reaction is ChaseEvent.Dodge or ChaseEvent.Tagged)
                 {
@@ -180,7 +180,7 @@ namespace Schedule2.Products
                     _audio.Play(dodged ? EffectCue.Bumper : EffectCue.Heartbeat, 1f, .79f);
                     Burst(EffectMark.Ghost, p, 4, .20f, White, 1.65f, 1.28f, -.44f);
                     Burst(EffectMark.Pulse, p, 6, .23f, _look.Light, 1.1f);
-                    Respond(dodged ? $"Dodged!   ×{_chase.Dodges}" : "Tagged!");
+                    TriggerPulse();
                 }
             }
             if (_following && _time > _soundAt && _moving && _stepCount >= 3)

@@ -54,6 +54,7 @@ namespace Schedule2.Properties
         private static float _nextRefresh;
         private static bool _initialized;
         private static bool _gridsReady;
+        private static bool _gameplayReady;
         private static bool _reportedFailure;
         private static bool _navigationPatched;
 
@@ -474,6 +475,7 @@ namespace Schedule2.Properties
 
         internal static void LoadComplete()
         {
+            _gameplayReady = true;
             TryPrepare();
             if (!_gridsReady || _site is not { } site) return;
             _world?.ClearEntranceFoliage();
@@ -548,11 +550,13 @@ namespace Schedule2.Properties
         internal static void Tick()
         {
             if (_world == null) return;
-            _world.TickLift();
+            // Save loading needs the grids and docks, but player and vehicle interaction
+            // must wait until the game has finished spawning the local player.
+            if (_gameplayReady) _world.TickLift();
             if (Time.unscaledTime < _nextRefresh) return;
             _nextRefresh = Time.unscaledTime + .25f;
             TryPrepare();
-            _world.Refresh(_gridsReady ? _property : null);
+            if (_gameplayReady) _world.Refresh(_gridsReady ? _property : null);
         }
 
         internal static string? RouteCrew(DispatchNative.Courier npc, bool intoBunker) => _world?.RouteCrew(npc, intoBunker);
@@ -563,6 +567,7 @@ namespace Schedule2.Properties
 
         internal static void Clear()
         {
+            _gameplayReady = false;
             _world?.Clear();
             _world = null;
             _site = null;

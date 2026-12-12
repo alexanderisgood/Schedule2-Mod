@@ -2,9 +2,9 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.120 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.120/Schedule2-v0.1.120-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.120)
+**[Download Schedule 2 v0.1.121 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.121/Schedule2-v0.1.121-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.121)
 
-This is a preview build. The latest changes passed local .NET and Unity tests. In-game verification for v0.1.120 is still pending. Back up your save before testing.
+For co-op, update the host and every joining player to v0.1.121. This release has been compiled but has not been tested in game. The co-op fix still needs confirmation. Back up your save before updating.
 
 ---
 
@@ -34,7 +34,7 @@ This is a preview build. The latest changes passed local .NET and Unity tests. I
 
 ## Player effects
 
-Each effect starts with a brief hint. Your usual controls work throughout. These effects are local to the player. They pause visually in vehicles and menus, and the previous effect clears when a new one starts.
+Effects play without on-screen titles, hints or score pop-ups. Your usual controls work throughout. These effects are local to the player. They pause visually in vehicles and menus, and the previous effect clears when a new one starts.
 
 ### Clinic products
 
@@ -110,7 +110,7 @@ Guest clients can load the item definitions in shared storage. Purchases, action
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.120/Schedule2-v0.1.120-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.121/Schedule2-v0.1.121-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

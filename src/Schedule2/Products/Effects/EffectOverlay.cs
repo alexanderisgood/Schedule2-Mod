@@ -15,12 +15,9 @@ namespace Schedule2.Products
         private readonly Image _tint, _pattern;
         private readonly Image? _reaction;
         private readonly Color _reactionColor, _shade;
-        private readonly CanvasGroup _card, _feedback;
-        private readonly Text _message;
         private readonly Sprite _vignette, _ink;
-        private readonly Text? _warning;
 
-        internal EffectOverlay(Transform parent, EffectPlan plan, EffectArt art, int cuts)
+        internal EffectOverlay(Transform parent, EffectPlan plan, int cuts)
         {
             _plan = plan;
             _look = EffectLook.For(plan.Activity.Kind);
@@ -45,76 +42,14 @@ namespace Schedule2.Products
             _pattern = Layer(screen, "Highlights", _ink);
             if (cuts > 0 && Random.value < OpioidEconomyRules.CutSideEffectChance(cuts))
             {
-                string title;
-                (title, _reactionColor) = Random.Range(0, 3) switch
+                _reactionColor = Random.Range(0, 3) switch
                 {
-                    0 => ("Cold sweat", new Color(.22f, .45f, .53f, .38f)),
-                    1 => ("Tunnel vision", new Color(.07f, .07f, .12f, .66f)),
-                    _ => ("Lightheaded", new Color(.56f, .41f, .21f, .40f))
+                    0 => new Color(.22f, .45f, .53f, .38f),
+                    1 => new Color(.07f, .07f, .12f, .66f),
+                    _ => new Color(.56f, .41f, .21f, .40f)
                 };
-                _reaction = Layer(screen, title, _vignette);
-                _warning = Caption(title, screen, 22, TextAnchor.MiddleCenter);
-                ClinicUI.Stretch(_warning.rectTransform, new Vector2(.26f, .725f), new Vector2(.74f, .775f));
+                _reaction = Layer(screen, "Reaction", _vignette);
             }
-
-            // Native font and a short-lived two-line hint. Nothing here accepts input.
-            bool clinic = plan.Main.IsOpioid;
-            var card = Card(screen, "Effect", clinic ? 490 : 544, 74, .846f, out _card);
-            if (clinic)
-            {
-                var line = ClinicUI.Panel("Accent", card, _look.Light);
-                Bounds(line, 9, 14, 4, 46);
-            }
-            else
-            {
-                var icon = Layer(card, "Product emblem", art.Icon(_look.Icon));
-                icon.color = Color.white;
-                icon.preserveAspect = true;
-                Bounds(icon.rectTransform, 12, 9, 56, 56);
-            }
-            string name = plan.Activity.Name;
-            if (plan.Accent is { IsOpioid: false } accent && !plan.Main.IsOpioid)
-                name += "   +   " + accent.Name;
-            var heading = Caption(name, card, 23, TextAnchor.MiddleLeft);
-            heading.color = _look.Light;
-            Bounds(heading.rectTransform, clinic ? 26 : 80, 35, 451, 32);
-            var hint = Caption(plan.Activity.Hint, card, 17, TextAnchor.MiddleLeft);
-            hint.fontStyle = FontStyle.Normal;
-            Bounds(hint.rectTransform, clinic ? 26 : 80, 8, 451, 29);
-            var feedback = Card(screen, "Response", 262, 38, .255f, out _feedback);
-            _message = Caption("", feedback, 19, TextAnchor.MiddleCenter);
-            _message.color = _look.Light;
-            Bounds(_message.rectTransform, 8, 0, 246, 38);
-        }
-
-        private static RectTransform Card(Transform screen, string name, float width, float height, float center,
-            out CanvasGroup group)
-        {
-            var panel = ClinicUI.Panel(name, screen, new Color(.055f, .058f, .075f, .87f));
-            ClinicUI.Round(panel.GetComponent<Image>());
-            panel.anchorMin = panel.anchorMax = new Vector2(.5f, center);
-            panel.sizeDelta = new Vector2(width, height);
-            panel.anchoredPosition = Vector2.zero;
-            group = panel.gameObject.AddComponent<CanvasGroup>();
-            group.alpha = 0;
-            group.interactable = group.blocksRaycasts = false;
-            return panel;
-        }
-
-        private static void Bounds(RectTransform rect, float x, float y, float width, float height)
-        {
-            rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.zero;
-            rect.sizeDelta = new Vector2(width, height);
-            rect.anchoredPosition = new Vector2(x, y);
-        }
-
-        private static Text Caption(string text, Transform parent, int size, TextAnchor anchor)
-        {
-            var label = ClinicUI.Label("Caption", parent, text, size, Color.white, anchor);
-            label.fontStyle = FontStyle.Bold;
-            label.supportRichText = false;
-            ClinicUI.Fit(label, 13);
-            return label;
         }
 
         private static Image Layer(Transform parent, string name, Sprite sprite)
@@ -151,18 +86,11 @@ namespace Schedule2.Products
                 _tint.color = Alpha(_shade, (night ? .52f : .32f) * level + .05f * pulse * world);
                 DrawPattern(kind, time, reduced, pulse, world, level, stage.Groove);
             }
-            if (_reaction != null && _warning != null)
+            if (_reaction != null)
             {
                 _reaction.color = Alpha(_reactionColor, Mathf.Min(_reactionColor.a, _plan.Main.IsOpioid ? .2f : 1f) *
                     EffectPlan.Ease(time / .8f) * EffectPlan.Ease((6 - time) / 3));
-                _warning.color = Alpha(new Color(1, .86f, .69f),
-                    EffectPlan.Ease(time / .28f) * EffectPlan.Ease((3.7f - time) / .65f));
             }
-            float remaining = _plan.Seconds - time;
-            float hintSeconds = _plan.Main.IsOpioid ? 3.25f : 4.8f;
-            _card.alpha = EffectPlan.Ease(time / .27f) * EffectPlan.Ease(Mathf.Min(hintSeconds - time, remaining) / .74f);
-            _feedback.alpha = stage.FeedbackAlpha * EffectPlan.Ease(remaining);
-            if (_message.text != stage.Feedback) _message.text = stage.Feedback;
         }
 
         private void DrawPattern(EffectKind kind, float time, bool reduced, float pulse, float world,

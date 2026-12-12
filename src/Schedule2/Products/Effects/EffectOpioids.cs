@@ -49,7 +49,7 @@ namespace Schedule2.Products
                     EdgePulse = _rest.Level;
                     if (Recovery > 0)
                     {
-                        Respond($"+{Recovery} HP");
+                        TriggerPulse();
                         _audio.Play(EffectCue.Breath, 1.08f, .27f);
                     }
                     break;

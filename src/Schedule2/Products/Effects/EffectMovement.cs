@@ -52,7 +52,7 @@ namespace Schedule2.Products
                     _audio.Play(EffectCue.Pop, Notes[(_chain - 1) % Notes.Length]);
                     Burst(EffectMark.Dot, p, 9, .066f, Hue(b.Sway, .39f), 1.2f, .6f, 2.8f);
                     Burst(_chain % 4 == 0 ? EffectMark.Note : EffectMark.Twinkle, p, 4, .14f, White, .75f, .85f, -.5f);
-                    Respond(_chain == 1 ? "Pop!" : $"Pop!  ×{_chain}");
+                    TriggerPulse();
                     b.Lifetime = 0;
                     continue;
                 }
@@ -73,7 +73,7 @@ namespace Schedule2.Products
             if (_moon.Started)
             {
                 _boosted = true;
-                Respond("Double jump!");
+                TriggerPulse();
                 _audio.Play(EffectCue.Spring);
                 for (int side = -1; side <= 1; side += 2)
                 {
@@ -126,7 +126,7 @@ namespace Schedule2.Products
             }
             if (!frozen && _rest.Ready)
             {
-                Respond("Frozen   ·   Move to shatter", 2);
+                TriggerPulse();
                 _audio.Play(EffectCue.Ice);
                 Burst(EffectMark.Snow, View(2, 0, -.21f), 8, .15f, White, 1, 1.6f, -.22f);
             }
