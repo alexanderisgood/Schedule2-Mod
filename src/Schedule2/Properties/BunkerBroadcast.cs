@@ -13,7 +13,7 @@ namespace Schedule2.Properties
         private static readonly Log Logger = new("Schedule2.Join");
         private static readonly Lazy<Type> Packet = new(CreatePacketType);
         private readonly Type _packet = Packet.Value;
-        private readonly MethodInfo _allocate, _initialize, _read, _write;
+        private readonly MethodInfo _read, _write;
         private readonly object _reliable, _writer, _reader;
         private object? _client, _server, _fromHost, _fromClient;
         private MethodInfo? _toHost, _toClient;
@@ -28,35 +28,47 @@ namespace Schedule2.Properties
         private static Type CreatePacketType()
         {
             // FishNet needs a distinct, stable IBroadcast identifier on both machines.
-            // The empty wrapper has only the usual native-pointer constructor. No game
-            // classes are modified and no third-party assemblies ship with the mod.
             var parent = Native("Il2CppSystem.Object");
+            var injector = Native("Il2CppInterop.Runtime.Injection.ClassInjector");
             var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("Schedule2.BunkerMessages"),
                 AssemblyBuilderAccess.Run);
             var type = assembly.DefineDynamicModule("Bunker").DefineType("Schedule2.BunkerLayoutV1",
                 TypeAttributes.Public | TypeAttributes.Sealed, parent);
+
+            // Interop wraps existing native instances through .ctor(IntPtr).
             var pointer = new[] { typeof(IntPtr) };
+            var baseCtor = parent.GetConstructor(pointer) ?? throw new MissingMethodException(parent.FullName, ".ctor(IntPtr)");
             var ctor = type.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, pointer);
             var il = ctor.GetILGenerator();
             il.Emit(OpCodes.Ldarg_0);
             il.Emit(OpCodes.Ldarg_1);
-            il.Emit(OpCodes.Call, parent.GetConstructor(pointer)!);
+            il.Emit(OpCodes.Call, baseCtor);
             il.Emit(OpCodes.Ret);
+
+            // FishNet's generated RegisterBroadcast<T> retains the CLR new() constraint.
+            // New packets must allocate the injected class and initialise its managed handle.
+            var allocate = injector.GetMethod("DerivedConstructorPointer")!.MakeGenericMethod(type);
+            var initialize = injector.GetMethod("DerivedConstructorBody")!;
+            var create = type.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, Type.EmptyTypes);
+            il = create.GetILGenerator();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Call, allocate);
+            il.Emit(OpCodes.Call, baseCtor);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Call, initialize);
+            il.Emit(OpCodes.Ret);
+
             var contract = Native("Il2CppFishNet.Broadcast.IBroadcast");
             var implements = Native("Il2CppInterop.Runtime.Attributes.Il2CppImplementsAttribute");
             type.SetCustomAttribute(new CustomAttributeBuilder(implements.GetConstructor(new[] { typeof(Type[]) })!,
                 new object[] { new[] { contract } }));
             var result = type.CreateType()!;
-            var injector = Native("Il2CppInterop.Runtime.Injection.ClassInjector");
             injector.GetMethod("RegisterTypeInIl2Cpp", new[] { typeof(Type) })!.Invoke(null, new object[] { result });
             return result;
         }
 
         internal BunkerBroadcast()
         {
-            var injector = Native("Il2CppInterop.Runtime.Injection.ClassInjector");
-            _allocate = injector.GetMethod("DerivedConstructorPointer")!.MakeGenericMethod(_packet);
-            _initialize = injector.GetMethod("DerivedConstructorBody")!;
             _reliable = Enum.Parse(Native("Il2CppFishNet.Transporting.Channel"), "Reliable");
             _write = Native("Il2CppFishNet.Serializing.Writer").GetMethod("WriteString", new[] { typeof(string) })
                 ?? throw new MissingMethodException("FishNet Writer.WriteString");
@@ -66,12 +78,7 @@ namespace Schedule2.Properties
             _reader = Serializer("GenericReader", "Read", nameof(ReadMessage));
         }
 
-        private object NewPacket()
-        {
-            var packet = Activator.CreateInstance(_packet, new[] { _allocate.Invoke(null, null) })!;
-            _initialize.Invoke(null, new[] { packet });
-            return packet;
-        }
+        private object NewPacket() => Activator.CreateInstance(_packet)!;
 
         private object Serializer(string store, string name, string callback)
         {

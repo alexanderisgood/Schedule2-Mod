@@ -68,7 +68,17 @@ namespace Schedule2.Properties
 
         private static void Send(int peer)
         {
-            if (!GameBridge.IsHost || (!_connected && !Connect()) || Layout() is not { } layout) return;
+            if (!GameBridge.IsHost) return;
+            if (!_connected && !Connect())
+            {
+                Logger.Warning($"Peer {peer} requested a snapshot before the bunker channel was ready.");
+                return;
+            }
+            if (Layout() is not { } layout)
+            {
+                Logger.Warning($"Peer {peer} requested a snapshot before the host applied the bunker layout.");
+                return;
+            }
             if (!_require!(peer, Revision)) return;
             // A new request, even with a reused FishNet ID, must receive its own reply.
             string snapshot = Guid.NewGuid().ToString("N") + "/" + layout;
