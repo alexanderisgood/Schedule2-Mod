@@ -14,6 +14,7 @@ using S1API.Properties.Interfaces;
 using S1API.Shops;
 using Schedule2.Assets;
 using Schedule2.Core.Clinic;
+using Schedule2.Core.Lab;
 using Schedule2.Core.Opioids;
 using Schedule2.Core.Market;
 using Schedule2.Core.Effects;
@@ -278,14 +279,22 @@ namespace Schedule2.Products
 
         internal static void RegisterPresentation(string id, OpioidDefinitionSpec spec)
         {
+            var (shape, colour) = spec.Tier switch
+            {
+                OpioidTier.Codeine => (PackagingModel.Codeine, new Color32(148, 85, 179, 255)),
+                OpioidTier.Percs => (PackagingModel.Percs, new Color32(231, 147, 72, 255)),
+                OpioidTier.Morphine => (PackagingModel.Morphine, new Color32(173, 202, 207, 255)),
+                OpioidTier.Heroin => (PackagingModel.Heroin, new Color32(219, 200, 162, 255)),
+                OpioidTier.Fentanyl => (PackagingModel.Fentanyl, new Color32(241, 194, 56, 255)),
+                _ => throw new ArgumentOutOfRangeException(nameof(spec))
+            };
             if (!PresentationProfiles.TryGetValue(spec.Tier, out var profile))
             {
-                profile = BuildPresentationProfile(spec);
+                profile = BuildPresentationProfile(spec, shape);
                 PresentationProfiles.Add(spec.Tier, profile);
             }
             ProductPresentationProfileRegistry.RegisterForProduct(OpioidProductKind.ModOwnerId, id, profile);
-            if (spec.Tier == OpioidTier.Codeine)
-                ProductPackaging.RegisterCodeine(id, () => LoadVisualOrFallback(spec.VisualAssetName));
+            ProductPackaging.RegisterModel(id, shape, () => LoadVisualOrFallback(spec.VisualAssetName), colour);
         }
 
         internal static void RefreshMarketValues()
@@ -309,25 +318,22 @@ namespace Schedule2.Products
             }
         }
 
-        private static ProductPresentationProfile BuildPresentationProfile(OpioidDefinitionSpec spec)
+        private static ProductPresentationProfile BuildPresentationProfile(OpioidDefinitionSpec spec, PackagingModel shape)
         {
+            var loose = ProductPackaging.Loose(shape);
             ProductPresentationProfileBuilder builder = new ProductPresentationProfileBuilder()
                 .WithLooseVisual(() => LoadVisualOrFallback(spec.VisualAssetName))
                 .WithStoredVisual(() => LoadVisualOrFallback(spec.VisualAssetName))
                 .WithHeldVisual(() => LoadVisualOrFallback(spec.VisualAssetName))
                 .WithAvatarHeldVisual(() => LoadVisualOrFallback(spec.VisualAssetName))
-                .WithFunctionalProductVisual(() => LoadVisualOrFallback(spec.VisualAssetName))
-                .WithStationVisual(() => LoadVisualOrFallback(spec.VisualAssetName))
+                .WithFunctionalProductVisual(() => LoadVisualOrFallback(spec.VisualAssetName), loose)
+                .WithStationVisual(() => LoadVisualOrFallback(spec.VisualAssetName), loose)
+                .WithFunctionalProductConvexMeshColliders()
                 .WithConsumptionPrefab(() => OpioidConsumption.Prefab(spec.Tier))
                 .WithGeneratedIconFromLooseVisual(128);
 
             if (spec.Tier == OpioidTier.Codeine)
             {
-                // An unpacked prescription returns to the same loose item as
-                // the original definition. Only its station model is miniature.
-                builder.WithStationVisual(() => LoadVisualOrFallback(spec.VisualAssetName), ProductPackaging.Bottle)
-                    .WithFunctionalProductVisual(() => LoadVisualOrFallback(spec.VisualAssetName), ProductPackaging.Bottle)
-                    .WithFunctionalProductConvexMeshColliders();
                 // The imported label faces +Z. Turn it back toward the first-person camera.
                 builder.WithHeldVisual(() => LoadVisualOrFallback(spec.VisualAssetName),
                     new ProductPresentationTransform(Vector3.zero,

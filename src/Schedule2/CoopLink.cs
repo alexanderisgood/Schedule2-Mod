@@ -51,7 +51,8 @@ namespace Schedule2
                 return;
             }
             if (!ClinicModule.Ready || text.Length is < 2 or > MaxLength ||
-                text[0] is not ('C' or 'D' or 'G' or 'M' or 'L' or 'P' or 'B' or 'K' or 'W') || Inbox.Count >= 96) return;
+                text[0] is not ('C' or 'D' or DependenceSync.DirectoryChannel or 'G' or 'M' or 'L' or 'P' or 'B' or 'K' or 'W') ||
+                Inbox.Count >= 96) return;
             Inbox.Enqueue((peer, text));
         }
 
@@ -106,6 +107,7 @@ namespace Schedule2
                     else if (text[0] == 'M') MixingStations.Receive(peer, body);
                     else if (text[0] == 'P') LabStations.Receive(peer, body);
                     else if (text[0] == 'L') DealerSync.Receive(peer, body);
+                    else if (text[0] == DependenceSync.DirectoryChannel) DependenceSync.ReceiveDirectory(peer, body);
                     else DependenceSync.Receive(peer, body);
                 }
                 catch (Exception error)

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using Newtonsoft.Json;
 using Schedule2.Core.Market;
 using UnityEngine;
 
@@ -9,6 +11,8 @@ namespace Schedule2.Market
     // and all changes to the underlying game economy stay on the server.
     internal static class DependenceSync
     {
+        // Short A and P packets are reserved for the bunker handshake.
+        internal const char DirectoryChannel = 'U';
         private sealed class Row
         {
             public string Id = "";
@@ -26,6 +30,49 @@ namespace Schedule2.Market
         private static string? _id;
         private static CustomerDependence? _card;
         private static float _refresh;
+        private static readonly Dictionary<int, float> LastDirectoryReply = new();
+        private static CustomerContact[]? _contacts;
+        private static GroupTransfer? _pending;
+        private static float _nextDirectory;
+
+        private static CustomerContact[] Capture() => CustomerDirectory.Index(CustomerMarket.UnlockedBuyers()
+            .Select(npc => new CustomerContact { Id = npc.ID, Name = npc.FullName, Area = npc.Region.ToString() }));
+
+        // Some guests have not had the native relationship unlock delivered yet.
+        // Read the host's directory on demand, independently of the group chat.
+        internal static CustomerContact[]? Contacts(bool opening)
+        {
+            if (GameBridge.IsHost) return Capture();
+            if (Time.unscaledTime >= _nextDirectory || opening && _pending == null)
+            {
+                _pending = new GroupTransfer();
+                _nextDirectory = Time.unscaledTime + 4;
+                CoopLink.Send(null, DirectoryChannel, _pending.Ticket);
+            }
+            return _contacts;
+        }
+
+        internal static void ReceiveDirectory(int? peer, string body)
+        {
+            if (peer is int sender)
+            {
+                if (body.Length != 34 || CoopLink.Read<string>(body) is not { } ticket ||
+                    !Guid.TryParseExact(ticket, "N", out _) ||
+                    LastDirectoryReply.TryGetValue(sender, out float last) && Time.unscaledTime - last < 1) return;
+                LastDirectoryReply[sender] = Time.unscaledTime;
+                string payload = JsonConvert.SerializeObject(Capture(), Formatting.None);
+                foreach (var part in GroupTransfer.Split(ticket, payload))
+                    if (!CoopLink.Send(sender, DirectoryChannel, part)) break;
+                return;
+            }
+
+            if (_pending == null || CoopLink.Read<GroupTransfer.Part>(body) is not { } partReceived ||
+                _pending.Receive(partReceived) is not { } json ||
+                CoopLink.Read<CustomerContact[]>(json) is not { Length: <= 1024 } contacts) return;
+            _contacts = CustomerDirectory.Index(contacts);
+            _pending = null;
+            _nextDirectory = Time.unscaledTime + 10;
+        }
 
         internal static void Request(string customerId)
         {
@@ -37,6 +84,7 @@ namespace Schedule2.Market
 
         internal static CustomerDependence? Get(string customerId)
         {
+            if (string.IsNullOrEmpty(customerId) || customerId.Length > 96) return null;
             if (GameBridge.IsHost) return CustomerMarket.Dependence(customerId);
             if (_id != customerId || Time.unscaledTime >= _refresh) Request(customerId);
             return _card;
@@ -50,17 +98,17 @@ namespace Schedule2.Market
                 var history = CustomerMarket.Dependence(id);
                 CoopLink.Send(peer, 'D', new Card {
                     Id = id, Last = history?.LastPurchase ?? "",
-                    Rows = history?.Substances.OrderByDescending(p => p.Value.Level).Take(20)
-                        .Select(p => new Row { Id = p.Key, Level = p.Value.Level, Change = p.Value.Change })
-                        .ToArray() ?? Array.Empty<Row>()
+                    Rows = CustomerDirectory.Breakdown(history).Take(20)
+                        .Select(p => new Row { Id = p.Id, Level = p.Level, Change = p.Change }).ToArray()
                 });
                 return;
             }
-            if (CoopLink.Read<Card>(body) is not { } card || card.Id != _id || card.Rows.Length > 20) return;
+            if (CoopLink.Read<Card>(body) is not { } card || card.Id != _id ||
+                card.Rows is not { Length: <= 20 }) return;
             var current = new CustomerDependence { LastPurchase = card.Last };
             foreach (var row in card.Rows)
             {
-                if (row.Id.Length is 0 or > 96 || !double.IsFinite(row.Level) || !double.IsFinite(row.Change)) return;
+                if (row?.Id is not { Length: > 0 and <= 96 } || !double.IsFinite(row.Level) || !double.IsFinite(row.Change)) return;
                 current.Substances[row.Id] = new SubstanceDependence { Level = Math.Clamp(row.Level, 0, 1), Change = row.Change };
             }
             _card = current;
@@ -71,6 +119,10 @@ namespace Schedule2.Market
             _id = null;
             _card = null;
             _refresh = 0;
+            _contacts = null;
+            _pending = null;
+            _nextDirectory = 0;
+            LastDirectoryReply.Clear();
         }
     }
 }

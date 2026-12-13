@@ -2,9 +2,9 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.132 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.132/Schedule2-v0.1.132-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.132)
+**[Download Schedule 2 v0.1.133 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.133/Schedule2-v0.1.133-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.133)
 
-For co-op, update the host and every joining player to v0.1.132 and restart both games. This update tracks the Afterburner directly from the board in the rider’s hand when mounting. It also fixes a Unity error when opening the customer addiction breakdown. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
+For co-op, update the host and every joining player to v0.1.133 and restart both games. Open **Phone → Customers** for addiction by drug. This update also covers Mk II packaging, mushroom misting, missing Meth entries and guest officer visuals. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
 
 ---
 
@@ -45,7 +45,9 @@ For co-op, update the host and every joining player to v0.1.132 and restart both
 - **Products → Show Recipe** shows the station, ingredients and yield for each step, in order. Select **All** to choose a different product, or open **Journal → Recipes** from the phone. Use **Next** and **Previous** for longer recipes. Host and guests share recorded recipes. Older mixes can show missing steps if the save has no record of the ingredients.
 - **Mixing Journal** tracks discoveries, prices, estimated returns and group reviews. The seven named pairs and three secret blends each have their own look and player effect. The journal hides undiscovered combinations.
 - **Customer tastes** affect repeat orders and feedback. The visiting hippies especially like LSD and Ecstasy.
-- **Customer history** appears under **View addiction by drug** during a handover. Hover or click to see each recorded substance and how its level changed. The host supplies these records in co-op.
+- **Phone → Customers** shows each unlocked customer's addiction by drug. Tap **All areas** to cycle through neighbourhoods, then pick a name for percentages, trends and the latest feedback. The same records appear under **View addiction by drug** during a handover. Guests can view them without joining the group chat.
+- **Phone → Products** checks for a missing base Meth entry when you open it. On the host, an existing stack in your inventory or owned storage, a listing or a favourite can restore a missing discovery. No product is automatically put up for sale.
+- **Mushroom beds** get a second moisture check after a botanist completes a misting job. If the same growing colony is still dry and the reading hasn't changed, the host applies the water and shares the update.
 - **Mixing Mania** has a host action under **Settings → Schedule 2 → Find Nelson’s call**. With the Uncle Nelson objective active, use it to locate a payphone. It can restore a missing call when the game identifies one clear match. It leaves other calls and quest progress alone.
 - **[Player effects](#player-effects)** include five subtle opioid effects, randomised trips for LSD and 2C-B, a rhythm game and a friendship meter.
 
@@ -167,7 +169,7 @@ Guest clients can load the item definitions in shared storage. Purchases, action
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.132/Schedule2-v0.1.132-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.133/Schedule2-v0.1.133-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

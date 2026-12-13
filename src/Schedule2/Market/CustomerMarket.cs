@@ -415,16 +415,22 @@ namespace Schedule2.Market
 
         private static void SyncBuyers(MarketState group)
         {
-            LoadBuiltInBuyers();
             Buyers.Clear();
+            foreach (var npc in UnlockedBuyers()) Buyers[npc.ID] = npc;
+            group.SyncMembers(Buyers.Select(entry => new KeyValuePair<string, string>(entry.Key, entry.Value.FullName)));
+        }
+
+        // Opening the phone must not require joining the group chat or changing its members.
+        internal static IEnumerable<NPC> UnlockedBuyers()
+        {
+            LoadBuiltInBuyers();
             foreach (var npc in NPC.All)
             {
                 if (!npc.Relationship.IsUnlocked || !npc.Customer.IsCustomer || string.IsNullOrEmpty(npc.ID)) continue;
                 if (HippieVisitors.Includes(npc.ID, npc.FullName) &&
                     (npc.Transform == null || !npc.Transform.gameObject.activeInHierarchy)) continue;
-                Buyers[npc.ID] = npc;
+                yield return npc;
             }
-            group.SyncMembers(Buyers.Select(entry => new KeyValuePair<string, string>(entry.Key, entry.Value.FullName)));
         }
 
         private static void LoadBuiltInBuyers()

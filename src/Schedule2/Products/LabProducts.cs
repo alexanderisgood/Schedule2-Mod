@@ -268,17 +268,20 @@ namespace Schedule2.Products
                 .WithHeldVisual(spec.Model, new ProductPresentationTransform(Vector3.zero, heldAngles, Vector3.one * (rock ? .94f : .66f)))
                 .WithAvatarHeldVisual(spec.Model, new ProductPresentationTransform(Vector3.zero,
                     new Vector3(-20f, 0f, 10f), Vector3.one * (rock ? .8f : .55f)));
-            if (rock || spec.Id == TwoCb)
+            // Use the same centred mesh for the Mk II hopper and Mk I drag
+            // interaction. Leaving the donor collider enabled can jam the feed.
+            var loose = spec.Id switch
             {
-                // Keep the loose product centred on the grab point. The Mk I uses the
-                // actual rigidbody, so retire the template colliders as well as its mesh.
-                var loose = rock ? new ProductPresentationTransform(new Vector3(0, -.007f, 0), Vector3.zero,
-                    Vector3.one * ProductPackaging.RockScale) : ProductPackaging.PairedTablets;
-                builder.WithStationVisual(spec.Model, loose).WithFunctionalProductVisual(spec.Model, loose)
-                    .WithFunctionalProductConvexMeshColliders();
-            }
-            else builder.WithStationVisual(spec.Model).WithFunctionalProductVisual(spec.Model);
+                Mdma => new ProductPresentationTransform(new Vector3(0, -.007f, 0), Vector3.zero,
+                    Vector3.one * ProductPackaging.RockScale),
+                TwoCb => ProductPackaging.PairedTablets,
+                Ecstasy => ProductPackaging.Loose(PackagingModel.Ecstasy),
+                Lsd => ProductPackaging.Loose(PackagingModel.Blotter),
+                _ => throw new ArgumentOutOfRangeException(nameof(spec))
+            };
             var profile = builder
+                .WithStationVisual(spec.Model, loose).WithFunctionalProductVisual(spec.Model, loose)
+                .WithFunctionalProductConvexMeshColliders()
                 .WithIcon(spec.Icon).WithConsumptionPrefab(() =>
                     spec.Model() is { } model && model != null ? Gesture(spec, model) : null).Build();
             ProductPresentationProfileRegistry.RegisterForProduct("schedule2", id, profile);

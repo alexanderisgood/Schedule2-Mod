@@ -13,7 +13,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.132", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.133", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -109,6 +109,7 @@ namespace Schedule2
             DrugScreenEffects.RestoreCamera();
             MarketMessages.UpdateNameInput();
             MixingJournalApp.Tick();
+            CustomerPhoneApp.Tick();
             ProductRecipePanel.Tick();
             RegionInfluence.Tick();
             CustomerAddictionUI.UpdateHover();
@@ -124,6 +125,7 @@ namespace Schedule2
             PlaytestSettings.LateUpdate();
             DrugScreenEffects.LateUpdate();
             MarketMessages.KeepGroupPinned();
+            GuestOfficerVisibility.Tick();
         }
 
         private void DiscoverModules()

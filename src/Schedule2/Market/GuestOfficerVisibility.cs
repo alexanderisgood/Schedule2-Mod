@@ -1,23 +1,29 @@
 using System;
-using System.Reflection;
 using S1API.Cutscenes;
 using S1API.Entities;
 using S1API.Entities.NPCs.PoliceOfficers;
 using S1API.GameTime;
 using S1API.Logging;
 using Schedule2.Core.Market;
-using Schedule2.Logistics;
 using UnityEngine;
 
 namespace Schedule2.Market
 {
-    // Treat NPC.isVisible as authoritative. The avatar and its animated meshes are local.
-    // Only ask the avatar to refresh when those states persistently disagree.
+    // NPC visibility belongs to the game. Only reconcile a guest's local visual
+    // hierarchy when a spawned, visible officer has a persistent rendering fault.
     public sealed class GuestOfficerVisibility : ISchedule2Module
     {
         private static readonly Log Logger = new("Schedule2.Officers");
         private static readonly GuestOfficerRecovery Recovery = new();
-        private static bool _running, _warned, _inactiveLogged, _refreshLogged;
+        // Built-in wrappers resolve the canonical NPC from NPCManager.NPCRegistry.
+        // A client need not have populated the police simulation's active list.
+        private static readonly Func<NPC?>[] Officers =
+        {
+            NPC.Get<OfficerBailey>, NPC.Get<OfficerCooper>, NPC.Get<OfficerGreen>,
+            NPC.Get<OfficerHoward>, NPC.Get<OfficerJackson>, NPC.Get<OfficerLee>,
+            NPC.Get<OfficerLopez>, NPC.Get<OfficerMurphy>, NPC.Get<OfficerOakley>
+        };
+        private static bool _running, _warned, _refreshLogged;
         private static float _next;
 
         public int Order => 33;
@@ -28,21 +34,18 @@ namespace Schedule2.Market
         public void OnLoadComplete()
         {
             Stop();
-            if (GameBridge.IsHost) return;
-            _running = true;
-            TimeManager.OnTick += Tick;
+            _running = !GameBridge.IsHost;
         }
 
         internal static void Stop()
         {
-            if (!_running) return;
-            TimeManager.OnTick = (TimeManager.OnTick - Tick) ?? delegate { };
-            _running = _warned = _inactiveLogged = _refreshLogged = false;
+            _running = _warned = _refreshLogged = false;
             _next = 0;
             Recovery.Reset();
         }
 
-        private static void Tick()
+        // Local rendering must keep sampling independently of game-time tick delivery.
+        internal static void Tick()
         {
             if (!_running || Time.unscaledTime < _next) return;
             _next = Time.unscaledTime + .75f;
@@ -52,105 +55,99 @@ namespace Schedule2.Market
                 var finder = GameBridge.GetGameType("FishNet.InstanceFinder");
                 if (finder == null || finder.GetProperty("IsServer")?.GetValue(null) is not false ||
                     finder.GetProperty("IsClient")?.GetValue(null) is not true ||
-                    TimeManager.SleepInProgress || TimeManager.IsEndOfDay || CutsceneManager.IsPlaying ||
+                    Time.timeScale <= 0 || TimeManager.SleepInProgress || TimeManager.IsEndOfDay || CutsceneManager.IsPlaying ||
                     Player.Local is not { } player || player.IsSleeping || player.IsDead || player.IsArrested ||
                     player.IsUnconscious || player.IsRagdolled) return;
                 var camera = Camera.main;
                 if (camera == null || !camera.isActiveAndEnabled) return;
 
-                // The same small registry used by LawManager.ActiveOfficerCount.
-                const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-                var type = GameBridge.GetGameType("ScheduleOne.Police.PoliceOfficer");
-                var officers = type?.GetProperty("Officers", flags)?.GetValue(null) ??
-                    type?.GetField("Officers", flags)?.GetValue(null);
-                if (officers == null) return;
                 Vector3 position = player.Position;
-                foreach (var entry in DispatchNative.Items(officers))
+                foreach (var resolve in Officers)
                 {
-                    if (entry is not Behaviour officer || officer == null || !officer.isActiveAndEnabled) continue;
-                    try { Inspect(officer, camera, position); }
+                    try
+                    {
+                        if (resolve() is { } officer && GameBridge.GetMember(officer, "S1NPC") is Behaviour npc &&
+                            npc != null && npc.isActiveAndEnabled) Inspect(officer, npc, camera, position);
+                    }
                     catch (Exception error) { Warn(error); }
                 }
             }
             catch (Exception error) { Warn(error); }
         }
 
-        private static void Inspect(Behaviour officer, Camera camera, Vector3 player)
+        private static void Inspect(NPC officer, Behaviour npc, Camera camera, Vector3 player)
         {
-            Vector3 point = officer.transform.position + Vector3.up;
-            if ((point - player).sqrMagnitude > 18 * 18 || officer.gameObject.scene.name != "Main") return;
+            Vector3 point = npc.transform.position + Vector3.up;
+            if ((point - player).sqrMagnitude > 18 * 18 || npc.gameObject.scene.name != "Main") return;
             Vector3 screen = camera.WorldToViewportPoint(point);
             if (screen.z <= 0 || screen.z > 18 || screen.x < 0 || screen.x > 1 || screen.y < 0 || screen.y > 1) return;
 
-            if (GameBridge.GetNativeComponent(officer.gameObject, "ScheduleOne.NPCs.NPC") is not Behaviour npc ||
-                npc == null || !npc.isActiveAndEnabled ||
-                GameBridge.GetMember(npc, "NetworkObject") is not Component network || network == null ||
+            if (GameBridge.GetMember(npc, "NetworkObject") is not Component network || network == null ||
                 GameBridge.GetMember(network, "IsSpawned") is not true ||
                 GameBridge.GetMember(network, "IsDeinitializing") is true ||
-                GameBridge.GetMember(npc, "isVisible") is not true || GameBridge.GetMember(npc, "IsConscious") is not true ||
-                GameBridge.GetMember(npc, "isInBuilding") is not false || GameBridge.GetMember(npc, "IsInVehicle") is not false ||
-                GameBridge.GetMember(npc, "Avatar") is not Behaviour avatar || avatar == null ||
-                !avatar.transform.IsChildOf(npc.transform)) return;
+                !officer.IsVisible || !officer.IsConscious || officer.IsInBuilding || officer.IsInVehicle ||
+                GameBridge.GetMember(npc, "IsCulled") is true || GameBridge.GetMember(npc, "IsRagdolled") is true ||
+                GameBridge.GetMember(npc, "Avatar") is not Behaviour avatar || avatar == null || !avatar.enabled ||
+                avatar.transform == npc.transform || !avatar.transform.IsChildOf(npc.transform) ||
+                !avatar.transform.parent.gameObject.activeInHierarchy || !HasRig(avatar)) return;
 
-            if (!avatar.isActiveAndEnabled)
-            {
-                if (!_inactiveLogged) Logger.Msg("A visible guest officer has an inactive avatar. Left it inactive.");
-                _inactiveLogged = true;
-                return;
-            }
-            var skin = avatar.GetComponentInChildren<SkinnedMeshRenderer>();
-            if (skin == null) return;
-            int id = avatar.GetInstanceID();
-            if (skin.enabled)
-            {
-                Recovery.Visible(id);
-                return;
-            }
+            if (Physics.Linecast(camera.transform.position, point, out var hit, Physics.DefaultRaycastLayers,
+                    QueryTriggerInteraction.Ignore) && (hit.transform == null || !hit.transform.IsChildOf(npc.transform))) return;
 
-            if (Recovery.WaitingForVisible(id) || !IsRegularOfficer(npc) || !HasLiveRig(avatar) ||
-                !AllSkinsDisabled(avatar, camera) || !Recovery.ShouldRefresh(id)) return;
+            var state = ReadState(avatar, camera);
+            if (!Recovery.ShouldRefresh(avatar.GetInstanceID(), state)) return;
 
             var show = avatar.GetType().GetMethod("SetVisible", new[] { typeof(bool) })
                 ?? throw new MissingMethodException(avatar.GetType().FullName, "SetVisible(bool)");
+
+            // The game can hide the Avatar GameObject itself. Reactivate only that
+            // exact visual root when its NPC and every ancestor are already active.
+            if (state == GuestOfficerState.InactiveAvatar) avatar.gameObject.SetActive(true);
             show.Invoke(avatar, new object[] { true });
-            if (!_refreshLogged) Logger.Msg($"Refreshed a guest officer avatar. First animated mesh enabled={skin.enabled}.");
-            _refreshLogged = true;
+            if (!_refreshLogged)
+            {
+                Logger.Msg($"Refreshed a guest officer avatar. Before={state}, after={ReadState(avatar, camera)}.");
+                _refreshLogged = true;
+            }
         }
 
-        private static bool IsRegularOfficer(Behaviour npc)
+        private static bool HasRig(Behaviour avatar)
         {
-            // Require the actual built-in character. Event doubles and prefab
-            // copies can have the same ID without owning the S1API wrapper.
-            return GameBridge.GetMember(npc, "ID") is string name && NPC.Get(name) is { } wrapper &&
-                wrapper.GetType().Assembly == typeof(OfficerBailey).Assembly &&
-                wrapper.GetType().Namespace == typeof(OfficerBailey).Namespace &&
-                GameBridge.GetMember(wrapper, "S1NPC") as Component == npc &&
-                GameBridge.GetMember(npc, "IsCulled") is not true && GameBridge.GetMember(npc, "IsRagdolled") is not true;
-        }
-
-        private static bool HasLiveRig(Behaviour avatar)
-        {
-            if (GameBridge.GetMember(avatar, "_impostor") is Component proxy &&
-                proxy != null && proxy.gameObject.activeInHierarchy) return false;
+            if (GameBridge.GetMember(avatar, "_impostor") is Component proxy && proxy != null &&
+                (proxy.gameObject.activeInHierarchy || ActiveUnder(proxy.transform, avatar.transform))) return false;
             return GameBridge.GetMember(avatar, "IsCulled") is not true &&
                 GameBridge.GetMember(avatar, "IsRagdolled") is not true &&
-                GameBridge.GetMember(avatar, "Animation") is Behaviour rig && rig != null && rig.isActiveAndEnabled &&
-                GameBridge.GetMember(rig, "animator") is Animator animator && animator != null && animator.isActiveAndEnabled &&
-                animator.transform.IsChildOf(avatar.transform);
+                GameBridge.GetMember(avatar, "Animation") is Behaviour rig && rig != null && rig.enabled &&
+                ActiveUnder(rig.transform, avatar.transform) &&
+                GameBridge.GetMember(rig, "animator") is Animator animator && animator != null && animator.enabled &&
+                ActiveUnder(animator.transform, avatar.transform);
         }
 
-        private static bool AllSkinsDisabled(Behaviour avatar, Camera camera)
+        // Permit the avatar itself to be inactive, never an independently hidden branch.
+        private static bool ActiveUnder(Transform node, Transform root)
         {
-            // Renderer.isVisible would also be false for normal camera occlusion.
-            bool attached = false;
-            foreach (var skin in GameBridge.ComponentsInHierarchy<SkinnedMeshRenderer>(avatar.transform))
+            for (var current = node; current != null; current = current.parent)
             {
-                if (!skin.gameObject.activeInHierarchy || skin.sharedMesh == null) continue;
-                if (skin.enabled || skin.forceRenderingOff || (camera.cullingMask & (1 << skin.gameObject.layer)) == 0)
-                    return false;
-                if (skin.rootBone != null && skin.rootBone.IsChildOf(avatar.transform)) attached = true;
+                if (current == root) return true;
+                if (!current.gameObject.activeSelf) return false;
             }
-            return attached;
+            return false;
+        }
+
+        private static GuestOfficerState ReadState(Behaviour avatar, Camera camera)
+        {
+            // Use the project's per-node lookup instead of IL2CPP's generic
+            // GetComponentInChildren. Renderer.isVisible also includes ordinary occlusion.
+            var skins = new GuestOfficerSkins();
+            var root = avatar.transform;
+            foreach (var skin in GameBridge.ComponentsInHierarchy<SkinnedMeshRenderer>(root))
+            {
+                if (skin.sharedMesh == null || skin.rootBone == null ||
+                    !ActiveUnder(skin.transform, root) || !ActiveUnder(skin.rootBone, root)) continue;
+                skins.Observe(skin.name, skin.enabled,
+                    !skin.forceRenderingOff && (camera.cullingMask & (1 << skin.gameObject.layer)) != 0);
+            }
+            return skins.State(avatar.gameObject.activeSelf);
         }
 
         private static void Warn(Exception error)

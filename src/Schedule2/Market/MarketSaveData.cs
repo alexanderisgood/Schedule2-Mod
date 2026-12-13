@@ -61,6 +61,7 @@ namespace Schedule2.Market
             _current = null;
             Received.Clear();
             MixingJournalApp.Reset();
+            CustomerPhoneApp.Reset();
             ProductRecipes.Reset();
         }
     }

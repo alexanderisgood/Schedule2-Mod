@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using HarmonyLib;
 using S1API.Input;
+using Schedule2.Core.Market;
 using Schedule2.Products;
 using Schedule2.UI;
 using UnityEngine;
@@ -281,9 +282,7 @@ namespace Schedule2.Market
             // Copy the displayed values. A host can mutate an existing record and a
             // client may receive its first snapshot while the pointer stays still.
             var history = DependenceSync.Get(_customerId);
-            var rows = history?.Substances.Select(entry => (Id: entry.Key, entry.Value.Level, entry.Value.Change))
-                .OrderByDescending(row => row.Level).ThenBy(row => row.Id, StringComparer.Ordinal).ToArray()
-                ?? Array.Empty<(string Id, double Level, double Change)>();
+            var rows = CustomerDirectory.Breakdown(history);
             string empty = history == null && !GameBridge.IsHost
                 ? Time.unscaledTime - _opened < 5f ? "Waiting for the host..." : "History unavailable from the host"
                 : "No purchases recorded yet";
@@ -315,9 +314,8 @@ namespace Schedule2.Market
                 AddLabel(BatchProducts.Name(id), margin, top, 153, ink);
                 Place(ClinicUI.Panel("Track", _popover, rule), 177, top + 12, 80, 7);
                 Place(ClinicUI.Panel("Addiction", _popover, green), 177, top + 12, 80 * Mathf.Clamp01((float)level), 7);
-                string trend = change > .001 ? " ↑" : change < -.001 ? " ↓" : "";
-                string percent = level > 0 && level < .01 ? "<1%" : $"{level:0%}";
-                AddLabel(percent + trend, 264, top, 68, ink, TextAnchor.MiddleRight).fontStyle = FontStyle.Bold;
+                AddLabel(CustomerDirectory.Reading(level, change), 264, top, 68, ink, TextAnchor.MiddleRight)
+                    .fontStyle = FontStyle.Bold;
             }
             if (footer > 0)
             {
