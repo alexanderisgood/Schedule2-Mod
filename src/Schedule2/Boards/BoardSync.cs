@@ -139,7 +139,7 @@ namespace Schedule2.Boards
             return GameBridge.GetNativeComponent(network.gameObject, "ScheduleOne.Skating.Skateboard") as Component;
         }
 
-        private static int Owner(Component board)
+        internal static int Owner(Component board)
         {
             var network = GameBridge.GetMember(board, "NetworkObject") ?? board;
             if (GameBridge.GetMember(network, "Owner") is { } owner &&

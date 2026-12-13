@@ -1,185 +1,172 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using S1API.Items;
+using S1API.Products;
 using Schedule2.UI;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace Schedule2.Products
 {
-    internal sealed partial class ProductRecipePanel
+    // Shared by the native Products screen and the Journal. Use the same
+    // ordinary buttons as the Journal, including for long, multi-page recipes.
+    internal sealed class RecipeBook
     {
-        private void Build()
+        private readonly Transform _parent;
+        private readonly Action _closed;
+        private RectTransform? _sheet;
+        private int _revision, _page, _indexPage;
+        private string? _id;
+        private IReadOnlyList<string> _lines = Array.Empty<string>();
+        private (string Id, string Name, Sprite? Icon)[] _items = Array.Empty<(string, string, Sprite?)>();
+        internal bool IsOpen => _sheet != null;
+
+        internal RecipeBook(Transform parent, Action closed)
         {
-            _root.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
-            ClinicUI.Stretch(_root, Vector2.zero, Vector2.one);
-            _nativeId = SelectedId();
-            _launcher = Control(_root, "Show Recipe", Open);
-            PositionLauncher();
+            _parent = parent;
+            _closed = closed;
         }
 
-        private void PositionLauncher()
+        internal void Close()
         {
-            // Keep the launcher clear of native controls such as the favourite
-            // and listing toggles. Both phone orientations use local app space.
-            var size = new Vector2(Mathf.Min(162, _root.rect.width * .36f), Mathf.Min(48, _root.rect.height * .1f));
-            var limits = (_root.rect.size - size) / 2 - new Vector2(12, 12);
-            var controls = GameBridge.Hierarchy(_root.parent)
-                .Where(t => t.gameObject.activeInHierarchy && !t.IsChildOf(_root) &&
-                    (t.GetComponent<Selectable>() != null || t.GetComponent<Text>() != null))
-                .Select(t => RectTransformUtility.CalculateRelativeRectTransformBounds(_root, t)).ToArray();
-            var positions = new[] { limits, new Vector2(limits.x, -limits.y), new Vector2(0, limits.y),
-                new Vector2(-limits.x, limits.y), new Vector2(0, -limits.y), -limits };
-            _launcher.sizeDelta = size;
-            _launcher.anchoredPosition = positions.OrderBy(p => controls.Count(c =>
-                Mathf.Abs(p.x - c.center.x) < c.extents.x + size.x / 2 &&
-                Mathf.Abs(p.y - c.center.y) < c.extents.y + size.y / 2)).First();
+            ProductRecipePanel.Remove(_sheet);
+            _sheet = null;
+            _id = null;
+            _indexPage = 0;
+            _items = Array.Empty<(string, string, Sprite?)>();
+            _closed();
         }
 
-        private void Show(string? id, float offset = 0)
+        internal void Refresh()
         {
-            Remove(_sheet);
-            _launcher.gameObject.SetActive(false);
-            _shownId = id;
-            _sheet = ClinicUI.Panel("Product recipe", _root, ClinicUI.Paper, blocksRaycasts: true);
+            if (IsOpen && _revision != ProductRecipes.Revision) Show(_id, _page);
+        }
+
+        internal void Show(string? id, int page = 0)
+        {
+            try
+            {
+                _id = string.IsNullOrWhiteSpace(id) ? null : id;
+                if (_id == null)
+                {
+                    _items = ProductManager.DiscoveredProducts.Where(p => p != null && !string.IsNullOrEmpty(p.ID))
+                        .GroupBy(p => p.ID, StringComparer.Ordinal).Select(group => group.First())
+                        .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                        .Select(p => (p.ID, p.Name, (Sprite?)p.Icon)).ToArray();
+                }
+                else _lines = ProductRecipes.Lines(_id);
+                _revision = ProductRecipes.Revision;
+                Page(page);
+            }
+            catch (Exception error) { Failed(error); }
+        }
+
+        private void Failed(Exception error)
+        {
+            Close();
+            ClinicUI.ReportFailure("Opening a product recipe", error);
+        }
+
+        private void Page(int requested)
+        {
+            ProductRecipePanel.Remove(_sheet);
+            _sheet = ClinicUI.Panel("Product recipes", _parent, ClinicUI.Paper, blocksRaycasts: true);
             ClinicUI.Stretch(_sheet, Vector2.zero, Vector2.one);
             var header = ClinicUI.Panel("Header", _sheet, ClinicUI.Teal);
             ClinicUI.Stretch(header, new Vector2(0, .83f), Vector2.one);
-            var back = Control(header, "Back", Close);
-            ClinicUI.Stretch(back, new Vector2(.025f, .2f), new Vector2(.2f, .8f));
-            if (id != null)
-            {
-                var all = Control(header, "All", () => Show(null));
-                ClinicUI.Stretch(all, new Vector2(.805f, .2f), new Vector2(.975f, .8f));
-            }
-            var title = Label(header, id == null ? "Product recipes" : "Recipe", 19, ClinicUI.Accent, true);
-            ClinicUI.Stretch(title.rectTransform, new Vector2(.23f, .53f), new Vector2(.78f, .94f));
-            var name = Label(header, id == null ? "Choose a product" : ItemManager.GetDefinition(id)?.Name ?? id,
-                28, ClinicUI.Sheet, true);
-            ClinicUI.Stretch(name.rectTransform, new Vector2(.23f, .05f), new Vector2(.78f, .55f));
+            Control(header, "Back", Close, .025f, .2f, .2f, .8f);
+            bool index = _id == null;
+            if (!index) Control(header, "All", () => Show(null, _indexPage), .805f, .2f, .975f, .8f);
+            Label(header, index ? "Product recipes" : "Recipe", 18, ClinicUI.Accent, .23f, .54f, .78f, .95f);
+            Label(header, index ? "Choose a product" : ItemManager.GetDefinition(_id!)?.Name ?? _id!,
+                27, ClinicUI.Sheet, .23f, .04f, .78f, .56f);
 
-            var viewport = ClinicUI.Panel("Steps", _sheet, ClinicUI.Sheet, blocksRaycasts: true);
-            ClinicUI.Stretch(viewport, new Vector2(.028f, .035f), new Vector2(.936f, .795f));
-            viewport.gameObject.AddComponent<Mask>();
-            _scroll = viewport.gameObject.AddComponent<ScrollRect>();
-            _scroll.viewport = viewport;
-            _scroll.horizontal = false;
-            _scroll.vertical = true;
-            _scroll.movementType = ScrollRect.MovementType.Clamped;
-            _scroll.scrollSensitivity = 42;
-            var content = ClinicUI.Panel("Rows", viewport, Color.clear);
-            PinTop(content, 0);
-            _scroll.content = content;
-            float height = 0;
-            if (id == null)
+            int count = index ? _items.Length : _lines.Count;
+            int rows = index ? 5 : _sheet.rect.height < 560 ? 3 : 4;
+            int pages = Math.Max(1, (count + rows - 1) / rows);
+            _page = Math.Clamp(requested, 0, pages - 1);
+            if (index) _indexPage = _page;
+            var paper = ClinicUI.Panel("Rows", _sheet, ClinicUI.Sheet);
+            ClinicUI.Stretch(paper, new Vector2(.032f, pages > 1 ? .16f : .035f), new Vector2(.968f, .8f));
+            if (count == 0)
+                Label(paper, index ? "No products discovered yet." : "No recipe recorded for this product.",
+                    22, ClinicUI.Print, .05f, .25f, .95f, .75f);
+
+            for (int n = 0; n < rows && _page * rows + n < count; n++)
             {
-                foreach (var item in Products().OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
+                int i = _page * rows + n;
+                float top = 1 - n / (float)rows, bottom = top - 1f / rows;
+                if (index)
                 {
-                    var row = Control(content, item.Name, () => Show(item.Id), ClinicUI.Sheet);
-                    PinTop(row, height);
-                    row.sizeDelta = new Vector2(0, 66);
-                    var label = row.GetComponentInChildren<Text>();
-                    label.color = ClinicUI.Green;
-                    label.alignment = TextAnchor.MiddleLeft;
-                    ClinicUI.Stretch(label.rectTransform, new Vector2(.15f, .05f), new Vector2(.96f, .95f));
+                    var item = _items[i];
+                    var button = Control(paper, item.Name, () => Show(item.Id), 0, bottom, 1, top, true);
                     if (item.Icon != null)
                     {
-                        var icon = ClinicUI.Panel("Product", row, Color.white);
-                        ClinicUI.Stretch(icon, new Vector2(.015f, .08f), new Vector2(.13f, .92f));
+                        var icon = ClinicUI.Panel("Product", button, Color.white);
+                        ClinicUI.Stretch(icon, new Vector2(.015f, .1f), new Vector2(.135f, .9f));
                         var image = icon.GetComponent<Image>();
                         image.preserveAspect = true;
                         image.sprite = item.Icon;
                     }
-                    height += 68;
+                    Label(button, "›", 28, ClinicUI.Green, .9f, .05f, .99f, .95f);
                 }
-                if (height == 0) height = Row(content, 0, "No products discovered yet.");
-            }
-            else
-            {
-                var lines = ProductRecipes.Lines(id);
-                for (int i = 0; i < lines.Count; i++)
+                else
                 {
-                    bool summary = i == lines.Count - 1 && lines[i].StartsWith("Contents", StringComparison.Ordinal);
-                    height += Row(content, height, lines[i], summary ? null : i + 1);
+                    string text = _lines[i];
+                    bool summary = text.StartsWith("Contents", StringComparison.Ordinal);
+                    var row = ClinicUI.Panel("Step", paper, summary ? ClinicUI.Mint : Color.clear);
+                    ClinicUI.Stretch(row, new Vector2(0, bottom), new Vector2(1, top));
+                    if (!summary) Label(row, (i + 1).ToString("00"), 23, ClinicUI.Green, .01f, .1f, .12f, .9f);
+                    var body = Label(row, text, 22, ClinicUI.Print, summary ? .04f : .13f, .04f, .96f, .96f);
+                    body.alignment = TextAnchor.MiddleLeft;
+                    body.fontStyle = FontStyle.Normal;
+                    body.horizontalOverflow = HorizontalWrapMode.Wrap;
                 }
-                if (height == 0) height = Row(content, 0, "No recipe recorded for this product.");
-            }
-            _revision = ProductRecipes.Revision;
-            content.sizeDelta = new Vector2(0, height);
-            content.anchoredPosition = new Vector2(0, Mathf.Clamp(offset, 0, Mathf.Max(0, height - viewport.rect.height)));
-            if (height <= viewport.rect.height) return;
-
-            var track = ClinicUI.Panel("Scroll", _sheet, ClinicUI.Rule, blocksRaycasts: true);
-            ClinicUI.Stretch(track, new Vector2(.95f, .035f), new Vector2(.974f, .795f));
-            var bar = track.gameObject.AddComponent<Scrollbar>();
-            var handle = ClinicUI.Panel("Thumb", track, ClinicUI.Green, blocksRaycasts: true);
-            ClinicUI.Stretch(handle, Vector2.zero, Vector2.one);
-            bar.handleRect = handle;
-            bar.targetGraphic = handle.GetComponent<Image>();
-            bar.direction = Scrollbar.Direction.BottomToTop;
-            _scroll.verticalScrollbar = bar;
-        }
-
-        private static float Row(RectTransform parent, float offset, string text, int? number = null)
-        {
-            var row = ClinicUI.Panel("Recipe row", parent, number.HasValue ? ClinicUI.Sheet : ClinicUI.Mint);
-            PinTop(row, offset);
-            if (offset > 0)
-            {
-                var rule = ClinicUI.Panel("Divider", row, ClinicUI.Rule);
-                PinTop(rule, 0);
+                if (n == 0) continue;
+                var rule = ClinicUI.Panel("Divider", paper, ClinicUI.Rule);
+                ClinicUI.Stretch(rule, new Vector2(.015f, top), new Vector2(.985f, top));
                 rule.sizeDelta = new Vector2(0, 1);
             }
-            if (number.HasValue)
-            {
-                var index = Label(row, number.Value.ToString("00"), 22, ClinicUI.Green, true);
-                index.alignment = TextAnchor.MiddleCenter;
-                ClinicUI.Stretch(index.rectTransform, new Vector2(.015f, 0), new Vector2(.115f, 1));
-            }
-            var body = Label(row, text, 22, ClinicUI.Print, false);
-            body.horizontalOverflow = HorizontalWrapMode.Wrap;
-            ClinicUI.Stretch(body.rectTransform, new Vector2(number.HasValue ? .13f : .04f, 0), new Vector2(.96f, 1));
-            float height = Mathf.Max(62, Mathf.Ceil(body.preferredHeight) + 26);
-            row.sizeDelta = new Vector2(0, height);
-            return height;
+
+            if (pages <= 1) return;
+            if (_page > 0) Control(_sheet, "Previous", () => Page(_page - 1), .032f, .023f, .34f, .133f);
+            if (_page + 1 < pages) Control(_sheet, "Next", () => Page(_page + 1), .66f, .023f, .968f, .133f);
+            Label(_sheet, $"{_page + 1} / {pages}", 20, ClinicUI.Print, .35f, .023f, .65f, .133f);
         }
 
-        private static void PinTop(RectTransform rect, float offset)
+        private static Text Label(Transform parent, string text, int size, Color color,
+            float x1, float y1, float x2, float y2)
         {
-            ClinicUI.Stretch(rect, new Vector2(0, 1), Vector2.one);
-            rect.pivot = new Vector2(.5f, 1);
-            rect.anchoredPosition = new Vector2(0, -offset);
-        }
-
-        private static Text Label(Transform parent, string text, int size, Color color, bool bold)
-        {
-            var label = ClinicUI.Label("Recipe text", parent, text, size, color, TextAnchor.MiddleLeft);
+            var label = ClinicUI.Label("Recipe text", parent, text, size, color, TextAnchor.MiddleCenter);
             label.supportRichText = false;
-            if (bold)
-            {
-                label.fontStyle = FontStyle.Bold;
-                ClinicUI.Fit(label, 14);
-            }
+            label.fontStyle = FontStyle.Bold;
+            ClinicUI.Fit(label, 13);
+            ClinicUI.Stretch(label.rectTransform, new Vector2(x1, y1), new Vector2(x2, y2));
             return label;
         }
 
-        private RectTransform Control(Transform parent, string title, Action click, Color? color = null)
+        private RectTransform Control(Transform parent, string title, Action click, float x1, float y1,
+            float x2, float y2, bool product = false)
         {
             var button = ClinicUI.Button("Recipe " + title, parent, title, 21, () =>
             {
-                if (_current != this) return;
+                if (!IsOpen) return;
                 try { click(); }
-                catch (Exception error)
-                {
-                    Close();
-                    ClinicUI.ReportFailure("Opening a product recipe", error);
-                }
-            }, out var label, color ?? ClinicUI.Green, ClinicUI.Sheet);
-            ClinicUI.Round(button.GetComponent<Image>());
+                catch (Exception error) { Failed(error); }
+            }, out var label, product ? ClinicUI.Sheet : ClinicUI.Green, product ? ClinicUI.Print : ClinicUI.Sheet);
             label.supportRichText = false;
             label.fontStyle = FontStyle.Bold;
-            ClinicUI.Fit(label, 14);
-            return button.GetComponent<RectTransform>();
+            ClinicUI.Fit(label, 13);
+            if (product)
+            {
+                label.alignment = TextAnchor.MiddleLeft;
+                ClinicUI.Stretch(label.rectTransform, new Vector2(.15f, .06f), new Vector2(.9f, .94f));
+            }
+            else ClinicUI.Round(button.GetComponent<Image>());
+            var rect = button.GetComponent<RectTransform>();
+            ClinicUI.Stretch(rect, new Vector2(x1, y1), new Vector2(x2, y2));
+            return rect;
         }
     }
 }

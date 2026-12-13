@@ -2,15 +2,15 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.130 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.130/Schedule2-v0.1.130-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.130)
+**[Download Schedule 2 v0.1.131 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.131/Schedule2-v0.1.131-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.131)
 
-For co-op, update the host and every joining player to v0.1.130 and restart both games. This version adds a Pill Press minigame, ordered recipes in Products, a Mixing Journal and a new balance pass for custom products. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
+For co-op, update the host and every joining player to v0.1.131 and restart both games. This version adds a physical Pill Press lever, a second recipe viewer in the Journal and mid-air Afterburner boosts. It also updates guest skateboard detection and packaging for 2C-B and Codeine. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
 
 ---
 
 ## Feature Overview
 
-- **Afterburner** is a $10,000 skateboard at Shred Shack. Its custom deck has a swivelling booster and illuminated charge rails. Press **Left Shift** for a 0.6-second boost. Hold it to repeat after a one-second cooldown. Tap **Space** for a normal jump or hold for 0.35 seconds to launch upwards. The jump recharges separately in three seconds. In co-op the held deck and mounted board use the custom model, with flames, tilt and trails while riding.
+- **Afterburner** is a $10,000 skateboard at Shred Shack. Its custom deck has a swivelling booster and illuminated charge rails. Press **Left Shift** on the ground or in mid-air for a 0.6-second boost. Hold it to repeat after a one-second cooldown. Tap **Space** for a normal jump or hold for 0.35 seconds to launch upwards. The jump recharges separately in three seconds. In co-op the held deck and mounted board use the custom model, with flames, tilt and trails while riding.
 - **Street sales** pay a 5% bonus on successful walk-up offers, rounded to the nearest dollar with a $1 minimum. Contracts and dealer payouts keep their normal rates.
 - **City patrols** include two neutral cartel members who circulate between six districts while the cartel is active. They leave scripted encounters to the game. Police inventories get a daily check for missing equipment. One or two officers on foot carry a cosmetic patrol rifle, with assignments rotating each day.
 
@@ -21,7 +21,7 @@ For co-op, update the host and every joining player to v0.1.130 and restart both
 - **Vance Walk-In Pain & Wellness & Dr. Martin Vance, MD:**
   - Find Vance Walk-In on the phone map in Westville, or open `VanceCare` and select **Show on map**. The storefront contains a reception and waiting area, exam room, and locked back storage room.
   - Both players can check in at reception or use **VanceCare → Check in** on site. One person can see Vance at a time. Vance trust is shared. Each player has a separate daily Codeine allowance of 4, 8, 12 or 16 bottles at 0%, 25%, 50% or 75% trust. The other clinic products keep their shared limits and cooldowns. Each patient pays their own fee and collects their own prescription. The host manages wholesale orders and clinic planters.
-  - New Codeine prescriptions come packed. For loose Codeine from an older save, use one Baggie per bottle at a Packaging Station. List **Codeine Syrup** under **Products → Opioids** for orders.
+  - New Codeine prescriptions come packed. If you unpack Codeine, repack the loose bottles in baggies or jars at either Packaging Station. List **Codeine Syrup** under **Products → Opioids** for orders.
   - Mara Finch sells poppy seeds at her stand outside the clinic once the first Docks or Elite recipe unlocks. There is no additional rank requirement.
   - **Act I (`Hoodlum I`–`Hustler I`):** Scam Dr. Vance during clinic hours (`08:00–18:00`) for Codeine, Percs, and Morphine scripts.
   - **Act II (`"Second Opinion"` Quest at `Hustler II`+):** Flip Dr. Vance into a black-market `NPCSupplier` with dead-drops, precursor sales, and an unlocked Back Storage Door.
@@ -36,13 +36,13 @@ For co-op, update the host and every joining player to v0.1.130 and restart both
 - **Lab equipment and products** include the Blotter Station and Pill Press. Oscar carries the equipment and supplies. Both players can load or collect a batch. The host keeps the timer and the player interacting with the machine uses their own inventory.
   - **Unpressed MDMA** is the amber rock. Mix it, package it at either Packaging Station or take it to the Pill Press. The pouch marked **Unpressed MDMA Mix** is a press-only batch.
   - **Ecstasy** takes one loose Unpressed MDMA or one selected loose MDMA mix for four tablets. Mixed tablets keep the properties, other ingredients and dilution of the input. Repressing a packet preserves its unit count. Existing jobs keep their original quantities.
-  - **Pill Press** uses a lever. Interact, let go, then hold Interact again and release in the green zone. A precise pull finishes in 45 game minutes. Other pulls take an hour. Cancel before the stroke finishes to keep the input.
-  - **Hustler I** unlocks 2C-B at the Pill Press. Select one Pulse Base for two tablets. Oscar no longer sells finished tablets.
+  - **Pill Press** uses a physical lever. Select the loose input and interact once (**E** by default). Hold the **left mouse button** to pull, or hold **Confirm** on a controller. Drag down to speed up or up to ease off. Release in green for a 45-minute batch. Other pulls take an hour. **Esc** cancels before the stroke finishes and keeps the input.
+  - **Hustler I** unlocks 2C-B at the Pill Press. Select one Pulse Base for two tablets. Package loose 2C-B in baggies or jars at either Packaging Station. Oscar no longer sells finished tablets.
   - **Bagman I** unlocks the LSD equipment. Load one Blotter Cartridge at the Blotter Station for three blotters in two game hours.
 - **Cartel influence** appears at the bottom of the Contacts map. Each paid customer deal takes one percentage point off influence in the buyer’s home region, down to zero. A bulk handover counts once.
 - **Customer groups** appear in Messages for guests too. Everyone can read reviews and check the daily stock list. The host controls posting and price visibility.
 - **[Mixing](#mixing)** lets either player make a new product or use Pharmaceutical Cut at a Mixing Station.
-- **Products → Show Recipe** shows the station, ingredients and yield for each step, in order. Select **All** to choose a different product. Host and guests share recorded recipes. Older mixes can show missing steps if the save has no record of the ingredients.
+- **Products → Show Recipe** shows the station, ingredients and yield for each step, in order. Select **All** to choose a different product, or open **Journal → Recipes** from the phone. Use **Next** and **Previous** for longer recipes. Host and guests share recorded recipes. Older mixes can show missing steps if the save has no record of the ingredients.
 - **Mixing Journal** tracks discoveries, prices, estimated returns and group reviews. The seven named pairs and three secret blends each have their own look and player effect. The journal hides undiscovered combinations.
 - **Customer tastes** affect repeat orders and feedback. The visiting hippies especially like LSD and Ecstasy.
 - **Customer history** appears under **View addiction by drug** during a handover. Hover or click to see each recorded substance and how its level changed. The host supplies these records in co-op.
@@ -167,7 +167,7 @@ Guest clients can load the item definitions in shared storage. Purchases, action
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.130/Schedule2-v0.1.130-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.131/Schedule2-v0.1.131-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

@@ -6,18 +6,39 @@ namespace Schedule2.Tests;
 public sealed class PressStrokeTests
 {
     [Fact]
-    public void OpeningInteractionAndHeldButtonCannotPullTheLever()
+    public void HeldMouseFromBeforeInteractionCannotPullTheLever()
     {
-        var press = new PressStroke(10);
+        var press = new PressStroke(10, alreadyHeld: true);
         Assert.Null(press.Step(10, true, true));
         Assert.Null(press.Step(12, false, true));
         Assert.Equal(PressPhase.AwaitRelease, press.Phase);
         Assert.Null(press.Step(13, false, false));
-        Assert.Null(press.Step(14, false, true));
         Assert.Equal(PressPhase.Ready, press.Phase);
         Assert.Equal(0f, press.Pressure);
         Assert.Null(press.Step(15, true, true));
         Assert.Equal(PressPhase.Pulling, press.Phase);
+    }
+
+    [Fact]
+    public void FirstPrimaryHoldWorksWithoutAnyInteractReleaseOrButtonDownEvent()
+    {
+        var press = new PressStroke(10);
+        press.Step(10, false, true);
+        Assert.Equal(PressPhase.Pulling, press.Phase);
+        press.Step(11.1f, false, false);
+        Assert.True(press.Step(11.6f, false, false));
+    }
+
+    [Theory]
+    [InlineData(.9f, .12f)]
+    [InlineData(1.44f, -.12f)]
+    public void DragCanAdvanceTheLeverOrCorrectAnOvershoot(float time, float drag)
+    {
+        var press = StartPull();
+        press.Step(time, false, true, drag: drag);
+        Assert.True(press.InGreen);
+        press.Step(time, false, false, drag: float.NaN);
+        Assert.True(press.Step(time + .5f, false, false));
     }
 
     [Theory]

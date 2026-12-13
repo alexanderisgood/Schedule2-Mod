@@ -53,7 +53,7 @@ namespace Schedule2.Products
                         throw new InvalidOperationException("The authored model or icon is missing.");
                     string description = station.Id == PillPress
                         ? $"Select 1 MDMA for {LabRecipe.Ecstasy.Yield} Ecstasy, 1 Pulse Base for {LabRecipe.TwoCb.Yield} 2C-B ({LabProducts.RequiredRank(LabRecipe.TwoCb)}), " +
-                          "or a pill mix to repress the stack. Loose mixes keep their effects. Release in green for a 45 min run."
+                          "or a pill mix to repress the stack. Hold left mouse and release in green for a 45 min run."
                         : $"Load one Blotter Cartridge to print {LabRecipe.Lsd.Yield} LSD blotters. " +
                           $"Runs for {ClinicMemory.FormatRemaining(LabRecipe.Lsd.Minutes)}.";
                     var item = FurnitureCreator.CreateBuilder()

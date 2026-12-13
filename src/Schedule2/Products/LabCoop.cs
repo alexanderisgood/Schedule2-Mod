@@ -318,7 +318,6 @@ namespace Schedule2.Products
 
         internal static void Tick()
         {
-            PressLever.Tick();
             float now = Time.unscaledTime;
             if (_rescanAt > 0 && now >= _rescanAt) Reattach();
             CheckClocks(now);

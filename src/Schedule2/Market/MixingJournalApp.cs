@@ -25,6 +25,7 @@ namespace Schedule2.Market
         private static MixingJournalApp? _instance;
         private static Sprite? _icon;
         private readonly Row[] _rows = new Row[PageSize];
+        private RecipeBook? _recipes;
         private RectTransform _list = null!, _detail = null!, _progress = null!;
         private Button _signatures = null!, _blends = null!, _previous = null!, _next = null!;
         private Text _count = null!, _pageLabel = null!, _hint = null!, _empty = null!;
@@ -57,6 +58,7 @@ namespace Schedule2.Market
             Inputs.Clear();
             Pressed.Clear();
             if (_instance == null) return;
+            if (_instance._recipes is { IsOpen: true }) _instance._recipes.Close();
             _instance._selected = null;
             _instance._all = false;
             _instance._page = 0;
@@ -93,6 +95,12 @@ namespace Schedule2.Market
                 _progress = Box(header, "Signature progress", Ribbon, 0, 0, 0, .065f);
                 _list = Box(panel, "Index", Color.clear, 0, 0, 1, .86f);
                 _detail = Box(panel, "Recipe", Color.clear, 0, 0, 1, .86f);
+                _recipes = new RecipeBook(panel, () =>
+                {
+                    _list.gameObject.SetActive(_selected == null);
+                    _detail.gameObject.SetActive(_selected != null);
+                    _refreshAt = 0;
+                });
                 BuildIndex();
                 BuildDetail();
                 _detail.gameObject.SetActive(false);
@@ -114,7 +122,13 @@ namespace Schedule2.Market
         internal static void Tick()
         {
             if (_instance is not { } app || !ClinicModule.Ready || app._list == null) return;
-            if (!app.IsOpen()) { app._refreshAt = 0; return; }
+            if (!app.IsOpen())
+            {
+                if (app._recipes is { IsOpen: true }) app._recipes.Close();
+                app._refreshAt = 0;
+                return;
+            }
+            if (app._recipes is { IsOpen: true }) { app._recipes.Refresh(); return; }
             if (Time.unscaledTime >= app._refreshAt) app.Refresh();
         }
 
@@ -131,6 +145,16 @@ namespace Schedule2.Market
             _selected = id;
             GroupSync.Request(opening: true);
             Refresh();
+        }
+
+        private void ShowSteps(string? product)
+        {
+            if (_recipes == null) return;
+            // Suspend the index including its own Next/Previous buttons. Native
+            // navigation must only be able to select controls on the top page.
+            _list.gameObject.SetActive(false);
+            _detail.gameObject.SetActive(false);
+            _recipes.Show(product);
         }
 
         private void Refresh()
@@ -163,8 +187,9 @@ namespace Schedule2.Market
 
         private void BuildIndex()
         {
-            _signatures = Control(_list, "Signatures", () => Browse(false, 0), .04f, .88f, .49f, .977f);
-            _blends = Control(_list, "All blends", () => Browse(true, 0), .51f, .88f, .96f, .977f);
+            _signatures = Control(_list, "Signatures", () => Browse(false, 0), .04f, .88f, .34f, .977f);
+            _blends = Control(_list, "All blends", () => Browse(true, 0), .35f, .88f, .65f, .977f);
+            Control(_list, "Recipes", () => ShowSteps(null), .66f, .88f, .96f, .977f);
             var sheet = Box(_list, "Recipe index", ClinicUI.Sheet, .04f, .215f, .96f, .856f, true);
             for (int i = 0; i < PageSize; i++) _rows[i] = new Row(sheet, i, OpenRecipe);
             _empty = Label(sheet, "Reading recipes…", 24, Muted,
@@ -268,8 +293,9 @@ namespace Schedule2.Market
 
         private void BuildDetail()
         {
-            Control(_detail, "Back to list", () => Browse(_all, _page), .04f, .88f, .42f, .977f);
-            _compatibility = Label(_detail, "", 20, Cover, .435f, .88f, .95f, .977f, TextAnchor.MiddleRight, true);
+            Control(_detail, "Back", () => Browse(_all, _page), .04f, .88f, .23f, .977f);
+            Control(_detail, "Show Recipe", () => ShowSteps(_selected), .25f, .88f, .59f, .977f);
+            _compatibility = Label(_detail, "", 20, Cover, .605f, .88f, .96f, .977f, TextAnchor.MiddleRight, true);
             var recipe = Box(_detail, "Composition", ClinicUI.Sheet, .04f, .61f, .96f, .856f, true);
             _art = Box(recipe, "Product", Color.white, .03f, .41f, .21f, .93f).GetComponent<Image>();
             _art.preserveAspect = true;

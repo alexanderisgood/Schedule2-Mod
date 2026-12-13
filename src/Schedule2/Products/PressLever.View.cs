@@ -1,4 +1,5 @@
-using S1API.Input;
+using System;
+using S1API.Cutscenes;
 using Schedule2.Core.Lab;
 using Schedule2.UI;
 using UnityEngine;
@@ -8,180 +9,144 @@ namespace Schedule2.Products
 {
     internal sealed partial class PressLever
     {
-        private static readonly Color Ink = new Color32(18, 29, 35, 255);
-        private static readonly Color Steel = new Color32(75, 102, 113, 255);
-        private static readonly Color Chrome = new Color32(188, 213, 216, 255);
-        private static readonly Color Gold = new Color32(255, 187, 74, 255);
-        private static readonly Color Green = new Color32(114, 236, 151, 255);
-        private const float GaugeBase = 37, GaugeHeight = 110, GaugeX = 266;
-        private static readonly Vector2 Axle = new(88, 128);
-        private readonly RectTransform[] _tablets = new RectTransform[3];
-        private RectTransform _arm = null!, _rod = null!, _ram = null!, _pin = null!, _plate = null!;
-        private RectTransform _fill = null!, _pointer = null!;
-        private Text _pressure = null!, _prompt = null!, _hint = null!;
-        private string _key = "Interact";
-        private int _percent = -1;
-        private float _tabletHeight = 10;
+        private static readonly Color Green = new Color32(120, 235, 122, 255);
+        private static readonly Color Ink = new Color32(20, 20, 22, 223);
+        private bool _keyboard;
+        private PressMachine? _machine;
+        private IDisposable? _view;
+        private Text _action = null!;
+        private RectTransform _needle = null!;
+        private string _pull = "";
 
-        private void Build(string productName)
+        private void Focus(GameObject station)
         {
-            // No raycaster, cursor changes or modal camera registration. Leave the
-            // station, reticle and native hotbar visible while the lever moves.
+            // FurnitureVisual is the same local model on the owner and observers.
+            // It includes the footprint offset. Never move the network object.
+            var model = station.transform.Find("FurnitureVisual");
+            if (model != null)
+            {
+                try { _machine = new PressMachine(model); }
+                catch (Exception error) { ClinicUI.ReportFailure("Fitting the press handle", error); }
+                try
+                {
+                    if (_machine != null && Camera.main is { } camera && camera != null &&
+                        Frame(model, camera)) return;
+                }
+                catch (Exception error) { ClinicUI.ReportFailure("Framing the press", error); }
+            }
+            // The compact pressure strip also works from the player's viewpoint.
+            _modal = GameBridge.SetModalUI(Modal, true);
+            if (!_modal) throw new InvalidOperationException("Player camera is unavailable.");
+        }
+
+        private bool Frame(Transform model, Camera camera)
+        {
+            var from = camera.transform.position;
+            var rotation = camera.transform.rotation;
+            var eye = model.TransformPoint(PressMachine.Eye);
+            var look = Quaternion.LookRotation(model.TransformPoint(PressMachine.Focus) - eye, model.up);
+            // Use the local native camera lifecycle to suppress the hotbar and
+            // return to the player's view. Never stop another mod's camera.
+            var shot = new CutsceneBuilder("schedule2:press")
+                .WithName("Pill Press").WithDuration(PressStroke.Timeout + 1)
+                .WithInitialCamera(from, rotation).WithFov(PressMachine.FieldOfView)
+                .WithCameraUpdate(frame =>
+                {
+                    float ease = Mathf.SmoothStep(0, 1, frame.Elapsed / .26f);
+                    frame.Camera.SetPositionAndRotation(Vector3.Lerp(from, eye, ease),
+                        Quaternion.Slerp(rotation, look, ease));
+                })
+                .OnEnded(_ => { if (_current == this) _cancel = true; }).Build();
+            if (shot.Play())
+            {
+                _view = shot;
+                return true;
+            }
+            shot.Dispose();
+            _cancel = false;
+            return false;
+        }
+
+        private void Build(string product)
+        {
             var canvas = _root.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 20;
+            canvas.sortingOrder = 1800;
             var scaler = _root.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1280, 720);
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
 
-            bool keyboard = Controls.GetCurrentInputDeviceIsKeyboardMouse();
-            if (keyboard) _key = "Interact (E)";
-            var card = Part(_root.transform, "Pill press", 0, 0, 360, 344, Ink, round: true);
-            card.anchorMin = card.anchorMax = new Vector2(.97f, .52f);
-            card.pivot = new Vector2(1, .5f);
-            card.anchoredPosition = Vector2.zero;
-            var shadow = card.gameObject.AddComponent<Shadow>();
-            shadow.effectDistance = new Vector2(3, -5);
-            shadow.effectColor = new Color(0, 0, 0, .35f);
-            Label(card, "PILL PRESS", 20, 316, 170, 18, Gold, TextAnchor.MiddleLeft);
-            Label(card, keyboard ? "Esc   Cancel" : "Back   Cancel", 208, 316, 132, 15, Chrome, TextAnchor.MiddleRight);
-            Label(card, productName, 20, 282, 320, 24, ClinicUI.Sheet, TextAnchor.MiddleLeft);
-            var machine = Part(card, "Press", 180, 163, 328, 182, new Color32(33, 52, 61, 255), round: true);
-            BuildMachine(machine);
-            BuildGauge(machine);
-            _prompt = Label(card, "", 12, 49, 336, 22, ClinicUI.Sheet);
-            _hint = Label(card, "", 12, 22, 336, 16, Chrome);
-        }
-
-        private void BuildMachine(RectTransform panel)
-        {
-            foreach (float x in new[] { 33f, 149f })
-            {
-                Part(panel, "Column", x, 86, 15, 132, Steel);
-                Part(panel, "Highlight", x - 3, 86, 4, 132, Chrome);
-                Part(panel, "Foot", x, 10, 28, 10, Ink, true);
-            }
-            Part(panel, "Base", 91, 22, 164, 20, Steel, true);
-            _plate = Part(panel, "Plate", 91, 34, 97, 9, Chrome);
-            for (int i = 0; i < _tablets.Length; i++)
-            {
-                var tablet = Part(_plate, "Tablet", 29.5f + 19 * i, 9, 16, 10, Gold, true);
-                tablet.pivot = new Vector2(.5f, 0);
-                _tablets[i] = tablet;
-            }
-            Part(panel, "Housing", 91, 134, 164, 40, Steel, true);
-            Part(panel, "Ridge", 91, 148, 152, 3, Chrome);
-            foreach (float x in new[] { 33f, 149f })
-                Part(panel, "Bolt", x, 134, 11, 11, Ink, true);
-            _ram = Part(panel, "Plunger", 91, 99, 0, 0, Color.clear);
-            Part(_ram, "Shaft", 0, -9, 22, 25, Chrome);
-            Part(_ram, "Shading", 7, -9, 4, 25, Steel);
-            Part(_ram, "Shoe", 0, -20, 64, 13, Steel, true);
-            Part(_ram, "Face", 0, -25, 62, 4, Chrome);
-
-            _arm = Part(panel, "Lever", Axle.x, Axle.y, 111, 11, Chrome);
-            _arm.pivot = new Vector2(0, .5f);
-            Part(_arm, "Grip", 102, 5.5f, 37, 19, Gold, true);
-            Part(_arm, "Grip shine", 102, 10, 26, 3, ClinicUI.Sheet);
-            Part(panel, "Hub", Axle.x, Axle.y, 24, 24, Ink, true);
-            Part(panel, "Axle", Axle.x, Axle.y, 14, 14, Chrome, true);
-            _rod = Part(panel, "Link", 0, 0, 45, 10, Gold);
-            _rod.pivot = new Vector2(0, .5f);
-            Part(_rod, "Lower pin", 0, 5, 13, 13, Ink, true);
-            _pin = Part(panel, "Crank pin", 0, 0, 15, 15, Ink, true);
-            Part(_pin, "Cap", 7.5f, 7.5f, 8, 8, Gold, true);
-        }
-
-        private void BuildGauge(RectTransform panel)
-        {
-            Part(panel, "Divider", 210, 91, 2, 154, Steel);
-            Label(panel, "Pressure", 214, 165, 104, 16, Chrome);
-            Part(panel, "Channel", GaugeX, GaugeBase + GaugeHeight / 2, 28, GaugeHeight + 6, Ink, true);
-            _fill = Part(panel, "Pressure", GaugeX, GaugeBase, 22, 0, Gold);
-            _fill.pivot = new Vector2(.5f, 0);
-            const float mid = (PressStroke.GreenStart + PressStroke.GreenEnd) / 2;
-            Part(panel, "Precision", GaugeX, GaugeBase + GaugeHeight * mid, 32,
-                GaugeHeight * (PressStroke.GreenEnd - PressStroke.GreenStart), Green, true);
-            for (int i = 0; i <= 10; i++)
-                Part(panel, "Tick", GaugeX + 27, GaugeBase + GaugeHeight * i / 10, i % 5 == 0 ? 15 : 8, 2, Chrome);
-            _pointer = Part(panel, "Indicator", GaugeX, GaugeBase, 44, 7, Ink);
-            Part(_pointer, "Needle", 22, 3.5f, 41, 3, Color.white);
-            _pressure = Label(panel, "", 214, 18, 104, 19, ClinicUI.Sheet);
+            // Leave the entire work surface open. No duplicate machine or
+            // modal card. The scale mirrors the needle on the real machine.
+            var rail = Strip("Pressure", _root.transform, 0, 145, 328, 12, Ink);
+            rail.anchorMin = rail.anchorMax = new Vector2(.5f, 0);
+            const float width = 320;
+            Strip("Track", rail, 0, 0, width, 4, new Color32(159, 159, 155, 255));
+            Strip("Quick cycle", rail, width * ((PressStroke.GreenStart + PressStroke.GreenEnd) / 2 - .5f),
+                0, width * (PressStroke.GreenEnd - PressStroke.GreenStart), 8, Green);
+            _needle = Strip("Needle", rail, -width / 2, 0, 8, 24, Ink);
+            Strip("Edge", _needle, 0, 0, 4, 20, Color.white);
+            _pull = _keyboard ? "Hold left mouse to pull" : "Hold Confirm to pull";
+            _action = Caption(rail, "", 0, 33, 440, 22);
+            Caption(rail, product, 0, -30, 430, 18);
+            var cancel = Caption(_root.transform, _keyboard ? "Esc    Cancel" : "Back    Cancel", 0, 0, 180, 19);
+            cancel.rectTransform.anchorMin = cancel.rectTransform.anchorMax = Vector2.zero;
+            cancel.rectTransform.anchoredPosition = new Vector2(114, 55);
         }
 
         private void Draw()
         {
-            // A pin on the lever drives a fixed-length link. Constrain its lower
-            // end to the vertical slide so the joints stay together at every angle.
-            float angle = Mathf.Lerp(21, -36, _stroke.Travel);
-            float radians = angle * Mathf.Deg2Rad;
-            _arm.localRotation = Quaternion.Euler(0, 0, angle);
-            var pin = Axle + new Vector2(Mathf.Cos(radians), Mathf.Sin(radians)) * 26;
-            _pin.anchoredPosition = pin;
-            float dx = pin.x - 91;
-            float dy = Mathf.Sqrt(45 * 45 - dx * dx);
-            _ram.anchoredPosition = _rod.anchoredPosition = new Vector2(91, pin.y - dy);
-            _rod.localRotation = Quaternion.Euler(0, 0, Mathf.Atan2(dy, dx) * Mathf.Rad2Deg);
-            // The plate yields slightly on contact. The tablets keep their new
-            // profile when the plunger lifts away.
-            float gap = _ram.anchoredPosition.y - 27 - 38.5f;
-            float give = Mathf.Max(0, 10 - gap) * .25f;
-            _plate.anchoredPosition = new Vector2(91, 34 - give);
-            _tabletHeight = Mathf.Clamp(gap + give, 5, _tabletHeight);
-            foreach (var tablet in _tablets) tablet.sizeDelta = new Vector2(16, _tabletHeight);
-
-            float height = GaugeHeight * _stroke.Pressure;
-            _fill.sizeDelta = new Vector2(22, height);
-            _pointer.anchoredPosition = new Vector2(GaugeX, GaugeBase + height);
-            int percent = Mathf.RoundToInt(_stroke.Pressure * 100);
-            if (percent != _percent)
+            if (_machine != null)
             {
-                _percent = percent;
-                _pressure.text = $"{percent}%";
+                try { _machine.Move(_stroke); }
+                catch (Exception error)
+                {
+                    ClinicUI.ReportFailure("Moving the press handle", error);
+                    _machine.Dispose();
+                    _machine = null;
+                }
             }
-            _pressure.color = _prompt.color = _stroke.InGreen ? Green : ClinicUI.Sheet;
-            _prompt.text = _stroke.Phase switch
+            _needle.anchoredPosition = new Vector2(320 * (_stroke.Pressure - .5f), 0);
+            _action.color = _stroke.InGreen ? Green : Color.white;
+            _action.text = _stroke.Phase switch
             {
-                PressPhase.AwaitRelease => "Let go of " + _key,
-                PressPhase.Ready => "Hold " + _key,
-                PressPhase.Returning => _stroke.InGreen ? "Precision stroke!" : "Normal stroke",
+                PressPhase.AwaitRelease => _keyboard ? "Release left mouse" : "Release Confirm",
+                PressPhase.Ready => _pull,
+                PressPhase.Returning => _stroke.InGreen ? "Perfect!   45 min" : "Pressed   60 min",
                 _ when _stroke.InGreen => "Release now!",
-                _ when _stroke.Pressure > PressStroke.GreenEnd => "Release for a normal stroke",
-                _ => "Keep holding"
-            };
-            _hint.text = _stroke.Phase switch
-            {
-                PressPhase.AwaitRelease => "Then hold again to pull the lever.",
-                PressPhase.Returning => "Lever returning",
-                _ when _stroke.Pressure > PressStroke.GreenEnd => "You still get the full batch.",
-                _ => "Release in green to save 15 min."
+                _ when _stroke.Pressure > PressStroke.GreenEnd => _keyboard ? "Drag up or release for 60 min" : "Release for 60 min",
+                _ => "Release in green for 45 min"
             };
         }
 
-        private static RectTransform Part(Transform parent, string name, float x, float y,
-            float width, float height, Color color, bool round = false)
+        private static RectTransform Strip(string name, Transform parent, float x, float y,
+            float width, float height, Color color)
         {
             var rect = ClinicUI.Panel(name, parent, color);
-            rect.anchorMin = rect.anchorMax = Vector2.zero;
             rect.sizeDelta = new Vector2(width, height);
             rect.anchoredPosition = new Vector2(x, y);
-            if (round) ClinicUI.Round(rect.GetComponent<Image>());
             return rect;
         }
 
-        private static Text Label(Transform parent, string text, float left, float y, float width,
-            int size, Color color, TextAnchor align = TextAnchor.MiddleCenter)
+        private static Text Caption(Transform parent, string text, float x, float y, float width, int size)
         {
-            var label = ClinicUI.Label("Press text", parent, text, size, color, align);
+            var label = ClinicUI.Label("Press hint", parent, text, size, Color.white, TextAnchor.MiddleCenter);
             label.supportRichText = false;
             label.fontStyle = FontStyle.Bold;
-            ClinicUI.Fit(label, 13);
-            var rect = label.rectTransform;
-            rect.anchorMin = rect.anchorMax = Vector2.zero;
-            rect.sizeDelta = new Vector2(width, size + 10);
-            rect.anchoredPosition = new Vector2(left + width / 2, y);
+            label.rectTransform.sizeDelta = new Vector2(width, size + 10);
+            label.rectTransform.anchoredPosition = new Vector2(x, y);
+            ClinicUI.Fit(label, 14);
+            try { OutlineText(label); }
+            catch (Exception error) { ClinicUI.ReportFailure("Outlining press hints", error); }
             return label;
+        }
+
+        private static void OutlineText(Text label)
+        {
+            var outline = label.gameObject.AddComponent<Outline>();
+            outline.effectDistance = new Vector2(1.5f, -1.5f);
+            outline.effectColor = Ink;
         }
     }
 }

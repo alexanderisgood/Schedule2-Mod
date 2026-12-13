@@ -96,8 +96,8 @@ namespace Schedule2.Products
             if (station.Station.Id == PillPress)
             {
                 if (PressLever.Active) return;
-                if (!PressLever.Start(label, Valid, Complete))
-                    station.Show("Release Interact and try the lever again.", temporary: true);
+                if (!PressLever.Start(station.Target, label, Valid, Complete, station.Prompt))
+                    station.Show("Press unavailable. Check your loose stack and try again.", temporary: true);
                 return;
             }
             // The blotter station uses the usual single interaction.

@@ -5,6 +5,35 @@ namespace Schedule2.Tests;
 
 public sealed class BoostBoardTests
 {
+    [Theory]
+    [InlineData(BoardMount.Gold, BoardMount.Afterburner, true)]
+    [InlineData(null, BoardMount.Afterburner, true)]
+    [InlineData(BoardMount.Afterburner, null, true)]
+    [InlineData(BoardMount.Gold, BoardMount.Gold, false)]
+    [InlineData(BoardMount.Gold, null, false)]
+    [InlineData("woodenskateboard", BoardMount.Afterburner, false)]
+    public void LocalSelectionIdentifiesTheRiddenBoard(string? spawned, string? selected, bool expected)
+    {
+        Assert.Equal(expected, new BoardMount().Matches(spawned, selected, 1));
+    }
+
+    [Fact]
+    public void MountCanClearTheHandButCannotReuseAnOldSelection()
+    {
+        var mount = new BoardMount();
+        mount.Observe(BoardMount.Afterburner, 1);
+        mount.Observe(null, 1.1f);
+        Assert.True(mount.Matches(BoardMount.Gold, null, 1.2f));
+        Assert.False(mount.Matches(BoardMount.Gold, BoardMount.Gold, 1.2f));
+        Assert.False(mount.Matches(BoardMount.Gold, null, 1.8f));
+        mount.Observe(BoardMount.Afterburner, 2);
+        mount.Observe(BoardMount.Gold, 2.1f);
+        Assert.False(mount.Matches(BoardMount.Gold, null, 2.2f));
+        mount.Observe(BoardMount.Afterburner, 3);
+        mount.Clear();
+        Assert.False(mount.Matches(BoardMount.Gold, null, 3.1f));
+    }
+
     [Fact]
     public void TappedBurstCannotBeResetByDismount()
     {
@@ -78,7 +107,7 @@ public sealed class BoostBoardTests
         Assert.True(drive.TakeLaunch());
         Assert.True(drive.JumpGauge);
         drive.Step(1.8f, true, false, false, false, false, false, true);
-        Assert.Equal(JetMode.Coasting, drive.Mode);
+            Assert.Equal(JetMode.Forward, drive.Mode);
         drive.Step(2f, true, true, false, false, false, false, true);
         Assert.Equal(JetMode.Forward, drive.Mode);
         Assert.False(drive.JumpGauge);
@@ -92,6 +121,43 @@ public sealed class BoostBoardTests
         drive.Step(4.4f, true, true, false, true, true, false);
         drive.Step(4.8f, true, true, false, false, true, false);
         Assert.True(drive.TakeLaunch());
+    }
+
+    [Fact]
+    public void MidairTapAfterTakeoffRedirectsTheJetsWithoutGrantingAnotherLaunch()
+    {
+        var drive = new BoostDrive();
+        drive.Step(0, true, true, false, true, true, false);
+        drive.Step(.4f, true, false, false, false, true, false);
+        Assert.True(drive.TakeLaunch());
+        drive.Step(.5f, true, false, true, false, false, false);
+        Assert.Equal(JetMode.Forward, drive.Mode);
+        Assert.Equal(0f, drive.Tilt);
+        Assert.True(drive.Airborne);
+        Assert.False(drive.JumpGauge);
+        Assert.False(drive.TakeLaunch());
+        drive.Step(1.25f, true, false, true, false, false, false);
+        Assert.Equal(JetMode.Coasting, drive.Mode);
+        drive.Step(1.5f, true, true, true, false, false, false);
+        Assert.Equal(JetMode.Coasting, drive.Mode);
+        drive.Step(2.2f, true, true, true, false, false, false);
+        Assert.Equal(JetMode.Forward, drive.Mode);
+    }
+
+    [Fact]
+    public void RidingOffAnEdgeAllowsBurstsButNotAFreeRocketJump()
+    {
+        var drive = new BoostDrive();
+        drive.Step(0, true, false, true, true, true, false, true);
+        Assert.Equal(JetMode.Forward, drive.Mode);
+        drive.Step(.8f, true, false, false, false, true, false, true);
+        Assert.Equal(JetMode.Coasting, drive.Mode);
+        Assert.False(drive.TakeLaunch());
+        drive.Step(1.7f, true, false, false, false, false, false, true);
+        Assert.Equal(JetMode.Forward, drive.Mode);
+        drive.Step(1.8f, true, false, false, false, false, true, true);
+        drive.Step(4, true, false, false, false, false, false, true);
+        Assert.Equal(JetMode.Coasting, drive.Mode);
     }
 
     [Fact]

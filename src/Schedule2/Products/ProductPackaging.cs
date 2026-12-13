@@ -15,6 +15,13 @@ namespace Schedule2.Products
         private const string Station = "ScheduleOne.ObjectScripts.PackagingStation";
         private const string StationMk2 = Station + "Mk2";
         internal const float RockScale = .46f;
+        // In the imported models the pair spans 131 mm and the bottle is
+        // 170 mm tall. Centre the actual graspable pieces inside the same
+        // 24 mm envelope as the MDMA rock, including diagonal orientations.
+        internal static ProductPresentationTransform PairedTablets =>
+            new(new Vector3(0, -.0018f, 0), Vector3.zero, Vector3.one * .17f);
+        internal static ProductPresentationTransform Bottle =>
+            new(new Vector3(0, -.0102f, 0), Vector3.zero, Vector3.one * .12f);
         private const string ProductItem = "ScheduleOne.Product.ProductItemInstance";
         private static readonly Log Logger = new("Schedule2.Packaging");
         private static readonly HashSet<string> LabInputs = new(StringComparer.OrdinalIgnoreCase);
@@ -22,6 +29,8 @@ namespace Schedule2.Products
         private static readonly HashSet<string> Reported = new();
         private static ProductPackagingContentProfile? _tabletBag, _tabletJar, _tabletBrick, _weed;
         private static ProductPackagingContentProfile? _rockBag, _rockJar, _rockBrick;
+        private static ProductPackagingContentProfile? _pairBag, _pairJar, _pairBrick;
+        private static ProductPackagingContentProfile? _bottleBag, _bottleJar, _bottleBrick;
         private static Type? _mk2;
         private static MethodInfo? _filter;
 
@@ -86,8 +95,22 @@ namespace Schedule2.Products
         // Reuse each immutable profile on re-registration, including save and co-op restores.
         internal static void RegisterLab(string id, string substance, Func<GameObject?> model)
         {
-            if (substance != LabProducts.Ecstasy && substance != LabProducts.Mdma) return;
+            if (substance != LabProducts.Ecstasy && substance != LabProducts.Mdma && substance != LabProducts.TwoCb) return;
             LabInputs.Add(id);
+            if (substance == LabProducts.TwoCb)
+            {
+                // The pair is one inventory unit. Do not reuse the single
+                // Ecstasy tablet's cached provider when registrations reorder.
+                _pairBag ??= new ProductPackagingContentProfileBuilder().WithContent(model)
+                    .AddPlacement(new ProductPresentationTransform(new Vector3(0, .019f, .003f),
+                        new Vector3(-70f, 0, 12f), Vector3.one * .32f)).Build();
+                _pairJar ??= new ProductPackagingContentProfileBuilder().WithContent(model)
+                    .AddPlacement(Pair(.006f, 0)).AddPlacement(Pair(.013f, 67)).AddPlacement(Pair(.020f, -42))
+                    .AddPlacement(Pair(.027f, 15)).AddPlacement(Pair(.034f, 110)).Build();
+                _pairBrick ??= Brick(new Color32(232, 166, 127, 255));
+                Register(id, _pairBag, _pairJar, _pairBrick);
+                return;
+            }
             if (substance == LabProducts.Mdma)
             {
                 RegisterRocks(id, model);
@@ -104,13 +127,36 @@ namespace Schedule2.Products
                 .AddPlacement(Tablet(.036f, -15))
                 .AddPlacement(Tablet(.050f, 40))
                 .AddPlacement(Tablet(.064f, 10)).Build();
-            _tabletBrick ??= new ProductPackagingContentProfileBuilder()
-                .WithNativeFilledVisualScaffold(ProductPackagingVisualTemplate.Methamphetamine,
-                    clone => Tint(clone, new Color32(0x73, 0xb8, 0xeb, 255))).Build();
+            _tabletBrick ??= Brick(new Color32(0x73, 0xb8, 0xeb, 255));
             Register(id, _tabletBag, _tabletJar, _tabletBrick);
 
             static ProductPresentationTransform Tablet(float y, float angle) =>
                 new(new Vector3(0, y, 0), new Vector3(0, angle, 0), Vector3.one * .63f);
+            static ProductPresentationTransform Pair(float y, float angle) =>
+                new(new Vector3(0, y, 0), new Vector3(0, angle, 0), Vector3.one * .27f);
+        }
+
+        private static ProductPackagingContentProfile Brick(Color colour) =>
+            new ProductPackagingContentProfileBuilder().WithNativeFilledVisualScaffold(
+                ProductPackagingVisualTemplate.Methamphetamine, clone => Tint(clone, colour)).Build();
+
+        internal static void RegisterCodeine(string id, Func<GameObject?> model)
+        {
+            LabInputs.Add(id);
+            _bottleBag ??= new ProductPackagingContentProfileBuilder().WithContent(model)
+                .AddPlacement(new ProductPresentationTransform(new Vector3(0, .01f, 0),
+                    Vector3.zero, Vector3.one * .30f)).Build();
+            // Three bottles on the bottom and two above. These are only the
+            // contents of the filled jar. The station still counts each unit.
+            _bottleJar ??= new ProductPackagingContentProfileBuilder().WithContent(model)
+                .AddPlacement(At(-.009f, .004f, -.0052f)).AddPlacement(At(.009f, .004f, -.0052f))
+                .AddPlacement(At(0, .004f, .0104f))
+                .AddPlacement(At(-.009f, .04f, 0)).AddPlacement(At(.009f, .04f, 0)).Build();
+            _bottleBrick ??= Brick(new Color32(148, 85, 179, 255));
+            Register(id, _bottleBag, _bottleJar, _bottleBrick);
+
+            static ProductPresentationTransform At(float x, float y, float z) =>
+                new(new Vector3(x, y, z), Vector3.zero, Vector3.one * .2f);
         }
 
         private static void RegisterRocks(string id, Func<GameObject?> model)
@@ -128,9 +174,7 @@ namespace Schedule2.Products
                 .AddPlacement(Rock(-.003f, .033f, 245))
                 .AddPlacement(Rock(.004f, .0475f, 76))
                 .AddPlacement(Rock(-.002f, .062f, 180)).Build();
-            _rockBrick ??= new ProductPackagingContentProfileBuilder()
-                .WithNativeFilledVisualScaffold(ProductPackagingVisualTemplate.Methamphetamine,
-                    clone => Tint(clone, new Color32(0xe5, 0xc1, 0x9a, 255))).Build();
+            _rockBrick ??= Brick(new Color32(0xe5, 0xc1, 0x9a, 255));
             Register(id, _rockBag, _rockJar, _rockBrick);
 
             static ProductPresentationTransform Rock(float x, float y, float angle) =>

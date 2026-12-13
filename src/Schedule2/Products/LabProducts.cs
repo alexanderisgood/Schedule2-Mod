@@ -268,12 +268,12 @@ namespace Schedule2.Products
                 .WithHeldVisual(spec.Model, new ProductPresentationTransform(Vector3.zero, heldAngles, Vector3.one * (rock ? .94f : .66f)))
                 .WithAvatarHeldVisual(spec.Model, new ProductPresentationTransform(Vector3.zero,
                     new Vector3(-20f, 0f, 10f), Vector3.one * (rock ? .8f : .55f)));
-            if (rock)
+            if (rock || spec.Id == TwoCb)
             {
-                // Keep the loose stone centred on the grab point. The Mk I uses the
+                // Keep the loose product centred on the grab point. The Mk I uses the
                 // actual rigidbody, so retire the template colliders as well as its mesh.
-                var loose = new ProductPresentationTransform(new Vector3(0, -.007f, 0), Vector3.zero,
-                    Vector3.one * ProductPackaging.RockScale);
+                var loose = rock ? new ProductPresentationTransform(new Vector3(0, -.007f, 0), Vector3.zero,
+                    Vector3.one * ProductPackaging.RockScale) : ProductPackaging.PairedTablets;
                 builder.WithStationVisual(spec.Model, loose).WithFunctionalProductVisual(spec.Model, loose)
                     .WithFunctionalProductConvexMeshColliders();
             }

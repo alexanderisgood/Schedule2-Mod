@@ -41,7 +41,6 @@ namespace Schedule2.Products
         private static bool _productsRegistered;
         private static bool _kindPresentationRegistered;
         private static GameObject? _codeineAvatarVisual;
-        private static ProductPackagingContentProfile? _codeineBagContent;
 
         public static void Initialize()
         {
@@ -183,7 +182,7 @@ namespace Schedule2.Products
                 ? $"Purity {OpioidEconomyRules.PurityLabel(cuts)}. Buyers spot the cut {OpioidEconomyRules.CutDetectionChance(cuts):0.#%} of the time. " +
                     $"{OpioidEconomyRules.CutSideEffectChance(cuts):0.#%} chance of a side effect when used."
                 : spec.Tier == OpioidTier.Codeine
-                    ? "Vance issues packed bottles. For loose stock, use one Baggie per bottle at a Packaging Station."
+                    ? "Vance issues packed bottles. Repack loose bottles in baggies or jars at either Packaging Station."
                     : spec.Description;
             var effect = ProductEffect.For(spec.Tier);
             int duration = OpioidConsumption.Duration(spec.Tier, cuts);
@@ -263,8 +262,8 @@ namespace Schedule2.Products
             string id = OpioidCatalog.BatchId(spec.Tier, cuts);
             try
             {
-                if (ItemManager.GetDefinition(id) is CustomProductDefinition registered) return registered;
                 RegisterPresentation(id, spec);
+                if (ItemManager.GetDefinition(id) is CustomProductDefinition registered) return registered;
                 var definition = CreateProductBuilder(spec, cuts).Build();
                 ItemManager.EnsureItemRegistered(definition);
                 OpioidEquipPresentation.ConfigurePrefab(definition, spec.Tier);
@@ -285,18 +284,8 @@ namespace Schedule2.Products
                 PresentationProfiles.Add(spec.Tier, profile);
             }
             ProductPresentationProfileRegistry.RegisterForProduct(OpioidProductKind.ModOwnerId, id, profile);
-            if (spec.Tier != OpioidTier.Codeine) return;
-
-            // Packaged items use a separate icon and visual lookup keyed by both IDs.
-            // Reuse one profile across batches so restoring an existing pair is idempotent.
-            _codeineBagContent ??= new ProductPackagingContentProfileBuilder()
-                .WithContent(() => LoadVisualOrFallback(spec.VisualAssetName))
-                .AddPlacement(new ProductPresentationTransform(
-                    new Vector3(0f, .01f, 0f), Vector3.zero, Vector3.one * .36f))
-                .Build();
-            foreach (var bag in GetPackaging().Where(packaging => packaging.Quantity == 1))
-                ProductPackagingContentProfileRegistry.Register(
-                    OpioidProductKind.ModOwnerId, id, bag.ID, _codeineBagContent);
+            if (spec.Tier == OpioidTier.Codeine)
+                ProductPackaging.RegisterCodeine(id, () => LoadVisualOrFallback(spec.VisualAssetName));
         }
 
         internal static void RefreshMarketValues()
@@ -334,6 +323,11 @@ namespace Schedule2.Products
 
             if (spec.Tier == OpioidTier.Codeine)
             {
+                // An unpacked prescription returns to the same loose item as
+                // the original definition. Only its station model is miniature.
+                builder.WithStationVisual(() => LoadVisualOrFallback(spec.VisualAssetName), ProductPackaging.Bottle)
+                    .WithFunctionalProductVisual(() => LoadVisualOrFallback(spec.VisualAssetName), ProductPackaging.Bottle)
+                    .WithFunctionalProductConvexMeshColliders();
                 // The imported label faces +Z. Turn it back toward the first-person camera.
                 builder.WithHeldVisual(() => LoadVisualOrFallback(spec.VisualAssetName),
                     new ProductPresentationTransform(Vector3.zero,

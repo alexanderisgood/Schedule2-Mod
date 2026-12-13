@@ -13,7 +13,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.130", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.131", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -100,6 +100,9 @@ namespace Schedule2
 
         public override void OnUpdate()
         {
+            // The local press must release its camera even while the connection
+            // or the clinic is changing state.
+            PressLever.Tick();
             BunkerJoin.Tick();
             CoopLink.Tick();
             Boards.BoostBoard.Tick();

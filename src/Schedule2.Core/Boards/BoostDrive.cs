@@ -43,15 +43,19 @@ namespace Schedule2.Core.Boards
             // brake or dismount must not start the next burst by itself.
             if (!shiftHeld || brake) _repeat = false;
             if (brake) _forwardUntil = 0;
-            if (shiftDown && !brake && grounded && !Airborne) _repeat = true;
+            if (shiftDown && !brake) _repeat = true;
             // A running burst can be redirected. A new charge must start on
             // the ground, but the stock jump may have left it by the time we fire.
             if (spaceDown && grounded && !Airborne && now >= _jumpReadyAt)
                 _pressedAt = now;
             if (!spaceHeld) _pressedAt = null;
-            if (_repeat && grounded && !Airborne && !_pressedAt.HasValue &&
-                now >= _readyAt && now >= _liftUntil)
+            // Forward thrust is planar even in the air. A fresh tap can swivel
+            // the jets back immediately after takeoff. Held Shift waits for the
+            // upward burn to finish. Neither case grants another jump.
+            if (_repeat && !_pressedAt.HasValue && now >= _readyAt &&
+                (now >= _liftUntil || shiftDown && !grounded))
             {
+                _liftUntil = 0;
                 _forwardUntil = now + Burn;
                 _readyAt = now + Recharge;
                 JumpGauge = false;

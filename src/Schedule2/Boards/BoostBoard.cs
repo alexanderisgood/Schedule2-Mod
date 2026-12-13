@@ -17,6 +17,9 @@ namespace Schedule2.Boards
         private static Component? _camera;
         private static Rigidbody? _body;
         private static BoardSkin? _skin;
+        private static Component? _ride;
+        private static readonly BoardMount Mount = new();
+        private static bool _reportedProxy;
         private static bool _forward, _enabled, _warned;
         private static float _inspectAt;
         internal static bool Loaded { get; private set; }
@@ -35,13 +38,44 @@ namespace Schedule2.Boards
             player.IsSkating && GameBridge.GetMember(player, "S1Player") is { } native
                 ? GameBridge.GetMember(native, "ActiveSkateboard") as Component : null;
 
-        private static bool Owns(Component board)
+        private static string? EquippedId()
         {
-            if (board == null || !board.gameObject.activeInHierarchy ||
-                GameBridge.GetMember(board, "IsOwner") is not true ||
-                GameBridge.GetMember(board, "Equippable") is not Component equip || equip == null ||
-                GameBridge.GetMember(equip, "itemInstance") is not { } item) return false;
-            return GameBridge.GetMember(item, "ID") as string == BoardCatalog.Id;
+            var inventory = GameBridge.NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory");
+            if (inventory == null) return null;
+            // This is the rider's selected hotbar slot. A board sitting elsewhere
+            // in the backpack is never evidence that the player mounted it.
+            var slot = GameBridge.GetMember(inventory, "equippedSlot");
+            var item = (slot == null ? null : GameBridge.GetMember(slot, "ItemInstance")) ??
+                GameBridge.GetMember(inventory, "EquippedItem");
+            if (item != null && GameBridge.GetMember(item, "ID") is string id && id.Length != 0) return id;
+            if (GameBridge.GetMember(inventory, "Equippable") is Component hand && hand != null &&
+                GameBridge.GetMember(hand, "itemInstance") is { } held)
+                return GameBridge.GetMember(held, "ID") as string;
+            return null;
+        }
+
+        private static bool OwnedByRider(Player player, Component board)
+        {
+            if (board == null || !board.gameObject.activeInHierarchy || !player.IsLocal) return false;
+            if (GameBridge.GetMember(board, "IsOwner") is true) return true;
+            // The network behaviours can appear before the client-side owner
+            // flag. Still require an exact connection match to the local rider.
+            return GameBridge.GetMember(player, "S1Player") is { } native &&
+                GameBridge.GetMember(native, "Owner") is { } owner &&
+                GameBridge.GetMember(owner, "ClientId") is int peer && peer >= 0 && BoardSync.Owner(board) == peer;
+        }
+
+        private static bool Identify(Component board, string? selected)
+        {
+            string? proxy = GameBridge.GetMember(board, "Equippable") is Component equip && equip != null &&
+                GameBridge.GetMember(equip, "itemInstance") is { } item ? GameBridge.GetMember(item, "ID") as string : null;
+            if (!Mount.Matches(proxy, selected, Time.unscaledTime)) return false;
+            if (!_reportedProxy && proxy != BoardCatalog.Id)
+            {
+                Logger.Msg("Matched an Afterburner from the rider's hotbar on a replicated skateboard.");
+                _reportedProxy = true;
+            }
+            return true;
         }
 
         private static bool Key(KeyCode key, bool pressed)
@@ -62,33 +96,48 @@ namespace Schedule2.Boards
                 Controls.IsTyping || player.IsDead || player.IsUnconscious || player.IsArrested || player.IsRagdolled ||
                 player.IsTased || player.IsSleeping || player.IsInVehicle || _camera == null ||
                 GameBridge.GetMember(_camera, "activeUIElementCount") is > 0) return false;
-            var equip = GameBridge.GetMember(board, "Equippable");
-            return equip != null && (GameBridge.GetMember(equip, "State") is not { } state ||
-                GameBridge.GetMember(state, "IsAcceptingInput") is not false);
+            // A mounted guest's hand prop can be disabled or entirely absent.
+            // Use the active ridden board, not the hand's equip animation state.
+            return _ride == board && !player.IsReadyToSleep;
         }
 
         internal static void Tick()
         {
             if (!Loaded) return;
             BoardSync.Tick();
-            if (_skin == null && Time.unscaledTime < _inspectAt) return;
+            if (_ride == null && Time.unscaledTime < _inspectAt) return;
             try
             {
                 _inspectAt = Time.unscaledTime + .06f;
                 var player = Player.Local;
                 Component? board = player == null ? null : Active(player);
-                if (player == null || board == null || !Owns(board))
+                if (player == null || board == null)
                 {
-                    if (_skin != null) Dismount();
+                    if (_ride != null || _skin != null) Dismount();
+                    // Some mounts clear the hand before the network object
+                    // appears. A positive different selection cancels the hint.
+                    if (player == null) Mount.Clear();
+                    else Mount.Observe(EquippedId(), Time.unscaledTime);
                     return;
                 }
-                if (_skin == null || _skin.Root != board.transform)
+                if (!OwnedByRider(player, board))
                 {
-                    Dismount();
-                    _body = GameBridge.GetMember(board, "Rb") as Rigidbody ?? board.GetComponent<Rigidbody>();
-                    if (_body == null) return;
+                    if (_ride != null || _skin != null) Dismount();
+                    return;
+                }
+                if (_ride != board || _skin == null)
+                {
+                    if (_ride != null || _skin != null) Dismount();
+                    if (!Identify(board, EquippedId())) return;
+                    Mount.Clear();
+                    _ride = board;
                     _skin = new BoardSkin(board.transform, true);
                 }
+                // The guest can get the replicated identity before the physics
+                // body. Advertise the model immediately and retry the body.
+                if (_body == null)
+                    _body = GameBridge.GetMember(board, "Rb") as Rigidbody ?? board.GetComponent<Rigidbody>() ??
+                        board.GetComponentInChildren<Rigidbody>();
                 _enabled = AcceptsInput(player, board);
                 _forward = _enabled && Controls.MotionAxis.y > .1f;
                 bool grounded = GameBridge.GetMember(board, "isGrounded") is true ||
@@ -112,7 +161,7 @@ namespace Schedule2.Boards
                 // Never accept a network impulse or modify shared SkateboardData.
                 // Recheck ownership here because a dismount can occur between frames.
                 if (Player.Local is not { } player || Active(player) is not { } board || board == null ||
-                    board.transform != _skin.Root || !Owns(board)) return;
+                    _ride != board || board.transform != _skin.Root || !OwnedByRider(player, board)) return;
                 Vector3 velocity = _body.velocity;
                 bool burn = _enabled && _drive.Mode == JetMode.Forward;
                 var flat = Vector3.ProjectOnPlane(velocity, Vector3.up);
@@ -147,6 +196,8 @@ namespace Schedule2.Boards
             _drive.Dismount();
             _skin?.Dispose();
             _skin = null;
+            _ride = null;
+            Mount.Clear();
             _body = null;
             _enabled = _forward = false;
             BoardSync.Unmount();
@@ -163,6 +214,7 @@ namespace Schedule2.Boards
             Dismount();
             BoardSync.Clear();
             _camera = null;
+            _reportedProxy = false;
             _drive = new BoostDrive();
             _inspectAt = 0;
             _warned = false;

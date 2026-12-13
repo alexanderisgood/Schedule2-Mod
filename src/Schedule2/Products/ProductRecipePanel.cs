@@ -1,9 +1,7 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using HarmonyLib;
-using S1API.Products;
 using Schedule2.Clinic;
 using Schedule2.Logistics;
 using Schedule2.Market;
@@ -13,27 +11,38 @@ using UnityEngine.UI;
 
 namespace Schedule2.Products
 {
-    internal sealed partial class ProductRecipePanel
+    internal sealed class ProductRecipePanel
     {
         private const string ProductsApp = "ScheduleOne.UI.Phone.ProductManagerApp.ProductManagerApp";
         private static ProductRecipePanel? _current;
         private static Component? _opened;
         private static float _nextCheck;
 
-        private readonly Component _app;
+        private readonly GameObject _owner;
+        private readonly Component? _app;
         private readonly RectTransform _root;
-        private readonly string? _selectionMember;
-        private RectTransform _launcher = null!;
-        private RectTransform? _sheet;
-        private ScrollRect? _scroll;
-        private string? _nativeId, _shownId;
-        private int _revision;
+        private readonly RecipeBook _book;
+        private readonly RectTransform _launcher;
+        private string? _selectionMember;
+        private string? _nativeId;
 
-        private ProductRecipePanel(Component app, RectTransform screen)
+        private ProductRecipePanel(GameObject owner, Component? app, RectTransform root)
         {
+            _owner = owner;
             _app = app;
-            _selectionMember = SelectionMember(app.GetType());
-            _root = ClinicUI.Panel("Schedule 2 product recipes", screen, Color.clear);
+            _root = root;
+            _book = new RecipeBook(root, () => _launcher!.gameObject.SetActive(true));
+            var button = ClinicUI.Button("Show Recipe", root, "Show Recipe", 22, Open, out var label,
+                ClinicUI.Green, ClinicUI.Sheet);
+            label.fontStyle = FontStyle.Bold;
+            ClinicUI.Fit(label, 13);
+            _launcher = button.GetComponent<RectTransform>();
+            // Anchor in the app's own coordinate system. The phone can still be
+            // rotating or have a zero-sized canvas on the frame SetOpen fires.
+            float width = Mathf.Clamp(158 / Mathf.Max(1, root.rect.width), .16f, .34f);
+            float height = Mathf.Clamp(48 / Mathf.Max(1, root.rect.height), .055f, .105f);
+            ClinicUI.Stretch(_launcher, new Vector2(.98f - width, .98f - height), new Vector2(.98f, .98f));
+            ClinicUI.Round(button.GetComponent<Image>());
         }
 
         internal static void Install()
@@ -61,56 +70,101 @@ namespace Schedule2.Products
             try
             {
                 var active = RegionInfluence.ActiveApp();
-                // An app panel can outlive a direct switch to another phone app.
-                // Check ownership every frame, including while the sheet is open.
-                if (_current != null && (active == null || !active.activeInHierarchy || _current._app == null ||
-                    _current._root == null || _current._root.parent != active.transform))
-                    Reset();
+                if (_current != null && (_current._root == null || !_current._root.gameObject.activeInHierarchy ||
+                    _current._owner != active || active == null || !active.activeInHierarchy))
+                    Detach();
 
                 if (Time.unscaledTime < _nextCheck) return;
                 _nextCheck = Time.unscaledTime + .2f;
                 if (active == null || !active.activeInHierarchy) return;
-                if (GameBridge.NativeSingleton("ScheduleOne.UI.Phone.Phone") is { } phone &&
-                    GameBridge.GetMember(phone, "IsOpen") is false)
-                {
-                    if (_current != null) Reset();
-                    return;
-                }
                 if (_current == null)
                 {
-                    var app = _opened != null ? _opened :
-                        (GameBridge.NativeSingleton(ProductsApp) ?? GameBridge.GetNativeComponent(active, ProductsApp)) as Component;
-                    if (app == null || !BelongsTo(app, active.transform)) return;
-                    var screen = active.GetComponent<RectTransform>();
-                    if (screen == null || screen.rect.width <= 0 || screen.rect.height <= 0) return;
-                    _current = new ProductRecipePanel(app, screen);
-                    _current.Build();
+                    Component? app = _opened;
+                    if (app == null)
+                    {
+                        try
+                        {
+                            app = (GameBridge.NativeSingleton(ProductsApp) ??
+                                GameBridge.GetNativeComponent(active, ProductsApp)) as Component;
+                        }
+                        catch (Exception error) { ClinicUI.ReportFailure("Finding the Products controller", error); }
+                    }
+                    var screen = ScreenFor(active, app);
+                    if (screen == null || screen.rect.width < 1 || screen.rect.height < 1) return;
+                    var root = ClinicUI.Panel("Schedule 2 product recipes", screen, Color.clear);
+                    try
+                    {
+                        if (screen.GetComponent<LayoutGroup>() != null)
+                            root.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+                        ClinicUI.Stretch(root, Vector2.zero, Vector2.one);
+                        _current = new ProductRecipePanel(active, app, root);
+                    }
+                    catch { Remove(root); throw; }
                 }
-                else _current.Refresh();
+                _current.Refresh();
             }
             catch (Exception error)
             {
-                Reset();
+                Detach();
                 _nextCheck = Time.unscaledTime + 2;
                 ClinicUI.ReportFailure("Displaying recipes in Products", error);
             }
         }
 
-        private static bool BelongsTo(Component app, Transform active) =>
-            app.transform.IsChildOf(active) ||
-            GameBridge.GetMember(app, "_screen") is Component screen && screen != null && screen.transform.IsChildOf(active) ||
-            GameBridge.GetMember(app, "FavouritesContainer") is Component favourites && favourites != null &&
-            favourites.transform.IsChildOf(active);
+        // The controller and UIScreen can live outside the active app panel.
+        // Use the actual Products panel or one of its native category rows as
+        // evidence of ownership. Never mount on a shared parent phone canvas.
+        private static RectTransform? ScreenFor(GameObject active, Component? app)
+        {
+            string key = active.name.Replace(" ", "").Replace("(Clone)", "").ToLowerInvariant();
+            bool products = key is "products" or "productsapp" or "productmanager" or
+                "productmanagerapp" or "productapp" or "productmanagement";
+            var panel = active.GetComponent<RectTransform>();
+            if (products && panel != null) return panel;
+            Transform? anchor = null;
+            if (app != null)
+            {
+                if (Inside(app) || Inside(GameBridge.GetMember(app, "_screen")) ||
+                    Inside(GameBridge.GetMember(app, "FavouritesContainer"))) products = true;
+                if (anchor == null && GameBridge.GetMember(app, "ProductTypeContainers") is { } containers)
+                    foreach (var group in DispatchNative.Items(containers))
+                        if (Inside(group)) { products = true; break; }
+            }
+            if (!products) return null;
+            if (panel != null) return panel;
+            RectTransform? screen = null;
+            for (var t = anchor; t != null && t != active.transform; t = t.parent)
+                if (t.GetComponent<RectTransform>() is { } child && child != null) screen = child;
+            return screen ?? active.GetComponentInChildren<RectTransform>();
 
-        internal static void Reset()
+            bool Inside(object? value)
+            {
+                var t = value switch
+                {
+                    GameObject go when go != null => go.transform,
+                    Component c when c != null => c.transform,
+                    _ => null
+                };
+                if (t == null || !t.IsChildOf(active.transform)) return false;
+                anchor = t;
+                return true;
+            }
+        }
+
+        private static void Detach()
         {
             if (_current != null) Remove(_current._root);
             _current = null;
+        }
+
+        internal static void Reset()
+        {
+            Detach();
             _opened = null;
             _nextCheck = 0;
         }
 
-        private static void Remove(RectTransform? rect)
+        internal static void Remove(RectTransform? rect)
         {
             if (rect == null) return;
             rect.gameObject.SetActive(false);
@@ -143,61 +197,41 @@ namespace Schedule2.Products
 
         private string? SelectedId()
         {
-            if (_selectionMember == null || GameBridge.GetMember(_app, _selectionMember) is not { } selected ||
-                selected is UnityEngine.Object obj && obj == null) return null;
-            var definition = GameBridge.GetMember(selected, "Definition") ?? selected;
-            return definition is UnityEngine.Object product && product == null ? null :
-                GameBridge.GetMember(definition, "ID") as string;
-        }
-
-        // Use the same entries S1API routes into native categories. This also
-        // provides a picker on game versions without a readable selection.
-        private IEnumerable<(string Id, string Name, Sprite? Icon)> Products()
-        {
-            if (GameBridge.GetMember(_app, "entries") is { } entries)
+            if (_app == null) return null;
+            try
             {
-                bool found = false;
-                foreach (var entry in DispatchNative.Items(entries))
-                    if (entry is Component row && row != null &&
-                        GameBridge.GetMember(entry, "Definition") is { } definition &&
-                        GameBridge.GetMember(definition, "ID") is string id &&
-                        GameBridge.GetMember(definition, "Name") is string name)
-                    {
-                        found = true;
-                        yield return (id, name, GameBridge.GetMember(definition, "Icon") as Sprite);
-                    }
-                if (found) yield break;
+                _selectionMember ??= SelectionMember(_app.GetType()) ?? "";
+                if (_selectionMember.Length == 0 || GameBridge.GetMember(_app, _selectionMember) is not { } selected ||
+                    selected is UnityEngine.Object obj && obj == null) return null;
+                var definition = GameBridge.GetMember(selected, "Definition") ?? selected;
+                return definition is UnityEngine.Object product && product == null ? null :
+                    GameBridge.GetMember(definition, "ID") as string;
             }
-            foreach (var product in ProductManager.DiscoveredProducts)
-                if (product != null) yield return (product.ID, product.Name, product.Icon);
+            catch (Exception error)
+            {
+                ClinicUI.ReportFailure("Reading the selected product", error);
+                _selectionMember = "";
+                return null;
+            }
         }
 
         private void Open()
         {
+            if (_current != this) return;
             _nativeId = SelectedId();
-            Show(_nativeId);
+            _launcher.gameObject.SetActive(false);
+            _book.Show(_nativeId);
         }
 
         private void Refresh()
         {
+            // Native category rebuilding can add panels over the launcher.
+            if (_root.GetSiblingIndex() + 1 < _root.parent.childCount) _root.SetAsLastSibling();
+            if (!_book.IsOpen) return;
             string? selection = SelectedId();
-            if (selection != _nativeId)
-            {
-                _nativeId = selection;
-                PositionLauncher();
-                if (_sheet != null) Show(selection);
-            }
-            else if (_sheet != null && _revision != ProductRecipes.Revision)
-                Show(_shownId, _scroll == null ? 0 : _scroll.content.anchoredPosition.y);
-        }
-
-        private void Close()
-        {
-            Remove(_sheet);
-            if (_launcher != null) _launcher.gameObject.SetActive(true);
-            _sheet = null;
-            _scroll = null;
-            _shownId = _nativeId = null;
+            if (selection != null && selection != _nativeId) _book.Show(selection);
+            else _book.Refresh();
+            _nativeId = selection;
         }
     }
 }

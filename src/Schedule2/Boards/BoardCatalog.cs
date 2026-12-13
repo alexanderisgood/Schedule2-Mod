@@ -3,6 +3,7 @@ using System.Linq;
 using HarmonyLib;
 using S1API.Items;
 using S1API.Logging;
+using Schedule2.Core.Boards;
 using Schedule2.Logistics;
 using Schedule2.Products;
 using UnityEngine;
@@ -14,8 +15,8 @@ namespace Schedule2.Boards
 {
     internal static class BoardCatalog
     {
-        internal const string Id = "schedule2_afterburner";
-        internal const string DonorId = "goldenskateboard";
+        internal const string Id = BoardMount.Afterburner;
+        internal const string DonorId = BoardMount.Gold;
         private const string AvatarPath = "Schedule2/Afterburner/Held";
         private const string Name = "Afterburner", Seller = "ScheduleOne.Dialogue.DialogueController_SkateboardSeller";
         private const float Price = 10000;
@@ -100,7 +101,7 @@ namespace Schedule2.Boards
                 shelf = new BoardSkin(stored.transform, false);
                 icon = BoostArt.CreateIcon();
                 var item = ItemCreator.CloneFrom(source)
-                    .WithBasicInfo(Id, Name, "Hold Left Shift for short bursts with a 1-second cooldown. Hold Space to rocket jump every 3 seconds.", source.Category)
+                    .WithBasicInfo(Id, Name, "Left Shift boosts on the ground or in mid-air. Hold to repeat after 1 second. Hold Space to rocket jump every 3 seconds.", source.Category)
                     .WithStackLimit(1).WithPricing(Price, .5f).WithRequiredRank(null)
                     .WithIcon(icon).WithStoredItem(stored).Build();
                 Set(Native(item), "Equippable", equip);
