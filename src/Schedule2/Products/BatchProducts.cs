@@ -70,11 +70,7 @@ namespace Schedule2.Products
             return substance == null ? null : BatchComposition.Single(substance);
         }
 
-        internal static string Name(string id) => id switch
-        {
-            "weed" => "Weed", "meth" => "Meth", "cocaine" => "Cocaine", "shrooms" => "Shrooms",
-            _ => ItemManager.GetDefinition(id)?.Name ?? id
-        };
+        internal static string Name(string id) => BatchIdentity.Name(id);
 
         internal static double HabitStrength(string id) =>
             OpioidCatalog.TryGetBatch(id, out var spec, out _) ? spec.BaseAddictiveness : id switch
@@ -121,9 +117,7 @@ namespace Schedule2.Products
                     value = mixedValue;
                 name = $"{Name(primary.Primary)} · {ingredient.Name}";
             }
-            string template = source is CustomProductDefinition
-                ? primary.Primary switch { "weed" => "ogkush", "cocaine" => "cocaine", _ => "meth" }
-                : source.ID;
+            string template = source is CustomProductDefinition ? BatchIdentity.Template(primary.Primary) : source.ID;
             string? strain = null;
             if (cut && StrainLabels.IsPlainCut(composition))
             {
@@ -162,9 +156,7 @@ namespace Schedule2.Products
                 ?.Invoke(null, new[] { properties, effect, drugType });
         }
 
-        internal static string Describe(BatchComposition composition) => string.Join("  ·  ",
-            composition.Substances.OrderByDescending(part => part.Value).ThenBy(part => part.Key)
-                .Select(part => FormattableString.Invariant($"{Name(part.Key)} {part.Value:0.##%}")));
+        internal static string Describe(BatchComposition composition) => BatchIdentity.Describe(composition);
 
         internal static CustomProductDefinition? Create(BatchDescriptor data)
         {
@@ -212,8 +204,11 @@ namespace Schedule2.Products
 
         private static CustomProductDefinitionBuilder? Build(string id, BatchDescriptor data, string json)
         {
-            if (_kind == null || (ItemManager.GetDefinition(data.Template) as ProductDefinition ??
-                                  ItemManager.GetDefinition("meth") as ProductDefinition) is not { } template) return null;
+            // Never substitute a different donor depending on local load order.
+            // The original template and strain remain in the hash-checked JSON.
+            string donor = BatchIdentity.Template(data.Composition.Primary);
+            if (_kind == null || ItemManager.GetDefinition(donor) is not ProductDefinition template ||
+                template is CustomProductDefinition) return null;
             Remember(id, data);
             var builder = new CustomProductDefinitionBuilder(id, _kind).WithRepresentationsFrom(template);
             string description = Describe(data.Composition);
@@ -239,13 +234,13 @@ namespace Schedule2.Products
                 Math.Clamp(output.CalculateNativeValue(output.SourcePrice), 1f, 999f));
         }
 
-        private static void Remember(string id, BatchDescriptor data)
+        internal static void Remember(string id, BatchDescriptor data)
         {
             Remember(id, data.Composition);
             WeedCuts.Register(id, data);
         }
 
-        private static void Remember(string id, BatchComposition composition)
+        internal static void Remember(string id, BatchComposition composition)
         {
             if (MarketSaveData.Compositions is { } entries) entries[id] = composition;
             if (OpioidCatalog.TryGetBatch(composition.Primary, out var spec, out _))

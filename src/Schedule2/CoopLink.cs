@@ -33,7 +33,7 @@ namespace Schedule2
                 string data = channel + JsonConvert.SerializeObject(message, Formatting.None, Options);
                 if (data.Length > MaxLength) throw new InvalidOperationException("Co-op payload too long.");
                 if (peer is int target) transport.ToClient(target, data);
-                else transport.ToHost(data);
+                else return transport.TryToHost(data);
                 return true;
             }
             catch (Exception error)

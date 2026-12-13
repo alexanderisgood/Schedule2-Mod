@@ -168,11 +168,13 @@ namespace Schedule2.Properties
             Send(_server!, _toClient!, message, new[] { connection, NewPacket(), true, _reliable });
         }
 
-        internal void ToHost(string message)
+        internal bool TryToHost(string message)
         {
-            if (!Authenticated(Member(_client!, "Connection")))
-                throw new InvalidOperationException("Waiting for the host connection.");
+            // The Unity scene can outlive the FishNet connection during teardown.
+            if (_client == null || GameBridge.GetMember(_client, "Connection") is not { } connection ||
+                !Authenticated(connection)) return false;
             Send(_client!, _toHost!, message, new[] { NewPacket(), _reliable });
+            return true;
         }
 
         private static bool Authenticated(object connection) =>

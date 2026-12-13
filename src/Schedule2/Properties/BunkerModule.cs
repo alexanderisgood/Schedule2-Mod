@@ -556,7 +556,6 @@ namespace Schedule2.Properties
 
         internal static void Tick()
         {
-            BunkerJoin.Tick();
             if (_world == null) return;
             // Save loading needs the grids and docks, but player and vehicle interaction
             // must wait until the game has finished spawning the local player.

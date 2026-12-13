@@ -79,16 +79,16 @@ namespace Schedule2.Products
 
         // S1API resolves the filled model and inventory sprite by (product, package).
         // Reuse each immutable profile on re-registration, including save and co-op restores.
-        internal static void RegisterLab(string id, string substance, GameObject model)
+        internal static void RegisterLab(string id, string substance, Func<GameObject?> model)
         {
             if (substance != LabProducts.Ecstasy) return;
             Tablets.Add(id);
             _bag ??= new ProductPackagingContentProfileBuilder()
-                .WithContent(() => model)
+                .WithContent(model)
                 .AddPlacement(new ProductPresentationTransform(new Vector3(0, .012f, 0),
                     new Vector3(-65f, 0, 12f), Vector3.one * .85f)).Build();
             _jar ??= new ProductPackagingContentProfileBuilder()
-                .WithContent(() => model)
+                .WithContent(model)
                 .AddPlacement(Tablet(.008f, 0))
                 .AddPlacement(Tablet(.022f, 20))
                 .AddPlacement(Tablet(.036f, -15))

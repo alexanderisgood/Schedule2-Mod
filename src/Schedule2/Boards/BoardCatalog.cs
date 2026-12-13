@@ -88,7 +88,9 @@ namespace Schedule2.Boards
                 held.SetActive(true);
                 var equip = GameBridge.GetNativeComponent(held, "ScheduleOne.Skating.Skateboard_Equippable") ??
                     GameBridge.GetNativeComponent(held, "ScheduleOne.Equipping.Skateboard_Equippable") ??
-                    throw new MissingComponentException("Skateboard_Equippable");
+                    // The IL2CPP runtime lacks Unity's string exception constructor.
+                    // A reference to it prevents the entire method from compiling.
+                    throw new InvalidOperationException("The held board has no Skateboard_Equippable component.");
                 var container = GameBridge.GetMember(equip, "ModelContainer") as Transform ?? held.transform;
                 hand = new BoardSkin(container, false);
                 stored = Object.Instantiate(storage.gameObject, OpioidConsumption.PrefabStorage);

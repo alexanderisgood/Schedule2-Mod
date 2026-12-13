@@ -29,7 +29,7 @@ namespace Schedule2.Products
         internal const string Cartridge = LabRecipe.Cartridge;
         private const string PulseBase = LabRecipe.PulseBase;
         private const string CoolingBlend = "schedule2:cooling_blend";
-        private const string KindId = "schedule2:psychedelics";
+        internal const string KindId = "schedule2:psychedelics";
         private const string Provider = "schedule2:psychedelic_product";
         private static readonly Log Logger = new Log("Schedule2.Lab");
         private static readonly Dictionary<string, GameObject> Gestures = new();
@@ -120,6 +120,11 @@ namespace Schedule2.Products
         internal static void CopyPresentation(string substance, string outputId)
         {
             if (FindSpec(substance, null) is { } spec) RegisterPresentation(spec, outputId, useBatchStrength: true);
+        }
+
+        internal static void RestoreMix(string id, string name)
+        {
+            if (FindSpec(id, name) is { } spec) RegisterPresentation(spec, id);
         }
 
         // Retain the original product's world model but give the new blend
@@ -241,21 +246,20 @@ namespace Schedule2.Products
         {
             string id = productId ?? spec.Id;
             if (Presentations.Contains(id)) return;
-            var model = BundleLoader.LoadAuthoredPrefab(spec.Asset) ??
-                throw new InvalidOperationException($"Missing authored model {spec.Asset}.");
-            var icon = SupplyPresentation.LoadIcon(spec.Asset) ??
-                throw new InvalidOperationException($"Missing authored icon {spec.Asset}.");
+            // The profile outlives a scene. Resolve the live object at use time
+            // so rejoining cannot retain a destroyed model or skip registration.
             // The upright pouch is printed on +Z. The tablets and blotter are printed on top.
             var heldAngles = spec.Id == Mdma ? new Vector3(-14f, 204f, 8f) : new Vector3(-36f, 8f, 10f);
             var profile = new ProductPresentationProfileBuilder()
-                .WithLooseVisual(() => model).WithStoredVisual(() => model)
-                .WithHeldVisual(() => model, new ProductPresentationTransform(Vector3.zero, heldAngles, Vector3.one * .66f))
-                .WithAvatarHeldVisual(() => model, new ProductPresentationTransform(Vector3.zero,
+                .WithLooseVisual(spec.Model).WithStoredVisual(spec.Model)
+                .WithHeldVisual(spec.Model, new ProductPresentationTransform(Vector3.zero, heldAngles, Vector3.one * .66f))
+                .WithAvatarHeldVisual(spec.Model, new ProductPresentationTransform(Vector3.zero,
                     new Vector3(-20f, 0f, 10f), Vector3.one * .55f))
-                .WithStationVisual(() => model).WithFunctionalProductVisual(() => model)
-                .WithIcon(() => icon).WithConsumptionPrefab(() => Gesture(spec, model)).Build();
+                .WithStationVisual(spec.Model).WithFunctionalProductVisual(spec.Model)
+                .WithIcon(spec.Icon).WithConsumptionPrefab(() =>
+                    spec.Model() is { } model && model != null ? Gesture(spec, model) : null).Build();
             ProductPresentationProfileRegistry.RegisterForProduct("schedule2", id, profile);
-            ProductPackaging.RegisterLab(id, spec.Id, model);
+            ProductPackaging.RegisterLab(id, spec.Id, spec.Model);
 
             var consumption = new ProductConsumptionProfileBuilder()
                 .WithProviderCompatibility("schedule2:psychedelic_effect", 1)
@@ -386,6 +390,15 @@ namespace Schedule2.Products
         private sealed class Spec
         {
             internal CustomProductDefinitionBuilder? Builder;
+            private Sprite? _icon;
+
+            internal Sprite? Icon()
+            {
+                if (_icon == null || _icon.texture == null) _icon = SupplyPresentation.LoadIcon(Asset);
+                return _icon;
+            }
+
+            internal GameObject? Model() => BundleLoader.LoadAuthoredPrefab(Asset);
 
             internal Spec(string id, string name, string asset, int price, float addictiveness, string description)
             {

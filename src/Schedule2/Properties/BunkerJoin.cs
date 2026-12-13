@@ -108,7 +108,7 @@ namespace Schedule2.Properties
             {
                 if (Layout() is not { } layout)
                 {
-                    _channel!.ToHost("P" + snapshot);
+                    _channel!.TryToHost("P" + snapshot);
                     return;
                 }
                 if (snapshot.Substring(33) != layout)
@@ -117,7 +117,7 @@ namespace Schedule2.Properties
                     Logger.Error($"Bunker layout mismatch. The host expected a different layout from {layout}. Check both mod versions.");
                     return;
                 }
-                _channel!.ToHost("A" + snapshot);
+                if (!_channel!.TryToHost("A" + snapshot)) return;
                 _received = null;
                 Logger.Msg("Bunker layout applied and acknowledged.");
             }

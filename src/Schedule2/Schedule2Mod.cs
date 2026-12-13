@@ -13,7 +13,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.127", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.128", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -88,17 +88,24 @@ namespace Schedule2
             BundleLoader.Unload(false);
         }
 
-        public override void OnSceneWasLoaded(int buildIndex, string sceneName) => BunkerProperty.SceneLoaded(sceneName);
+        public override void OnSceneWasLoaded(int buildIndex, string sceneName)
+        {
+            // Subscribe before the property and product preload work can hold
+            // up the first snapshot. OnPreLoad rechecks the live network manager.
+            if (sceneName == "Main") BunkerJoin.Begin();
+            BunkerProperty.SceneLoaded(sceneName);
+        }
 
         public override void OnUpdate()
         {
+            BunkerJoin.Tick();
+            CoopLink.Tick();
             Boards.BoostBoard.Tick();
             DrugScreenEffects.RestoreCamera();
             MarketMessages.UpdateNameInput();
             RegionInfluence.Tick();
             CustomerAddictionUI.UpdateHover();
             BunkerProperty.Tick();
-            CoopLink.Tick();
             NelsonCall.Tick();
             ArcadeModule.Tick();
         }

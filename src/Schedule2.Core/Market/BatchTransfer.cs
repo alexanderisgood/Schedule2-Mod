@@ -17,11 +17,13 @@ namespace Schedule2.Core.Market
         private readonly HashSet<string> _needed = new(StringComparer.Ordinal);
         public int Remaining => _needed.Count;
 
-        public static string DescriptorId(string prefix, string json)
+        public static string DescriptorId(string prefix, string json) => prefix + Digest(json).Substring(0, 24);
+
+        internal static string Digest(string value)
         {
             using var hash = SHA256.Create();
-            return prefix + BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(json)))
-                .Replace("-", "").ToLowerInvariant().Substring(0, 24);
+            return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(value)))
+                .Replace("-", "").ToLowerInvariant();
         }
 
         public static bool IsBatchId(string? id)
