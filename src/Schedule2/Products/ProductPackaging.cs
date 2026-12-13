@@ -13,12 +13,16 @@ namespace Schedule2.Products
     internal static class ProductPackaging
     {
         private const string Station = "ScheduleOne.ObjectScripts.PackagingStation";
+        private const string StationMk2 = Station + "Mk2";
+        internal const float RockScale = .46f;
         private const string ProductItem = "ScheduleOne.Product.ProductItemInstance";
         private static readonly Log Logger = new("Schedule2.Packaging");
-        private static readonly HashSet<string> Tablets = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> LabInputs = new(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, string> Strains = new(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> Reported = new();
-        private static ProductPackagingContentProfile? _bag, _jar, _brick, _weed;
+        private static ProductPackagingContentProfile? _tabletBag, _tabletJar, _tabletBrick, _weed;
+        private static ProductPackagingContentProfile? _rockBag, _rockJar, _rockBrick;
+        private static Type? _mk2;
         private static MethodInfo? _filter;
 
         internal static void Install()
@@ -26,6 +30,7 @@ namespace Schedule2.Products
             var harmony = new HarmonyLib.Harmony("schedule2.packaging");
             try
             {
+                _mk2 = GameBridge.GetGameType(StationMk2);
                 var slot = GameBridge.GetGameType("ScheduleOne.ItemFramework.ItemSlot");
                 var item = GameBridge.GetGameType("ScheduleOne.ItemFramework.ItemInstance");
                 if (slot != null && item != null &&
@@ -33,7 +38,7 @@ namespace Schedule2.Products
                     result == typeof(bool))
                 {
                     _filter = filter;
-                    harmony.Patch(filter, postfix: new HarmonyMethod(typeof(ProductPackaging), nameof(CheckTablet)));
+                    harmony.Patch(filter, postfix: new HarmonyMethod(typeof(ProductPackaging), nameof(CheckLabInput)));
                 }
             }
             catch (Exception error)
@@ -81,26 +86,55 @@ namespace Schedule2.Products
         // Reuse each immutable profile on re-registration, including save and co-op restores.
         internal static void RegisterLab(string id, string substance, Func<GameObject?> model)
         {
-            if (substance != LabProducts.Ecstasy) return;
-            Tablets.Add(id);
-            _bag ??= new ProductPackagingContentProfileBuilder()
+            if (substance != LabProducts.Ecstasy && substance != LabProducts.Mdma) return;
+            LabInputs.Add(id);
+            if (substance == LabProducts.Mdma)
+            {
+                RegisterRocks(id, model);
+                return;
+            }
+            _tabletBag ??= new ProductPackagingContentProfileBuilder()
                 .WithContent(model)
                 .AddPlacement(new ProductPresentationTransform(new Vector3(0, .012f, 0),
                     new Vector3(-65f, 0, 12f), Vector3.one * .85f)).Build();
-            _jar ??= new ProductPackagingContentProfileBuilder()
+            _tabletJar ??= new ProductPackagingContentProfileBuilder()
                 .WithContent(model)
                 .AddPlacement(Tablet(.008f, 0))
                 .AddPlacement(Tablet(.022f, 20))
                 .AddPlacement(Tablet(.036f, -15))
                 .AddPlacement(Tablet(.050f, 40))
                 .AddPlacement(Tablet(.064f, 10)).Build();
-            _brick ??= new ProductPackagingContentProfileBuilder()
+            _tabletBrick ??= new ProductPackagingContentProfileBuilder()
                 .WithNativeFilledVisualScaffold(ProductPackagingVisualTemplate.Methamphetamine,
                     clone => Tint(clone, new Color32(0x73, 0xb8, 0xeb, 255))).Build();
-            Register(id, _bag, _jar, _brick);
+            Register(id, _tabletBag, _tabletJar, _tabletBrick);
 
             static ProductPresentationTransform Tablet(float y, float angle) =>
                 new(new Vector3(0, y, 0), new Vector3(0, angle, 0), Vector3.one * .63f);
+        }
+
+        private static void RegisterRocks(string id, Func<GameObject?> model)
+        {
+            _rockBag ??= new ProductPackagingContentProfileBuilder()
+                .WithContent(model)
+                .AddPlacement(new ProductPresentationTransform(new Vector3(0, .014f, .009f),
+                    new Vector3(-73, 0, -16), Vector3.one * .66f)).Build();
+            // Five loose pieces, bottom pivot. Offset the cleaved edges so the
+            // filled jar reads as irregular chunks instead of a column of tablets.
+            _rockJar ??= new ProductPackagingContentProfileBuilder()
+                .WithContent(model)
+                .AddPlacement(Rock(-.004f, .004f, 21))
+                .AddPlacement(Rock(.004f, .0185f, 141))
+                .AddPlacement(Rock(-.003f, .033f, 245))
+                .AddPlacement(Rock(.004f, .0475f, 76))
+                .AddPlacement(Rock(-.002f, .062f, 180)).Build();
+            _rockBrick ??= new ProductPackagingContentProfileBuilder()
+                .WithNativeFilledVisualScaffold(ProductPackagingVisualTemplate.Methamphetamine,
+                    clone => Tint(clone, new Color32(0xe5, 0xc1, 0x9a, 255))).Build();
+            Register(id, _rockBag, _rockJar, _rockBrick);
+
+            static ProductPresentationTransform Rock(float x, float y, float angle) =>
+                new(new Vector3(x, y, 0), new Vector3(0, angle, 0), Vector3.one * RockScale);
         }
 
         internal static void RegisterWeed(string id, string sourceId)
@@ -146,7 +180,7 @@ namespace Schedule2.Products
         {
             __state = null;
             if (string.IsNullOrEmpty(__0) || string.IsNullOrEmpty(__1)) return;
-            if (Tablets.Contains(__0)) __state = __0;
+            if (LabInputs.Contains(__0)) __state = __0;
             else if (Strains.TryGetValue(__0, out var source))
             {
                 __state = __0;
@@ -181,10 +215,12 @@ namespace Schedule2.Products
             try
             {
                 if (GameBridge.GetMember(__0, "ID") is not string id ||
-                    (!Tablets.Contains(id) && !Strains.ContainsKey(id)) || MixingStations.Packaged(__0)) return;
+                    (!LabInputs.Contains(id) && !Strains.ContainsKey(id)) || MixingStations.Packaged(__0)) return;
                 for (var node = setter.transform; node != null; node = node.parent)
                 {
-                    if (GameBridge.GetNativeComponent(node.gameObject, Station) is not { } station) continue;
+                    var station = GameBridge.GetNativeComponent(node.gameObject, Station)
+                        ?? (_mk2 != null ? GameBridge.GetNativeComponent(node.gameObject, StationMk2) : null);
+                    if (station == null) continue;
                     if (GameBridge.GetMember(station, "ProductSlot") is not { } slot ||
                         GameBridge.GetMember(slot, "ItemInstance") is not { } input ||
                         !string.Equals(GameBridge.GetMember(input, "ID") as string, id, StringComparison.OrdinalIgnoreCase) ||
@@ -212,15 +248,21 @@ namespace Schedule2.Products
             return pack != null && product.SupportsPackaging(pack);
         }
 
-        private static void CheckTablet(object __instance, object __0, ref bool __result)
+        private static object? ResolveStation(object owner)
         {
-            if (__result || __0 == null || _filter == null || Tablets.Count == 0) return;
+            if (GameBridge.GetGameType(Station) is { } type && DispatchNative.Cast(owner, type) is { } station)
+                return station;
+            return _mk2 == null ? null : DispatchNative.Cast(owner, _mk2);
+        }
+
+        private static void CheckLabInput(object __instance, object __0, ref bool __result)
+        {
+            if (__result || __0 == null || _filter == null || LabInputs.Count == 0) return;
             try
             {
-                if (GameBridge.GetMember(__0, "ID") is not string id || !Tablets.Contains(id) ||
+                if (GameBridge.GetMember(__0, "ID") is not string id || !LabInputs.Contains(id) ||
                     GameBridge.GetMember(__instance, "SlotOwner") is not { } owner ||
-                    GameBridge.GetGameType(Station) is not { } stationType ||
-                    DispatchNative.Cast(owner, stationType) is not { } station ||
+                    ResolveStation(owner) is not { } station ||
                     GameBridge.GetMember(station, "ProductSlot") is not { } slot ||
                     !MixingStations.SameSlot(__instance, slot) || GameBridge.GetMember(slot, "IsAddLocked") is true ||
                     GameBridge.GetGameType(ProductItem) is not { } productType ||
@@ -231,7 +273,7 @@ namespace Schedule2.Products
 
                 // A generic ProductDefinition cannot pass a native family-only filter.
                 // Ask that same slot about the lab's native donor without inserting it.
-                // Its ID is never registered in Tablets, so this check cannot recurse.
+                // Its ID is never registered in LabInputs, so this check cannot recurse.
                 if (ItemManager.GetDefinition("meth") is MethDefinition donor &&
                     GameBridge.GetMember(donor.CreateInstance(quantity), "S1ItemInstance") is { } probe)
                     __result = _filter.Invoke(__instance, new[] { probe }) is true;

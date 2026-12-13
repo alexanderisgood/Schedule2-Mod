@@ -18,6 +18,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Resources\schedule2.bundle" Condition="Exists('Resources\schedule2.bundle')" />
     <EmbeddedResource Include="Resources\Arcade\*.s2m;Resources\Arcade\*.png" />
+    <EmbeddedResource Include="Resources\Lab\mdma_rock.s2m;Resources\Lab\mdma_rock.png" />
     <EmbeddedResource Include="Resources\Effects\marks.png" />
   </ItemGroup>
 

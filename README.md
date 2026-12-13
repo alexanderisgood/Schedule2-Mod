@@ -2,9 +2,9 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.128 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.128/Schedule2-v0.1.128-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.128)
+**[Download Schedule 2 v0.1.129 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.129/Schedule2-v0.1.129-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.129)
 
-For co-op, update the host and every joining player to v0.1.128 and restart both games. This version fixes a saved batch mismatch during Loading Data and a Windows error during Afterburner registration. Back up your save before updating. The co-op checks used simulated players. Live verification is still pending.
+For co-op, update the host and every joining player to v0.1.129 and restart both games. This update gives Unpressed MDMA an amber rock model, smaller collision shape and packaging support at both stations. Back up your save before updating. The packaging checks used simulated slots. In-game verification is pending.
 
 ---
 
@@ -34,7 +34,8 @@ For co-op, update the host and every joining player to v0.1.128 and restart both
 - **Delivery Drivers** can take a vehicle you own to a property loading bay or a recruited dealer. Hire a driver through Manny and manage the run on the employee clipboard.
 - **Oscar’s arcade equipment** adds the Uzi and RPG with original models, shop icons, animated charge strips, sound effects and vehicle fires.
 - **Lab equipment and products** include the Blotter Station and Pill Press. Oscar carries the equipment and supplies. Both players can load or collect a batch. The host keeps the timer and the player interacting with the machine uses their own inventory.
-  - **Ecstasy** takes one loose Unpressed MDMA for four tablets in one game hour. You can also mix or package raw MDMA directly. Existing press jobs keep their original quantities.
+  - **Unpressed MDMA** is the amber rock. Mix it, package it at either Packaging Station or take it to the Pill Press. The pouch marked **Unpressed MDMA Mix** is a press-only batch.
+  - **Ecstasy** takes one loose Unpressed MDMA for four tablets in one game hour. Existing press jobs keep their original quantities.
   - **Hustler I** unlocks 2C-B at the Pill Press. Select one Pulse Base for two tablets in one game hour. Oscar no longer sells finished tablets.
   - **Bagman I** unlocks the LSD equipment. Load one Blotter Cartridge at the Blotter Station for three blotters in two game hours.
 - **Cartel influence** appears at the bottom of the Contacts map. Each paid customer deal takes one percentage point off influence in the buyer’s home region, down to zero. A bulk handover counts once.
@@ -146,7 +147,7 @@ Guest clients can load the item definitions in shared storage. Purchases, action
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.128/Schedule2-v0.1.128-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.129/Schedule2-v0.1.129-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

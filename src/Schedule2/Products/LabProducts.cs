@@ -40,7 +40,7 @@ namespace Schedule2.Products
             new Spec(Lsd, LabRecipe.Lsd.Name, "lsd_blotter", 125, .04f, $"Print at the Blotter Station from {RequiredRank(LabRecipe.Lsd)}."),
             new Spec(TwoCb, LabRecipe.TwoCb.Name, "two_cb", 95, .11f, $"Press Pulse Base at the Pill Press from {RequiredRank(LabRecipe.TwoCb)}."),
             new Spec(Ecstasy, "Ecstasy", "ecstasy", 82, .24f, "An MDMA tablet from the Pill Press."),
-            new Spec(Mdma, "Unpressed MDMA", "mdma", 72, .24f, "Package it for sale or take it to the Pill Press.")
+            new Spec(Mdma, "Unpressed MDMA", MdmaRock.Asset, 72, .24f, "Loose MDMA crystals. Package for sale or take to the Pill Press.")
         };
         private static ProductKind? _kind;
         private static ChemistryStationRecipe? _mdmaRecipe;
@@ -133,7 +133,7 @@ namespace Schedule2.Products
         {
             if (Presentations.Contains(outputId) || FindSpec(substance, null) is not { } spec) return;
             var profile = new ProductPresentationProfileBuilder()
-                .WithIcon(() => SupplyPresentation.LoadIcon(spec.Asset)).Build();
+                .WithIcon(spec.Icon).Build();
             ProductPresentationProfileRegistry.RegisterForProduct("schedule2", outputId, profile);
             Presentations.Add(outputId);
         }
@@ -248,14 +248,24 @@ namespace Schedule2.Products
             if (Presentations.Contains(id)) return;
             // The profile outlives a scene. Resolve the live object at use time
             // so rejoining cannot retain a destroyed model or skip registration.
-            // The upright pouch is printed on +Z. The tablets and blotter are printed on top.
-            var heldAngles = spec.Id == Mdma ? new Vector3(-14f, 204f, 8f) : new Vector3(-36f, 8f, 10f);
-            var profile = new ProductPresentationProfileBuilder()
+            bool rock = spec.Id == Mdma;
+            var heldAngles = rock ? new Vector3(-26f, 24f, 8f) : new Vector3(-36f, 8f, 10f);
+            var builder = new ProductPresentationProfileBuilder()
                 .WithLooseVisual(spec.Model).WithStoredVisual(spec.Model)
-                .WithHeldVisual(spec.Model, new ProductPresentationTransform(Vector3.zero, heldAngles, Vector3.one * .66f))
+                .WithHeldVisual(spec.Model, new ProductPresentationTransform(Vector3.zero, heldAngles, Vector3.one * (rock ? .94f : .66f)))
                 .WithAvatarHeldVisual(spec.Model, new ProductPresentationTransform(Vector3.zero,
-                    new Vector3(-20f, 0f, 10f), Vector3.one * .55f))
-                .WithStationVisual(spec.Model).WithFunctionalProductVisual(spec.Model)
+                    new Vector3(-20f, 0f, 10f), Vector3.one * (rock ? .8f : .55f)));
+            if (rock)
+            {
+                // Keep the loose stone centred on the grab point. The Mk I uses the
+                // actual rigidbody, so retire the template colliders as well as its mesh.
+                var loose = new ProductPresentationTransform(new Vector3(0, -.007f, 0), Vector3.zero,
+                    Vector3.one * ProductPackaging.RockScale);
+                builder.WithStationVisual(spec.Model, loose).WithFunctionalProductVisual(spec.Model, loose)
+                    .WithFunctionalProductConvexMeshColliders();
+            }
+            else builder.WithStationVisual(spec.Model).WithFunctionalProductVisual(spec.Model);
+            var profile = builder
                 .WithIcon(spec.Icon).WithConsumptionPrefab(() =>
                     spec.Model() is { } model && model != null ? Gesture(spec, model) : null).Build();
             ProductPresentationProfileRegistry.RegisterForProduct("schedule2", id, profile);
@@ -394,11 +404,12 @@ namespace Schedule2.Products
 
             internal Sprite? Icon()
             {
-                if (_icon == null || _icon.texture == null) _icon = SupplyPresentation.LoadIcon(Asset);
+                if (_icon == null || _icon.texture == null)
+                    _icon = Id == Mdma ? MdmaRock.LoadIcon() : SupplyPresentation.LoadIcon(Asset);
                 return _icon;
             }
 
-            internal GameObject? Model() => BundleLoader.LoadAuthoredPrefab(Asset);
+            internal GameObject? Model() => Id == Mdma ? MdmaRock.Model() : BundleLoader.LoadAuthoredPrefab(Asset);
 
             internal Spec(string id, string name, string asset, int price, float addictiveness, string description)
             {
