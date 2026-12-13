@@ -22,6 +22,18 @@ public sealed class BoardSignalTests
     }
 
     [Fact]
+    public void HostOwnedReplicaRequiresBothNativeLinksToTheSendingRider()
+    {
+        var signal = new BoardSignal { Board = 300, Rider = 10 };
+        Assert.True(signal.MatchesMount(300, 10, true, true, 0, 7, false, true));
+        Assert.False(signal.MatchesMount(300, 10, true, false, 0, 7, false, true));
+        Assert.False(signal.MatchesMount(300, 10, true, true, 0, 7, false, null));
+        Assert.False(signal.MatchesMount(300, 10, false, true, 7, 7, false, false));
+        Assert.False(signal.MatchesMount(301, 10, true, true, 0, 7, false, true));
+        Assert.False(signal.MatchesMount(300, 11, true, true, 0, 7, false, true));
+    }
+
+    [Fact]
     public void LateBurstResumesOnlyItsRemainingDuration()
     {
         var drive = new BoostDrive();

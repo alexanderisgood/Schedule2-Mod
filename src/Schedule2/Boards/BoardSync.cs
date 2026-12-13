@@ -36,7 +36,7 @@ namespace Schedule2.Boards
         private static float _next;
         private static BoardSignal? _last;
         private static int _players;
-        private static bool _warned;
+        private static bool _warned, _reportedReplica;
 
         private static int Id(object native)
         {
@@ -122,9 +122,17 @@ namespace Schedule2.Boards
         // The owner's IsSkating and Equippable are input/viewmodel state.
         // Observers can receive the K message before either native mount link,
         // or only see the spawned donor object when joining an existing ride.
-        private static Component? Mounted(Player rider) =>
+        internal static Component? Mounted(Player rider) =>
             GameBridge.GetMember(rider, "S1Player") is { } native
                 ? GameBridge.GetMember(native, "ActiveSkateboard") as Component : null;
+
+        internal static bool? RiderMatches(Player player, Component board)
+        {
+            if (GameBridge.GetMember(board, "Rider") is not Component rider || rider == null ||
+                GameBridge.GetMember(player, "S1Player") is not Component native || native == null) return null;
+            if (rider == native || rider.gameObject == native.gameObject) return true;
+            return native.GetType().IsInstanceOfType(rider) ? false : null;
+        }
 
         private static Component? Spawned(int board)
         {
@@ -167,9 +175,10 @@ namespace Schedule2.Boards
 
             int owner = CoopLink.Connection(rider) is { } connection &&
                 GameBridge.GetMember(connection, "ClientId") is int client ? client : -1;
-            if (replica.Peer.HasValue && replica.Peer != owner ||
+            if (Player.Local is { } local && Mounted(local) == board ||
+                replica.Peer.HasValue && replica.Peer != owner ||
                 !signal.MatchesMount(Id(board), RiderId(rider), GameBridge.GetMember(board, "IsOwner") is true,
-                    mounted != null, Owner(board), owner, !replica.Peer.HasValue)) return false;
+                    mounted != null, Owner(board), owner, !replica.Peer.HasValue, RiderMatches(rider, board))) return false;
 
             // The native network prefab can still say goldenskateboard. Only
             // an owner-published Afterburner signal for this exact spawn can
@@ -204,6 +213,11 @@ namespace Schedule2.Boards
                     replica.Relay = false;
                 }
                 replica.Skin ??= new BoardSkin(replica.Board!.transform, true);
+                if (!_reportedReplica)
+                {
+                    Logger.Msg("Afterburner attached to a remote rider.");
+                    _reportedReplica = true;
+                }
             }
             if (replica.Skin != null)
             {
@@ -247,7 +261,7 @@ namespace Schedule2.Boards
         {
             foreach (var peer in Peers) peer.Skin?.Dispose();
             Peers.Clear();
-            _warned = false;
+            _warned = _reportedReplica = false;
             _last = null;
             _next = 0;
         }

@@ -17,6 +17,34 @@ public sealed class BoostBoardTests
         Assert.Equal(expected, new BoardMount().Matches(spawned, selected, 1));
     }
 
+    [Theory]
+    [InlineData(BoardMount.Gold, BoardMount.Gold, true)]
+    [InlineData(null, null, true)]
+    [InlineData(BoardMount.Gold, null, true)]
+    [InlineData("woodenskateboard", null, false)]
+    public void ExactHandLinkSurvivesDelayedNetworkMount(string? spawned, string? selected, bool expected)
+    {
+        var mount = new BoardMount();
+        mount.Observe(BoardMount.Afterburner, 1);
+        Assert.Equal(expected, mount.Matches(spawned, selected, 5, linkedHand: true));
+        Assert.False(mount.Matches(spawned, selected, 5, linkedHand: false));
+    }
+
+    [Theory]
+    [InlineData(false, 0, 7, true, true)]     // host-owned board, guest rider
+    [InlineData(false, -1, 7, true, true)]    // rider link before spawn ownership
+    [InlineData(true, 0, 0, false, false)]    // actual rider changed
+    [InlineData(false, 7, 7, false, false)]   // local connection is not riding
+    [InlineData(false, 7, 7, null, true)]
+    [InlineData(false, -1, -1, null, false)]
+    [InlineData(false, 0, 7, null, false)]
+    [InlineData(true, -1, -1, null, true)]
+    public void NativeRiderTakesPrecedenceOverOwnership(bool owner, int board, int player,
+        bool? riderMatches, bool expected)
+    {
+        Assert.Equal(expected, BoardMount.LocalControl(owner, board, player, riderMatches));
+    }
+
     [Fact]
     public void MountCanClearTheHandButCannotReuseAnOldSelection()
     {

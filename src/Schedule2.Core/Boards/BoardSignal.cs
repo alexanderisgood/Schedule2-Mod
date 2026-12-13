@@ -32,9 +32,13 @@ namespace Schedule2.Core.Boards
         // Only a host relay naming both objects can fill that gap. The server
         // itself requires a native mount link or matching FishNet ownership.
         public bool MatchesMount(int board, int rider, bool local, bool linked, int boardOwner, int riderOwner,
-            bool fromHost)
+            bool fromHost, bool? riderMatches = null)
         {
-            if (local || board != Board || !MatchesRider(rider)) return false;
+            if (board != Board || !MatchesRider(rider) || riderMatches == false) return false;
+            // Some server-spawned boards keep the host as network owner.
+            // Only reciprocal native links can override that for cosmetics.
+            if (linked && riderMatches == true && Rider >= 0) return true;
+            if (local) return false;
             if (boardOwner >= 0 && riderOwner >= 0) return boardOwner == riderOwner;
             return linked || fromHost && Rider >= 0;
         }

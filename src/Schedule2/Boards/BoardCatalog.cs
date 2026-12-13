@@ -17,6 +17,9 @@ namespace Schedule2.Boards
     {
         internal const string Id = BoardMount.Afterburner;
         internal const string DonorId = BoardMount.Gold;
+        internal const string HandMarker = "Schedule2.Afterburner.Mount";
+        internal const string HandType = "ScheduleOne.Skating.Skateboard_Equippable";
+        internal const string AlternateHandType = "ScheduleOne.Equipping.Skateboard_Equippable";
         private const string AvatarPath = "Schedule2/Afterburner/Held";
         private const string Name = "Afterburner", Seller = "ScheduleOne.Dialogue.DialogueController_SkateboardSeller";
         private const float Price = 10000;
@@ -24,6 +27,19 @@ namespace Schedule2.Boards
 
         internal static void Install()
         {
+            var harmony = new HarmonyLib.Harmony("schedule2.afterburner");
+            try
+            {
+                var hand = GameBridge.GetGameType(HandType) ?? GameBridge.GetGameType(AlternateHandType);
+                if (hand != null && AccessTools.Method(hand, "OnMount") is { } mount)
+                    harmony.Patch(mount, postfix: new HarmonyMethod(typeof(BoardCatalog), nameof(Mounted)));
+                else Logger.Warning("Skateboard OnMount unavailable. Watching the local equipment instead.");
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning($"Skateboard OnMount hook unavailable. {ex.GetBaseException().Message}");
+            }
+
             // Jeff's boards use dialogue options, not the ordinary ShopInterface.
             if (GameBridge.GetGameType(Seller) is not { } seller ||
                 AccessTools.Method(seller, "ModifyChoiceList") is not { } method)
@@ -31,8 +47,17 @@ namespace Schedule2.Boards
                 Logger.Warning("Shred Shack dialogue was not found.");
                 return;
             }
-            new HarmonyLib.Harmony("schedule2.afterburner").Patch(method,
-                prefix: new HarmonyMethod(typeof(BoardCatalog), nameof(Offer)));
+            harmony.Patch(method, prefix: new HarmonyMethod(typeof(BoardCatalog), nameof(Offer)));
+        }
+
+        private static void Mounted(object __instance)
+        {
+            try
+            {
+                if (BoostBoard.Loaded && __instance is Component hand && hand != null)
+                    BoostBoard.Mounted(hand);
+            }
+            catch (Exception ex) { Logger.Warning($"Could not read the skateboard mount. {ex.GetBaseException().Message}"); }
         }
 
         private static void Offer(object __instance)
@@ -88,8 +113,11 @@ namespace Schedule2.Boards
                 held = Object.Instantiate(original.gameObject, OpioidConsumption.PrefabStorage);
                 held.name = Id;
                 held.SetActive(true);
-                var equip = GameBridge.GetNativeComponent(held, "ScheduleOne.Skating.Skateboard_Equippable") ??
-                    GameBridge.GetNativeComponent(held, "ScheduleOne.Equipping.Skateboard_Equippable") ??
+                // A non-rendering child survives cloning and disabling the hand.
+                // Never add it to the shared gold network prefab.
+                new GameObject(HandMarker).transform.SetParent(held.transform, false);
+                var equip = GameBridge.GetNativeComponent(held, HandType) ??
+                    GameBridge.GetNativeComponent(held, AlternateHandType) ??
                     // The IL2CPP runtime lacks Unity's string exception constructor.
                     // A reference to it prevents the entire method from compiling.
                     throw new InvalidOperationException("The held board has no Skateboard_Equippable component.");
@@ -181,9 +209,10 @@ namespace Schedule2.Boards
             _ride = ride;
             var visuals = ride ? GameBridge.GetNativeComponent(root.gameObject, "ScheduleOne.Skating.SkateboardVisuals") : null;
             var pivot = visuals == null ? root : GameBridge.GetMember(visuals, "Board") as Transform ?? root;
+            var animator = GameBridge.ComponentAbove<Animator>(root);
             _old = GameBridge.ComponentsInHierarchy<MeshRenderer>(root)
                 .Where(mesh => (ride ? !mesh.forceRenderingOff : mesh.enabled) &&
-                    (mesh.GetComponentInParent<Animator>() == root.GetComponentInParent<Animator>() ||
+                    (GameBridge.ComponentAbove<Animator>(mesh) == animator ||
                     pivot != root && mesh.transform.IsChildOf(pivot)))
                 .ToArray();
             _anchor = new GameObject("Afterburner deck");

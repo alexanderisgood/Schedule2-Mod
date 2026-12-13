@@ -103,7 +103,7 @@ namespace Schedule2.Market
 
                 // The native bar may be hidden, clipped or have no area until layout.
                 // Keep the control outside it and use the original bar only for hovering.
-                var canvas = card.GetComponentInParent<Canvas>(true);
+                var canvas = GameBridge.ComponentAbove<Canvas>(card);
                 if (canvas == null) return;
                 _current = new CustomerAddictionUI(id, canvas.rootCanvas != null ? canvas.rootCanvas : canvas, card, meter);
                 DependenceSync.Request(id);

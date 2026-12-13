@@ -18,8 +18,9 @@ namespace Schedule2.Boards
         private static Rigidbody? _body;
         private static BoardSkin? _skin;
         private static Component? _ride;
+        private static Component? _hand, _inspectedHand, _handBoard;
         private static readonly BoardMount Mount = new();
-        private static bool _reportedProxy;
+        private static bool _reportedHand, _reportedMount, _reportedWait, _reportedDrive, _reportedBoost;
         private static bool _forward, _enabled, _warned;
         private static float _inspectAt;
         internal static bool Loaded { get; private set; }
@@ -31,25 +32,71 @@ namespace Schedule2.Boards
         {
             Loaded = true;
             if (BoardCatalog.Register() == null) Logger.Warning("Waiting for native skateboard definitions.");
+            else Logger.Msg("Afterburner rider tracking ready.");
         }
         public void OnPreSceneChange() => Stop();
 
-        internal static Component? Active(Player player) =>
-            player.IsSkating && GameBridge.GetMember(player, "S1Player") is { } native
-                ? GameBridge.GetMember(native, "ActiveSkateboard") as Component : null;
+        private static bool Marked(Component hand) => hand.transform.Find(BoardCatalog.HandMarker) != null ||
+            GameBridge.GetMember(hand, "itemInstance") is { } item &&
+            GameBridge.GetMember(item, "ID") as string == BoardCatalog.Id;
+
+        // The mounted network object is a different prefab from the hand. Keep
+        // the native controller, including when its hand mesh is deactivated.
+        internal static void Mounted(Component hand)
+        {
+            if (!Marked(hand)) return;
+            var inventory = GameBridge.NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory");
+            if (inventory != null && GameBridge.GetMember(inventory, "Equippable") is Component current &&
+                current != null && current != hand) return;
+            _hand = _inspectedHand = hand;
+            _handBoard = GameBridge.GetMember(hand, "ActiveSkateboard") as Component;
+            _inspectAt = 0;
+            if (!_reportedMount)
+                Logger.Msg($"Custom hand mounted. Board link present={_handBoard != null}.");
+        }
+
+        private static Component? Active(Player player)
+        {
+            // IsSkating can lag both native board references on a joining PC.
+            // A disabled viewmodel can still hold the authoritative mount link.
+            var active = BoardSync.Mounted(player);
+            if (_hand == null) return active;
+            var board = GameBridge.GetMember(_hand, "ActiveSkateboard") as Component;
+            bool riding = GameBridge.GetMember(_hand, "IsRiding") is true;
+            if (board != null && (riding || board == active || BoardSync.RiderMatches(player, board) == true))
+            {
+                _handBoard = board;
+                if (active == null) return board;
+            }
+            else if (active != _handBoard) _handBoard = null;
+            return active;
+        }
 
         private static string? EquippedId()
         {
             var inventory = GameBridge.NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory");
             if (inventory == null) return null;
+            var hand = GameBridge.GetMember(inventory, "Equippable") as Component;
+            if (hand != _inspectedHand)
+            {
+                _inspectedHand = hand;
+                if (hand != null)
+                {
+                    // Inventory.Equippable can be a base-class IL2CPP wrapper.
+                    // Resolve the concrete component only on an equipment change.
+                    _hand = Marked(hand) ? (GameBridge.GetNativeComponent(hand.gameObject, BoardCatalog.HandType) ??
+                        GameBridge.GetNativeComponent(hand.gameObject, BoardCatalog.AlternateHandType)) as Component : null;
+                    _handBoard = null;
+                }
+            }
+            if (hand != null && _hand != null && hand == _hand) return BoardCatalog.Id;
             // This is the rider's selected hotbar slot. A board sitting elsewhere
             // in the backpack is never evidence that the player mounted it.
             var slot = GameBridge.GetMember(inventory, "equippedSlot");
             var item = (slot == null ? null : GameBridge.GetMember(slot, "ItemInstance")) ??
                 GameBridge.GetMember(inventory, "EquippedItem");
             if (item != null && GameBridge.GetMember(item, "ID") is string id && id.Length != 0) return id;
-            if (GameBridge.GetMember(inventory, "Equippable") is Component hand && hand != null &&
-                GameBridge.GetMember(hand, "itemInstance") is { } held)
+            if (hand != null && GameBridge.GetMember(hand, "itemInstance") is { } held)
                 return GameBridge.GetMember(held, "ID") as string;
             return null;
         }
@@ -57,23 +104,27 @@ namespace Schedule2.Boards
         private static bool OwnedByRider(Player player, Component board)
         {
             if (board == null || !board.gameObject.activeInHierarchy || !player.IsLocal) return false;
-            if (GameBridge.GetMember(board, "IsOwner") is true) return true;
-            // The network behaviours can appear before the client-side owner
-            // flag. Still require an exact connection match to the local rider.
-            return GameBridge.GetMember(player, "S1Player") is { } native &&
+            var linked = BoardSync.RiderMatches(player, board);
+            bool isOwner = GameBridge.GetMember(board, "IsOwner") is true;
+            if (linked.HasValue || isOwner) return BoardMount.LocalControl(isOwner, -1, -1, linked);
+            int client = GameBridge.GetMember(player, "S1Player") is { } native &&
                 GameBridge.GetMember(native, "Owner") is { } owner &&
-                GameBridge.GetMember(owner, "ClientId") is int peer && peer >= 0 && BoardSync.Owner(board) == peer;
+                GameBridge.GetMember(owner, "ClientId") is int peer ? peer : -1;
+            return BoardMount.LocalControl(false, BoardSync.Owner(board), client, null);
         }
 
         private static bool Identify(Component board, string? selected)
         {
-            string? proxy = GameBridge.GetMember(board, "Equippable") is Component equip && equip != null &&
+            var equip = GameBridge.GetMember(board, "Equippable") as Component;
+            string? proxy = equip != null &&
                 GameBridge.GetMember(equip, "itemInstance") is { } item ? GameBridge.GetMember(item, "ID") as string : null;
-            if (!Mount.Matches(proxy, selected, Time.unscaledTime)) return false;
-            if (!_reportedProxy && proxy != BoardCatalog.Id)
+            bool handLink = _handBoard != null && _handBoard == board || equip != null && Marked(equip);
+            if (!Mount.Matches(proxy, selected, Time.unscaledTime, handLink)) return false;
+            if (!_reportedMount)
             {
-                Logger.Msg("Matched an Afterburner from the rider's hotbar on a replicated skateboard.");
-                _reportedProxy = true;
+                string source = handLink ? "hand link" : proxy == BoardCatalog.Id ? "board" : "selection";
+                Logger.Msg($"Afterburner matched by {source} on {(GameBridge.IsHost ? "host" : "guest")}.");
+                _reportedMount = true;
             }
             return true;
         }
@@ -110,25 +161,36 @@ namespace Schedule2.Boards
             {
                 _inspectAt = Time.unscaledTime + .06f;
                 var player = Player.Local;
+                string? selected = player != null && _ride == null ? EquippedId() : null;
+                if (!_reportedHand && selected == BoardCatalog.Id)
+                {
+                    Logger.Msg($"Afterburner selected. Custom controller present={_hand != null}.");
+                    _reportedHand = true;
+                }
                 Component? board = player == null ? null : Active(player);
                 if (player == null || board == null)
                 {
                     if (_ride != null || _skin != null) Dismount();
                     // Some mounts clear the hand before the network object
                     // appears. A positive different selection cancels the hint.
-                    if (player == null) Mount.Clear();
-                    else Mount.Observe(EquippedId(), Time.unscaledTime);
+                    if (player == null) ClearHand();
+                    else Mount.Observe(selected, Time.unscaledTime);
                     return;
                 }
                 if (!OwnedByRider(player, board))
                 {
+                    if (!_reportedWait && (selected == BoardCatalog.Id || _handBoard == board))
+                    {
+                        Logger.Warning("Afterburner waiting for the local rider or network owner.");
+                        _reportedWait = true;
+                    }
                     if (_ride != null || _skin != null) Dismount();
                     return;
                 }
                 if (_ride != board || _skin == null)
                 {
                     if (_ride != null || _skin != null) Dismount();
-                    if (!Identify(board, EquippedId())) return;
+                    if (!Identify(board, selected ?? EquippedId())) return;
                     Mount.Clear();
                     _ride = board;
                     _skin = new BoardSkin(board.transform, true);
@@ -139,6 +201,11 @@ namespace Schedule2.Boards
                     _body = GameBridge.GetMember(board, "Rb") as Rigidbody ?? board.GetComponent<Rigidbody>() ??
                         board.GetComponentInChildren<Rigidbody>();
                 _enabled = AcceptsInput(player, board);
+                if (!_reportedDrive)
+                {
+                    Logger.Msg($"Afterburner attached. Local input={_enabled}, dynamic body={_body != null && !_body.isKinematic}.");
+                    _reportedDrive = true;
+                }
                 _forward = _enabled && Controls.MotionAxis.y > .1f;
                 bool grounded = GameBridge.GetMember(board, "isGrounded") is true ||
                     GameBridge.GetMember(board, "IsGrounded") is true;
@@ -179,6 +246,11 @@ namespace Schedule2.Boards
                     vertical = Mathf.Clamp(vertical, -BoostDrive.LandingSpeed, BoostDrive.LaunchSpeed);
                 Vector3 next = flat + Vector3.up * vertical;
                 if (next != velocity) _body.velocity = next;
+                if (burn && !_reportedBoost && flat != Vector3.ProjectOnPlane(velocity, Vector3.up))
+                {
+                    Logger.Msg("Afterburner applied forward thrust.");
+                    _reportedBoost = true;
+                }
             }
             catch (Exception ex) { Failed(ex); }
         }
@@ -198,9 +270,16 @@ namespace Schedule2.Boards
             _skin = null;
             _ride = null;
             Mount.Clear();
+            _handBoard = null;
             _body = null;
             _enabled = _forward = false;
             BoardSync.Unmount();
+        }
+
+        private static void ClearHand()
+        {
+            _hand = _inspectedHand = _handBoard = null;
+            Mount.Clear();
         }
 
         internal static void Receive(int? peer, string body)
@@ -214,7 +293,8 @@ namespace Schedule2.Boards
             Dismount();
             BoardSync.Clear();
             _camera = null;
-            _reportedProxy = false;
+            ClearHand();
+            _reportedHand = _reportedMount = _reportedWait = _reportedDrive = _reportedBoost = false;
             _drive = new BoostDrive();
             _inspectAt = 0;
             _warned = false;

@@ -187,6 +187,18 @@ namespace Schedule2
             }
         }
 
+        // The IL2CPP wrapper for GetComponentInParent<T>(true) can fail its
+        // generic Cast constraint. Walk the hierarchy even when the UI is hidden.
+        internal static T? ComponentAbove<T>(Component start) where T : Component
+        {
+            for (var node = start.transform; node != null; node = node.parent)
+            {
+                T component = node.GetComponent<T>();
+                if (component != null) return component;
+            }
+            return null;
+        }
+
         private static readonly MethodInfo GetComponent = typeof(GameObject).GetMethods()
             .Single(method => method.Name == nameof(GameObject.GetComponent) &&
                 method.IsGenericMethodDefinition && method.GetParameters().Length == 0);
