@@ -17,6 +17,7 @@ namespace Schedule2.Products
     {
         private const char Channel = 'B';
         private static readonly Dictionary<int, float> LastPoll = new();
+        private static readonly Dictionary<int, float> LastRecipe = new();
         private static readonly Queue<string> Requests = new();
         private static float _next;
 
@@ -25,7 +26,13 @@ namespace Schedule2.Products
             public string[] Ids = Array.Empty<string>();
             public string Id = "";
             public string? Descriptor;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public int Part;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public int Parts;
         }
+
+        internal static void RequestRecipe(string id) => CoopLink.Send(null, Channel, "!" + id);
 
         internal static void Check()
         {
@@ -45,10 +52,16 @@ namespace Schedule2.Products
         {
             if (peer is int sender)
             {
-                if (body.Length <= 64 && CoopLink.Read<string>(body) is { } request) Respond(sender, request);
+                if (body.Length <= 520 && CoopLink.Read<string>(body) is { Length: <= 257 } request &&
+                    (body.Length <= 64 || request.StartsWith("!", StringComparison.Ordinal))) Respond(sender, request);
                 return;
             }
             if (CoopLink.Read<Page>(body) is not { } page) return;
+            if (page.Parts != 0)
+            {
+                ProductRecipes.Receive(page.Id, page.Part, page.Parts, page.Ids);
+                return;
+            }
             if (page.Descriptor != null)
             {
                 if (BatchProducts.RestoreFromHost(page.Id, page.Descriptor) && BatchTransfer.IsBatchId(page.Id) &&
@@ -91,6 +104,19 @@ namespace Schedule2.Products
             }
             if (request.Length < 2) return;
             string id = request.Substring(1);
+            if (request[0] == '!')
+            {
+                if (LastRecipe.TryGetValue(peer, out float sent) && Time.unscaledTime - sent < .10f) return;
+                LastRecipe[peer] = Time.unscaledTime;
+                if (WeedCuts.Labels.Hidden(id) || !ProductManager.DiscoveredProducts.Any(p => p.ID == id)) return;
+                var lines = ProductRecipes.LocalLines(id);
+                const int size = ProductRecipes.RowsPerPage;
+                int count = (lines.Length + size - 1) / size;
+                for (int i = 0; i < count; i++)
+                    CoopLink.Send(peer, Channel, new Page { Id = id, Part = i, Parts = count,
+                        Ids = lines.Skip(i * size).Take(size).ToArray() });
+                return;
+            }
             if (!BatchTransfer.IsBatchId(id))
             {
                 if (request[0] == '?' && LabSaveData.Unpressed?.TryGetValue(id, out var powder) == true)
@@ -115,6 +141,7 @@ namespace Schedule2.Products
         internal static void Reset()
         {
             LastPoll.Clear();
+            LastRecipe.Clear();
             Requests.Clear();
             _next = 0;
         }

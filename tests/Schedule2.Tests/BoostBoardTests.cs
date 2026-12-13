@@ -6,7 +6,7 @@ namespace Schedule2.Tests;
 public sealed class BoostBoardTests
 {
     [Fact]
-    public void BurstNeedsFreshPressAndCannotBeResetByDismount()
+    public void TappedBurstCannotBeResetByDismount()
     {
         var drive = new BoostDrive();
         drive.Step(0, true, true, true, false, false, false);
@@ -24,6 +24,74 @@ public sealed class BoostBoardTests
         Assert.Equal(JetMode.Forward, drive.Mode);
         drive.Step(BoostDrive.Recharge + .2f, true, true, false, false, false, true);
         Assert.Equal(JetMode.Coasting, drive.Mode);
+    }
+
+    [Fact]
+    public void HoldingShiftRepeatsShortBurstsWithOneSecondBetweenThem()
+    {
+        var drive = new BoostDrive();
+        void Hold(float now, bool press = false) =>
+            drive.Step(now, true, true, press, false, false, false, shiftHeld: true);
+        Hold(0, true);
+        Hold(.59f);
+        Assert.Equal(JetMode.Forward, drive.Mode);
+        Hold(.60f);
+        Assert.Equal(JetMode.Coasting, drive.Mode);
+        Hold(1.59f, true);
+        Assert.Equal(JetMode.Coasting, drive.Mode);
+        Hold(1.60f);
+        Assert.Equal(JetMode.Forward, drive.Mode);
+        Hold(2.21f);
+        Assert.Equal(JetMode.Coasting, drive.Mode);
+        Hold(3.21f);
+        Assert.Equal(JetMode.Forward, drive.Mode);
+    }
+
+    [Fact]
+    public void BrakeMenuAndDismountDisarmHeldShift()
+    {
+        var drive = new BoostDrive();
+        void Hold(float now, bool press = false, bool brake = false, bool enabled = true) =>
+            drive.Step(now, enabled, true, press, false, false, brake, shiftHeld: true);
+        Hold(0, true);
+        Hold(.1f, brake: true);
+        Hold(2);
+        Assert.Equal(JetMode.Coasting, drive.Mode);
+        Hold(2.1f, true);
+        Hold(2.2f, enabled: false);
+        Hold(5);
+        Assert.Equal(JetMode.Coasting, drive.Mode);
+        Hold(5.1f, true);
+        drive.Dismount();
+        Hold(7);
+        Assert.Equal(JetMode.Coasting, drive.Mode);
+    }
+
+    [Fact]
+    public void JumpCanStartBetweenBurstsAndHasAnIndependentCooldown()
+    {
+        var drive = new BoostDrive();
+        drive.Step(0, true, true, true, false, false, false, true);
+        drive.Step(.9f, true, true, false, true, true, false, true);
+        Assert.Equal(JetMode.Tilting, drive.Mode);
+        drive.Step(1.3f, true, false, false, false, true, false, true);
+        Assert.True(drive.TakeLaunch());
+        Assert.True(drive.JumpGauge);
+        drive.Step(1.8f, true, false, false, false, false, false, true);
+        Assert.Equal(JetMode.Coasting, drive.Mode);
+        drive.Step(2f, true, true, false, false, false, false, true);
+        Assert.Equal(JetMode.Forward, drive.Mode);
+        Assert.False(drive.JumpGauge);
+        drive.Step(2.1f, true, true, false, true, true, false);
+        drive.Step(2.5f, true, true, false, false, true, false);
+        Assert.False(drive.TakeLaunch());
+        drive.Dismount();
+        drive.Step(3f, true, true, false, true, true, false);
+        drive.Step(3.5f, true, true, false, false, true, false);
+        Assert.False(drive.TakeLaunch());
+        drive.Step(4.4f, true, true, false, true, true, false);
+        drive.Step(4.8f, true, true, false, false, true, false);
+        Assert.True(drive.TakeLaunch());
     }
 
     [Fact]

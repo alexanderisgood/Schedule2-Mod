@@ -6,6 +6,7 @@ using S1API.Items;
 using S1API.Logging;
 using S1API.Products;
 using Schedule2.Clinic;
+using Schedule2.Core.Market;
 using Schedule2.Core.Opioids;
 using Schedule2.Logistics;
 using Schedule2.Market;
@@ -123,22 +124,26 @@ namespace Schedule2.Products
                 if (!SpecialInput(station)) return true;
                 if (ReadPlan(station) is not { } plan)
                 {
-                    SetText(__instance, "PreviewLabel", "Add an unpackaged product");
+                    SetText(__instance, "PreviewLabel", InvalidPair(station) ?? "Add an unpackaged product");
                     SetText(__instance, "PreviewPropertiesLabel", "");
+                    if (GameBridge.GetMember(__instance, "PreviewIcon") is Image empty) empty.enabled = false;
                     return false;
                 }
 
                 string? unpressed = plan.Recipe.UnpressedName;
                 string label = unpressed == null ? plan.Recipe.Descriptor.Name : $"{unpressed} Mix";
-                string composition = BatchProducts.Describe(plan.Recipe.Descriptor.Composition);
+                var batch = plan.Recipe.Descriptor.Composition;
+                string composition = BatchProducts.Describe(batch);
+                if (batch.Substances.Count > 1 && batch.Cuts == 0)
+                    composition += $"\n{BlendRecipe.CompatibilityFor(batch)} compatibility";
                 SetText(__instance, "PreviewLabel", $"{plan.OutputUnits} × {label}");
                 SetText(__instance, "PreviewPropertiesLabel", unpressed == null ? composition : $"{composition}\nPill Press required");
                 if (GameBridge.GetMember(__instance, "PreviewIcon") is Image icon)
                 {
-                    var powder = unpressed == null ? null : ItemManager.GetDefinition(
-                        plan.Recipe.Descriptor.Composition.Primary == LabProducts.Ecstasy ? LabProducts.Mdma : PillBatches.PowderBag);
+                    var powder = unpressed == null ? null : ItemManager.GetDefinition(PillBatches.PowderBag);
+                    var hybrid = BlendRecipe.SpecialName(batch) is { } name ? HybridArt.Icon(name) : null;
                     var accent = Core.Effects.EffectPlan.FromBatch(plan.Recipe.Descriptor.Composition);
-                    icon.sprite = powder?.Icon ?? (accent == null ? null : ItemManager.GetDefinition(accent.Value.Main.Id)?.Icon)
+                    icon.sprite = powder?.Icon ?? hybrid ?? (accent == null ? null : ItemManager.GetDefinition(accent.Value.Main.Id)?.Icon)
                         ?? plan.Source.Icon;
                     icon.enabled = icon.sprite != null;
                 }
@@ -168,13 +173,28 @@ namespace Schedule2.Products
                     GameBridge.GetMember(station, "OutputSlot") is { } output && Quantity(output) > 0 ||
                     ReadPlan(station) is not { } plan) return;
 
-                string kind = plan.Recipe.Yield == 2 ? "Cut" : "Blend";
+                string kind = GameBridge.GetMember(plan.Ingredient, "ID") as string == OpioidCatalog.CuttingAgentId
+                    ? "Cut" : plan.Recipe.Yield == BlendRecipe.OutputPerPair ? "Hybrid" : "Mix";
                 string detail = plan.Recipe.UnpressedName == null
                     ? $"Package for sale · ${plan.Recipe.Descriptor.Price:0} each" : "Finish at the Pill Press";
                 SetText(__instance, "InstructionLabel",
                     $"{kind} · {plan.InputUnits} + {plan.InputUnits} → {plan.OutputUnits} · {detail}");
             }
             catch (Exception error) { ClinicUI.ReportFailure("Mixing Station status", error); }
+        }
+
+        private static string? InvalidPair(object station)
+        {
+            if (GameBridge.GetMember(station, "ProductSlot") is not { } first ||
+                GameBridge.GetMember(station, "MixerSlot") is not { } other ||
+                GameBridge.GetMember(first, "ItemInstance") is not { } a ||
+                GameBridge.GetMember(other, "ItemInstance") is not { } b ||
+                GameBridge.GetMember(a, "ID") is not string id || GameBridge.GetMember(b, "ID") is not string addon ||
+                BatchProducts.Composition(id) is not { } source || BatchProducts.Composition(addon) is not { } mix) return null;
+            if (source.Substances.Keys.Union(mix.Substances.Keys).Count() > 3) return "Up to three product types";
+            if (source.Matches(mix) || source.Substances.Keys.Union(mix.Substances.Keys).Count() == 1)
+                return "Choose two different products";
+            return null;
         }
 
         private static bool UpdateBeginButton(object __instance)
@@ -237,6 +257,7 @@ namespace Schedule2.Products
                 return "Clear the output slot first.";
 
             int sourceLeft = Quantity(plan.ProductSlot) - plan.InputUnits;
+            string ingredientId = (string)GameBridge.GetMember(plan.Ingredient, "ID")!;
             int mixerLeft = Quantity(plan.MixerSlot) - plan.InputUnits;
             var leftoverSource = Copy(plan.Product, sourceLeft);
             var leftoverMixer = Copy(plan.Ingredient, mixerLeft);
@@ -251,7 +272,7 @@ namespace Schedule2.Products
                 SetItem(plan.ProductSlot, leftoverSource);
                 SetItem(plan.MixerSlot, leftoverMixer);
                 if (!Matches(plan.ProductSlot, plan.Source.ID, sourceLeft) ||
-                    !Matches(plan.MixerSlot, (string)GameBridge.GetMember(plan.Ingredient, "ID")!, mixerLeft))
+                    !Matches(plan.MixerSlot, ingredientId, mixerLeft))
                     throw new InvalidOperationException("The mixing station refused an input change.");
             }
             catch
@@ -262,6 +283,9 @@ namespace Schedule2.Products
                 throw;
             }
             finally { _transferring = false; }
+            bool press = plan.Recipe.UnpressedName != null;
+            string finalId = press ? BatchTransfer.DescriptorId(BatchTransfer.Prefix, job.Descriptor!) : output.ID;
+            ProductRecipes.Record(finalId, plan.Source.ID, ingredientId, plan.Recipe.Yield, press);
             NotifyGuests(key, job);
             return "";
         }
@@ -347,11 +371,16 @@ namespace Schedule2.Products
             if (GameBridge.GetMember(station, "MaxMixQuantity") is int maximum && maximum > 0) units = Math.Min(units, maximum);
             if (SameSlot(productSlot, mixerSlot)) return null;
             product = ProductItem(product);
+            ingredient = ProductItem(ingredient);
             var quality = (Quality)Convert.ToInt32(GameBridge.GetMember(product, "Quality") ?? (int)Quality.Standard);
+            if (ItemManager.GetDefinition(ingredientId) is ProductDefinition &&
+                GameBridge.GetMember(ingredient, "Quality") is { } otherGrade)
+                quality = (Quality)Math.Min((int)quality, Convert.ToInt32(otherGrade));
             var recipe = units > 0 ? BatchProducts.Preview(source, ingredientId, quality) : null;
             if (recipe == null) return null;
             int limit = recipe.UnpressedName == null ? source.StackLimit : PillBatches.StackLimit;
-            units = Math.Min(units, Math.Max(1, limit / recipe.Yield));
+            units = Math.Min(units, Math.Min(PillBatches.StackLimit, limit) / recipe.Yield);
+            if (units < 1) return null;
             return new Plan(source, productSlot, mixerSlot, product, ingredient, units, recipe);
         }
 

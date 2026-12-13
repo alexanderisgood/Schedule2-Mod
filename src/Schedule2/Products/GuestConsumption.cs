@@ -39,10 +39,14 @@ namespace Schedule2.Products
         {
             try
             {
-                if (!__runOriginal || GameBridge.IsHost || __0 == null || __instance is not Component owner ||
+                if (!__runOriginal || __0 == null || __instance is not Component owner ||
                     owner == null || Player.Local is not { } player || player.Transform != owner.transform ||
                     GameBridge.GetMember(__0, "ID") is not string id || string.IsNullOrEmpty(id)) return;
 
+                // Vanilla products have no custom apply callback. Retire a previous
+                // hybrid on the owning client even when the host plays solo.
+                DrugScreenEffects.ClearOtherHybrid(id);
+                if (GameBridge.IsHost) return;
                 if (EffectUse.GuestRecipe(id, BatchProducts.Composition) is { } batch)
                     DrugScreenEffects.PlayBatch(id, batch, guestFallback: true);
             }

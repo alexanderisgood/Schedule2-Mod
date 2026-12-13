@@ -95,10 +95,11 @@ namespace Schedule2.Boards
                     GameBridge.GetMember(board, "IsGrounded") is true;
                 bool brake = _enabled && Controls.MotionAxis.y < -.1f;
                 _drive.Step(Time.time, _enabled, grounded, _enabled && Key(KeyCode.LeftShift, true),
-                    _enabled && Key(KeyCode.Space, true), _enabled && Key(KeyCode.Space, false), brake);
+                    _enabled && Key(KeyCode.Space, true), _enabled && Key(KeyCode.Space, false), brake,
+                    _enabled && Key(KeyCode.LeftShift, false));
                 _forward &= grounded;
                 _skin.Art.Step(_drive.Mode is JetMode.Forward or JetMode.Lifting, _drive.Charge(Time.time), _drive.Tilt);
-                BoardSync.Publish(board, _drive);
+                BoardSync.Publish(player, board, _drive);
             }
             catch (Exception ex) { Failed(ex); }
         }

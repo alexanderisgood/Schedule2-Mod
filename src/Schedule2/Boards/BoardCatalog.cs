@@ -15,6 +15,8 @@ namespace Schedule2.Boards
     internal static class BoardCatalog
     {
         internal const string Id = "schedule2_afterburner";
+        internal const string DonorId = "goldenskateboard";
+        private const string AvatarPath = "Schedule2/Afterburner/Held";
         private const string Name = "Afterburner", Seller = "ScheduleOne.Dialogue.DialogueController_SkateboardSeller";
         private const float Price = 10000;
         private static readonly Log Logger = new("Schedule2.Afterburner");
@@ -70,14 +72,13 @@ namespace Schedule2.Boards
                 ItemManager.PreserveRuntimeItem(existing);
                 return existing;
             }
-            if (ItemManager.GetDefinition("goldenskateboard") is not Storable source) return null;
+            if (ItemManager.GetDefinition(DonorId) is not Storable source) return null;
             object template = Native(source);
             if (GameBridge.GetMember(template, "Equippable") is not Component original ||
                 GameBridge.GetMember(template, "StoredItem") is not Component storage) return null;
 
-            // Keep the native equip and network spawn path. Only our own private
-            // held and storage prefabs have replacement meshes. The stored clone
-            // retains its footprint and shelf-placement data.
+            // Keep the native equip, storage footprint and network spawn path.
+            // The hand model, avatar prop and shelf item are separate prefabs.
             GameObject? held = null, stored = null;
             BoardSkin? hand = null, shelf = null;
             Sprite? icon = null;
@@ -99,11 +100,12 @@ namespace Schedule2.Boards
                 shelf = new BoardSkin(stored.transform, false);
                 icon = BoostArt.CreateIcon();
                 var item = ItemCreator.CloneFrom(source)
-                    .WithBasicInfo(Id, Name, "Left Shift fires the booster. Hold Space for a rocket jump. Recharges in 3 seconds.", source.Category)
+                    .WithBasicInfo(Id, Name, "Hold Left Shift for short bursts with a 1-second cooldown. Hold Space to rocket jump every 3 seconds.", source.Category)
                     .WithStackLimit(1).WithPricing(Price, .5f).WithRequiredRank(null)
                     .WithIcon(icon).WithStoredItem(stored).Build();
                 Set(Native(item), "Equippable", equip);
                 ItemManager.PreserveRuntimeItem(item);
+                RegisterAvatar(equip);
                 Logger.Msg("Registered Afterburner skateboard.");
                 return item;
             }
@@ -122,6 +124,44 @@ namespace Schedule2.Boards
                 throw;
             }
         }
+
+        private static void RegisterAvatar(object equip)
+        {
+            // The game replicates AvatarEquippable.AssetPath to observers. Changing
+            // ModelContainer alone only changes the rider's first-person view.
+            GameObject? clone = null;
+            BoardSkin? skin = null;
+            try
+            {
+                if (GameBridge.GetMember(equip, "AvatarEquippable") is not Component template || template == null)
+                    throw new InvalidOperationException("Missing skateboard avatar prop.");
+                var prefab = AvatarEquippableRegistry.GetRegisteredPrefab(AvatarPath);
+                if (prefab == null)
+                {
+                    prefab = clone = Object.Instantiate(template.gameObject, OpioidConsumption.PrefabStorage);
+                    clone.name = Name + " avatar";
+                    clone.SetActive(true);
+                    skin = new BoardSkin(clone.transform, false);
+                }
+                var prop = GameBridge.GetNativeComponent(prefab, "ScheduleOne.AvatarFramework.Equipping.AvatarEquippable")
+                    ?? throw new InvalidOperationException("Missing AvatarEquippable on the skateboard prop.");
+                Set(prop, "AssetPath", AvatarPath);
+                if (clone != null && !AvatarEquippableRegistry.RegisterAvatarEquippable(AvatarPath, clone))
+                    throw new InvalidOperationException("Could not register the skateboard avatar prop.");
+                Set(equip, "AvatarEquippable", prop);
+            }
+            catch (Exception error)
+            {
+                // Keep the native prop on older builds. Never change the original
+                // path or destroy a registered prefab another instance can resolve.
+                if (clone != null && AvatarEquippableRegistry.GetRegisteredPrefab(AvatarPath) != clone)
+                {
+                    skin?.Dispose();
+                    Object.Destroy(clone);
+                }
+                Logger.Warning($"Afterburner avatar unavailable. {error.GetBaseException().Message}");
+            }
+        }
     }
 
     // Hide just the deck meshes on this instance. Keep the rider, colliders,
@@ -130,16 +170,20 @@ namespace Schedule2.Boards
     {
         private readonly MeshRenderer[] _old;
         private readonly GameObject _anchor;
+        private readonly bool _ride;
         internal readonly BoostArt Art;
         internal readonly Transform Root;
 
         internal BoardSkin(Transform root, bool ride)
         {
             Root = root;
+            _ride = ride;
             var visuals = ride ? GameBridge.GetNativeComponent(root.gameObject, "ScheduleOne.Skating.SkateboardVisuals") : null;
             var pivot = visuals == null ? root : GameBridge.GetMember(visuals, "Board") as Transform ?? root;
             _old = GameBridge.ComponentsInHierarchy<MeshRenderer>(root)
-                .Where(mesh => mesh.enabled && mesh.GetComponentInParent<Animator>() == root.GetComponentInParent<Animator>())
+                .Where(mesh => (ride ? !mesh.forceRenderingOff : mesh.enabled) &&
+                    (mesh.GetComponentInParent<Animator>() == root.GetComponentInParent<Animator>() ||
+                    pivot != root && mesh.transform.IsChildOf(pivot)))
                 .ToArray();
             _anchor = new GameObject("Afterburner deck");
             _anchor.layer = _old.Length > 0 ? _old[0].gameObject.layer : pivot.gameObject.layer;
@@ -148,7 +192,13 @@ namespace Schedule2.Boards
             {
                 if (!ride) FitStoredOrHeldModel();
                 Art = new BoostArt(_anchor.transform, ride);
-                foreach (var mesh in _old) mesh.enabled = false;
+                // Native visibility updates can re-enable individual deck parts
+                // after spawn. Leave those flags under the game's control.
+                foreach (var mesh in _old)
+                {
+                    if (ride) mesh.forceRenderingOff = true;
+                    else mesh.enabled = false;
+                }
             }
             catch
             {
@@ -183,7 +233,19 @@ namespace Schedule2.Boards
 
         public void Dispose()
         {
-            foreach (var mesh in _old) if (mesh != null) mesh.enabled = true;
+            foreach (var mesh in _old)
+            {
+                if (mesh == null) continue;
+                if (_ride) mesh.forceRenderingOff = false;
+                else mesh.enabled = true;
+            }
+            if (_anchor != null)
+            {
+                // Unity defers Destroy. Don't include our own geometry in a
+                // second skin if this instance is re-equipped in the same frame.
+                _anchor.SetActive(false);
+                _anchor.transform.SetParent(null, false);
+            }
             Art.Dispose();
             if (_anchor != null) Object.Destroy(_anchor);
         }

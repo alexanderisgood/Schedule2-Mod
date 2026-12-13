@@ -18,6 +18,8 @@ namespace Schedule2.Products
     {
         internal const string ProviderId = "schedule2:batch_recipe";
         private static ProductKind? _kind;
+        // Keyed by immutable recipe hashes. A native listing can survive a scene change.
+        private static readonly Dictionary<string, (float Price, float Previous)> Quotes = new(StringComparer.Ordinal);
 
         internal static void Register()
         {
@@ -86,22 +88,29 @@ namespace Schedule2.Products
             bool cut = addonId == OpioidCatalog.CuttingAgentId;
             var secondary = cut ? null : ItemManager.GetDefinition(addonId) as ProductDefinition;
             var secondaryComposition = secondary == null ? null : Composition(secondary.ID);
-            string? unpressed = PillBatches.UnpressedName(primary.Primary);
+            // Product pairs always make a finished hybrid in either slot order.
+            // Additives and plain cuts on tablets still require the Pill Press.
+            string? unpressed = secondary == null && primary.Substances.Count == 1
+                ? PillBatches.UnpressedName(primary.Primary) : null;
 
-            float value = source.MarketValue > 0 ? source.MarketValue : source.BasePrice;
+            float value = FairInput(source, primary);
+            float? inputValue = primary.Cuts > 0 ? value : null;
             BatchComposition composition;
             string[] effects;
             string name;
             var blend = BlendRecipe.For(primary, addonId, secondaryComposition);
+            if (blend == null && (cut || secondary != null)) return null;
             if (blend != null)
             {
                 composition = blend.Composition;
-                effects = blend.Properties(source.Properties.Concat(secondary?.Properties ?? Array.Empty<PropertyBase>())
-                    .Select(effect => effect.ID));
-                if (secondary != null) value = blend.Price(value, Math.Max(secondary.BasePrice, secondary.MarketValue));
-                if (cut && OpioidCatalog.TryGetBatch(primary.Primary, out var spec, out _)) value = spec.BasePrice;
-                name = cut ? $"Cut {Name(primary.Primary)} ({composition.Substances.Values.Sum():0.##%})" :
-                    blend.Name ?? $"{Name(primary.Primary)} & {Name(secondaryComposition!.Primary)} Blend";
+                var existing = source.Properties.Concat(secondary?.Properties ?? Array.Empty<PropertyBase>())
+                    .Select(effect => effect.ID);
+                effects = blend.Properties(cut ? existing : existing.OrderBy(id => id, StringComparer.Ordinal));
+                float second = secondary == null ? 0 : FairInput(secondary, secondaryComposition!);
+                inputValue = value + (cut ? OpioidEconomyRules.FillerPrice : second);
+                value = blend.Price(value, second);
+                name = cut ? FormattableString.Invariant($"Cut {BlendRecipe.SpecialName(primary) ?? Name(primary.Primary)} ({composition.Substances.Values.Sum():0.##%})") :
+                    blend.Name ?? string.Join(" & ", composition.Substances.Keys.Select(Name)) + " Blend";
             }
             else
             {
@@ -111,13 +120,17 @@ namespace Schedule2.Products
                 composition = primary;
                 effects = DispatchNative.Items(mixed).Select(effect => DispatchNative.ReadString(effect, "ID"))
                     .Where(id => id.Length != 0).ToArray();
+                // Calculate the whole effect set against its original basis. Using
+                // the last output price here charged for every property twice.
+                var band = ProductEconomy.ForBatch(composition);
                 var manager = GameBridge.GetGameType("ScheduleOne.Product.ProductManager");
                 if (manager?.GetMethod("CalculateProductValue", new[] { typeof(float), mixed.GetType() })
-                    ?.Invoke(null, new[] { (object)source.BasePrice, mixed }) is float mixedValue)
-                    value = mixedValue;
+                    ?.Invoke(null, new[] { (object)band.Base, mixed }) is float mixedValue)
+                    value = band.WithEffects(mixedValue);
                 name = $"{Name(primary.Primary)} · {ingredient.Name}";
             }
-            string template = source is CustomProductDefinition ? BatchIdentity.Template(primary.Primary) : source.ID;
+            string template = source is CustomProductDefinition || secondary != null
+                ? BatchIdentity.Template(composition.Primary) : source.ID;
             string? strain = null;
             if (cut && StrainLabels.IsPlainCut(composition))
             {
@@ -127,16 +140,24 @@ namespace Schedule2.Products
                 if (strain != null)
                 {
                     template = strain;
-                    name = $"Cut {ItemManager.GetDefinition(strain)?.Name ?? strain} ({composition.Share("weed"):0.##%})";
+                    name = FormattableString.Invariant($"Cut {ItemManager.GetDefinition(strain)?.Name ?? strain} ({composition.Share("weed"):0.##%})");
                 }
             }
             var data = new BatchDescriptor
             {
                 Composition = composition, Effects = effects, Template = template, Name = name, Strain = strain,
-                Price = Math.Clamp(value, 1f, 999f), Quality = cut
+                InputValue = inputValue, Price = ProductEconomy.Bound(composition, value), Quality = cut
                     ? (Quality)StrainLabels.OutputGrade((int)quality, strain != null, composition.Cuts) : quality
             };
             return new Recipe(blend?.Yield ?? 1, data, unpressed);
+        }
+
+        private static float FairInput(ProductDefinition source, BatchComposition composition)
+        {
+            float price = source.MarketValue > 0 ? source.MarketValue : source.BasePrice;
+            if (source is not CustomProductDefinition) return Math.Clamp(price, 1f, 999f);
+            if (ProductEconomy.For(source.ID) is { } band && composition.Cuts == 0) return band.Base;
+            return ProductEconomy.Bound(composition, price);
         }
 
         private static object? NativeMixerProperties(ProductDefinition source, ItemDefinition ingredient)
@@ -181,6 +202,7 @@ namespace Schedule2.Products
                 return false;
             var data = CoopLink.Read<BatchDescriptor>(json);
             if (data == null || data.Template is not { Length: > 0 and <= 128 } ||
+                data.InputValue is float inputs && (!float.IsFinite(inputs) || inputs is < 1 or > 1998) ||
                 data.Name is not { Length: > 0 and <= 512 } || !float.IsFinite(data.Price) ||
                 data.Price is < 1 or > 999 || !Enum.IsDefined(typeof(Quality), data.Quality) ||
                 data.Effects == null || data.Effects.Length > 32 ||
@@ -215,10 +237,10 @@ namespace Schedule2.Products
             if (EffectPlan.FromBatch(data.Composition) is { } effect)
             {
                 builder.WithEffectDurations(effect.Seconds, effect.Seconds);
-                description += $" {effect.Main.Name} — {effect.Main.Hint}";
+                description += $" {effect.Activity.Name} — {effect.Activity.Hint}";
             }
             return builder.WithName(data.Name).WithDescription(description)
-                .WithProductPrice(data.Price).WithDefaultQuality(data.Quality).WithLegalStatus(LegalStatus.Illegal)
+                .WithProductPrice(Quotes[id].Price).WithDefaultQuality(data.Quality).WithLegalStatus(LegalStatus.Illegal)
                 .WithProperties(data.Effects.Select(effect => new EffectId(effect)).ToArray())
                 .WithBaseAddictiveness((float)Math.Clamp(data.Composition.Substances.Sum(part =>
                     part.Value * HabitStrength(part.Key)), 0d, 1d))
@@ -229,20 +251,39 @@ namespace Schedule2.Products
         private static ProductMixingOutputDefinition ContinueMix(ProductMixingOutput output)
         {
             var composition = Composition(output.SourceProductId);
-            if (composition != null) Remember(output.OutputId, composition);
+            if (composition == null) return new ProductMixingOutputDefinition(output.MixName,
+                output.SourceKind, Math.Clamp(output.SourcePrice, 1f, 550f));
+            Remember(output.OutputId, composition);
+            var band = ProductEconomy.ForBatch(composition);
             return new ProductMixingOutputDefinition(output.MixName, output.SourceKind,
-                Math.Clamp(output.CalculateNativeValue(output.SourcePrice), 1f, 999f));
+                band.WithEffects(output.CalculateNativeValue(band.Base)));
         }
 
         internal static void Remember(string id, BatchDescriptor data)
         {
+            // Keep the original descriptor verbatim for save identity and S1API's
+            // digest. Migrate pre-130 prices only on the resulting definition.
+            Quotes[id] = (ProductEconomy.Restore(data.Composition, data.Price, data.InputValue.HasValue),
+                (float)Math.Round(data.Price));
+            MixingJournalApp.Remember(id, data.InputValue, data.FromPress);
             Remember(id, data.Composition);
             WeedCuts.Register(id, data);
+            if (ItemManager.GetDefinition(id) is CustomProductDefinition existing)
+                ApplyPrice(existing, data.Composition);
+        }
+
+        private static void ApplyPrice(CustomProductDefinition product, BatchComposition composition)
+        {
+            float max = ProductEconomy.ForBatch(composition).Maximum;
+            if (Quotes.TryGetValue(product.ID, out var quote))
+                NativeProductPrices.Apply(product, quote.Price, max, quote.Previous);
+            else NativeProductPrices.Apply(product, ProductEconomy.Bound(composition, product.BasePrice), max);
         }
 
         internal static void Remember(string id, BatchComposition composition)
         {
             if (MarketSaveData.Compositions is { } entries) entries[id] = composition;
+            if (BlendRecipe.SpecialName(composition) is { } signature && HybridArt.Register(id, signature)) return;
             if (OpioidCatalog.TryGetBatch(composition.Primary, out var spec, out _))
                 OpioidRegistry.RegisterPresentation(id, spec);
             else if (ProductEffect.Find(composition.Primary) == null && EffectPlan.FromBatch(composition) is { } plan)
@@ -259,8 +300,9 @@ namespace Schedule2.Products
                 if (StrainLabels.IsPlainCut(pair.Value) && !WeedCuts.Labels.Hidden(pair.Key) &&
                     BatchJoin.Descriptor(pair.Key) is { } json && CoopLink.Read<BatchDescriptor>(json) is { } data)
                     WeedCuts.Register(pair.Key, data);
-                if (ItemManager.GetDefinition(pair.Key) is CustomProductDefinition product &&
-                    OpioidCatalog.TryGetBatch(pair.Value.Primary, out var opioid, out _))
+                if (ItemManager.GetDefinition(pair.Key) is not CustomProductDefinition product) continue;
+                ApplyPrice(product, pair.Value);
+                if (OpioidCatalog.TryGetBatch(pair.Value.Primary, out var opioid, out _))
                     OpioidEquipPresentation.ConfigurePrefab(product, opioid.Tier);
             }
         }
@@ -290,6 +332,10 @@ namespace Schedule2.Products
             // Older saved recipes hash their complete JSON, including field order.
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string? Strain { get; set; }
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public float? InputValue { get; set; }
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public bool FromPress { get; set; }
         }
 
         private sealed class SaveProvider : ICustomProductSaveProvider

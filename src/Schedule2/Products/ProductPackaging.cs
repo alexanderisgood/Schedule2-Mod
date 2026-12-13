@@ -137,6 +137,13 @@ namespace Schedule2.Products
                 new(new Vector3(x, y, 0), new Vector3(0, angle, 0), Vector3.one * RockScale);
         }
 
+        internal static void RegisterHybrid(string id, ProductPackagingContentProfile bag,
+            ProductPackagingContentProfile jar, ProductPackagingContentProfile brick)
+        {
+            LabInputs.Add(id);
+            Register(id, bag, jar, brick);
+        }
+
         internal static void RegisterWeed(string id, string sourceId)
         {
             Strains[id] = sourceId;
@@ -162,7 +169,7 @@ namespace Schedule2.Products
 
         // A cloned native mesh has no family-specific setter to colour it. Keep the
         // change local to this renderer so stock items and shared materials stay intact.
-        private static void Tint(GameObject clone, Color colour)
+        internal static void Tint(GameObject clone, Color colour)
         {
             var block = new MaterialPropertyBlock();
             foreach (var renderer in GameBridge.ComponentsInHierarchy<Renderer>(clone.transform))

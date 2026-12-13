@@ -2,26 +2,31 @@ using System;
 
 namespace Schedule2.Core.Boards
 {
-    public enum JetMode { Coasting, Forward, Tilting, Lifting }
+    public enum JetMode { Coasting, Forward, Tilting, Lifting, Dismounted }
 
     // Button edges are sampled on render frames. The jump impulse is consumed
     // exactly once on a physics frame, even when several updates occur between them.
     public sealed class BoostDrive
     {
         public const float Cruise = 48f / 3.6f, Limit = 82f / 3.6f;
-        public const float Burn = 1.15f, Hold = .35f, LiftTime = .42f, Recharge = 3f;
+        public const float Burn = .6f, Cooldown = 1f, Recharge = Burn + Cooldown;
+        public const float Hold = .35f, LiftTime = .42f, JumpRecharge = 3f;
         public const float LaunchSpeed = 16f, LandingSpeed = 7f;
-        private float _forwardUntil, _liftUntil, _readyAt;
+        private float _forwardUntil, _liftUntil, _readyAt, _jumpReadyAt;
         private float? _pressedAt;
-        private bool _pending, _leftGround;
+        private bool _pending, _leftGround, _repeat;
 
         public bool Airborne { get; private set; }
         public JetMode Mode { get; private set; }
         public float Tilt { get; private set; }
-        public float Charge(float now) => Math.Clamp(1f - (_readyAt - now) / Recharge, 0f, 1f);
+        // The rails show the last engine action. Its other function can be
+        // ready independently, e.g. a jump in the gap between two bursts.
+        public bool JumpGauge { get; private set; }
+        public float Charge(float now) => Math.Clamp(1f - (JumpGauge
+            ? (_jumpReadyAt - now) / JumpRecharge : (_readyAt - now) / Recharge), 0f, 1f);
 
         public void Step(float now, bool enabled, bool grounded, bool shiftDown, bool spaceDown,
-            bool spaceHeld, bool brake)
+            bool spaceHeld, bool brake, bool shiftHeld = false)
         {
             if (Airborne)
             {
@@ -34,23 +39,30 @@ namespace Schedule2.Core.Boards
                 return;
             }
 
+            // Start a repeat only on a real press. A held key crossing a menu,
+            // brake or dismount must not start the next burst by itself.
+            if (!shiftHeld || brake) _repeat = false;
             if (brake) _forwardUntil = 0;
-            if (shiftDown && !brake && grounded && now >= _readyAt)
+            if (shiftDown && !brake && grounded && !Airborne) _repeat = true;
+            // A running burst can be redirected. A new charge must start on
+            // the ground, but the stock jump may have left it by the time we fire.
+            if (spaceDown && grounded && !Airborne && now >= _jumpReadyAt)
+                _pressedAt = now;
+            if (!spaceHeld) _pressedAt = null;
+            if (_repeat && grounded && !Airborne && !_pressedAt.HasValue &&
+                now >= _readyAt && now >= _liftUntil)
             {
                 _forwardUntil = now + Burn;
                 _readyAt = now + Recharge;
+                JumpGauge = false;
             }
-            // A running burst can be redirected. A new charge must start on
-            // the ground, but the stock jump may have left it by the time we fire.
-            if (spaceDown && grounded && !Airborne && (now >= _readyAt || now < _forwardUntil))
-                _pressedAt = now;
-            if (!spaceHeld) _pressedAt = null;
             if (_pressedAt is float start && now >= start + Hold)
             {
                 _pressedAt = null;
                 _forwardUntil = 0;
                 _liftUntil = now + LiftTime;
-                _readyAt = now + Recharge;
+                _jumpReadyAt = now + JumpRecharge;
+                JumpGauge = true;
                 _pending = true;
                 _leftGround = !grounded;
                 Airborne = true;
@@ -71,6 +83,7 @@ namespace Schedule2.Core.Boards
         // Retain the recharge deadline across dismounts and menu transitions.
         public void Cancel()
         {
+            _repeat = false;
             _pending = false;
             _pressedAt = null;
             _forwardUntil = _liftUntil = Tilt = 0;

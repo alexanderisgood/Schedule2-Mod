@@ -15,6 +15,7 @@ namespace Schedule2.Products
         private readonly EffectLook _look;
         private readonly EffectArt _art;
         private readonly EffectAudio _audio;
+        private readonly HybridShow? _hybrid;
         // Each session gets fresh placements without advancing the game's random stream.
         private readonly System.Random _random;
         private readonly Transform _player;
@@ -38,6 +39,7 @@ namespace Schedule2.Products
             _plan = plan;
             _player = player;
             _look = EffectLook.For(plan.Activity.Kind);
+            if (plan.IsHybrid) _hybrid = new HybridShow(_random);
             Response = new OpioidResponse(plan.Activity.Kind, _random);
             _art = art;
             _audio = new EffectAudio(root);
@@ -48,6 +50,7 @@ namespace Schedule2.Products
         internal void Suspend()
         {
             _moon.Cancel();
+            _hybrid?.Suspend();
             _rest.ResetMovement();
             Response.Reset();
             _walkTime = _settle = EdgePulse = 0;
@@ -115,8 +118,11 @@ namespace Schedule2.Products
                 Opioid(standing);
                 return;
             }
-            _art.Begin(_eye, _forward, level);
-            switch (_plan.Activity.Kind)
+            // A quarter-share lead should still have readable sprites. Keep the
+            // original fade envelope, timer, sound level and low screen tint.
+            _art.Begin(_eye, _forward, _hybrid == null ? level : level / Mathf.Sqrt(_plan.Strength));
+            if (_hybrid != null) DrawHybrid(_hybrid);
+            else switch (_plan.Activity.Kind)
             {
                 case EffectKind.Bubbles: SodaPop(); break;
                 case EffectKind.MoonBoots: MoonBoots(dt); break;

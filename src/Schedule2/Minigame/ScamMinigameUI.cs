@@ -64,13 +64,19 @@ namespace Schedule2.Minigame
             string? blocked = ClinicModule.CheckVisit();
             if (!ShowPage("Reception", blocked)) return;
             if (blocked != null) return;
-            int filled = ClinicModule.State.DailyScripts(ClinicModule.Now);
-            Summary("Choose an appointment", $"{filled} / {OpioidEconomyRules.MaxClinicScriptsPerDay} filled today");
+            var state = ClinicModule.State;
+            int now = ClinicModule.Now;
+            var today = state.CodeineToday(now);
+            Summary($"Your Codeine · Vance trust {state.VanceTrust}%", $"{today.Remaining} / {today.Limit} left today");
             foreach (OpioidDefinitionSpec spec in OpioidCatalog.All.Where(spec => spec.IsClinicScammable))
             {
+                if (spec.Tier == OpioidTier.Percs)
+                    Summary("Percs & Morphine · Shared", $"{state.DailyScripts(now)} / {OpioidEconomyRules.MaxClinicScriptsPerDay} filled today");
                 string? gate = ClinicModule.CheckTier(spec.Tier);
                 int fee = OpioidEconomyRules.ClinicFee(spec.Tier);
-                Offer(spec.DisplayName, gate ?? "Choose a cover story", OpioidRegistry.GetProductDefinition(spec.Tier)?.Icon,
+                string detail = spec.Tier == OpioidTier.Codeine && today.NextTrust is int trust
+                    ? $"Unlock {today.NextLimit} per day at {trust}% Vance trust." : "Choose a cover story";
+                Offer(spec.DisplayName, gate ?? detail, OpioidRegistry.GetProductDefinition(spec.Tier)?.Icon,
                     $"Visit  ${fee}", () => OpenCover(spec.Tier), available: gate == null);
             }
             if (ClinicModule.State.ScriptsToClaim.Count > 0)
@@ -310,6 +316,17 @@ namespace Schedule2.Minigame
             int fee = OpioidEconomyRules.ClinicFee(tier);
             if (!ShowPage("Pick a cover story", back: OpenIntake)) return;
             Summary(OpioidCatalog.GetSpec(tier).DisplayName, $"${fee} visit");
+            if (tier == OpioidTier.Codeine)
+            {
+                var state = ClinicModule.State;
+                var today = state.CodeineToday(ClinicModule.Now);
+                var offer = today.Offer;
+                string Gain(int amount) => state.VanceTrust >= 100 ? "" : $" (+{Math.Min(amount, 100 - state.VanceTrust)} trust)";
+                string amounts = $"Signed {offer.StandardYield}{Gain(ClinicMemory.SignedTrustGain)}";
+                if (offer.BumpedYield > offer.StandardYield)
+                    amounts += $" · Altered {offer.BumpedYield}{Gain(ClinicMemory.AlteredTrustGain)}";
+                TextBlock($"{amounts}\nYour daily limit is {today.Limit} bottles. Vance trust is shared.", 15, ClinicUI.Green);
+            }
             TextBlock("Choosing a story starts the visit. Vance keeps the fee even if he refuses to sign.", 16, ClinicUI.SecondaryPrint);
             var stories = AilmentDatabase.All;
             for (int i = 0; i < stories.Count; i += 2)
@@ -417,9 +434,12 @@ namespace Schedule2.Minigame
                     break;
                 case ScamPhase.ScriptPad:
                     Summary(OpioidCatalog.GetSpec(session.Tier).DisplayName, "Signed");
-                    TextBlock("Take the prescription or change the quantity before Vance checks the pad.", 17);
-                    var yield = OpioidCatalog.GetSpec(session.Tier).ClinicYield;
+                    var yield = ClinicModule.State.Offer(session.Tier, ClinicModule.Now);
+                    bool canAlter = yield.BumpedYield > yield.StandardYield;
+                    TextBlock(canAlter ? "Take the prescription or change the quantity before Vance checks the pad."
+                        : "This fills the rest of your Codeine allowance for today.", 17);
                     ActionButton($"Take signed script   ·   {yield.StandardYield} {(yield.StandardYield == 1 ? "unit" : "units")}", session.TakeStandard);
+                    if (!canAlter) break;
                     ActionButton($"Alter the script   ·   {yield.BumpedYield} units", session.StartForgery, secondary: true);
                     TextBlock("Caught altering it? The clinic bans you for 48 hours and calls the police.", 14, ClinicUI.Red);
                     break;

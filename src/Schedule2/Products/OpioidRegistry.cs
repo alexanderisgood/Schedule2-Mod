@@ -15,6 +15,7 @@ using S1API.Shops;
 using Schedule2.Assets;
 using Schedule2.Core.Clinic;
 using Schedule2.Core.Opioids;
+using Schedule2.Core.Market;
 using Schedule2.Core.Effects;
 using UnityEngine;
 
@@ -305,14 +306,17 @@ namespace Schedule2.Products
                 if (mix.ProductKind.Id != OpioidCatalog.ProductKindId) continue;
                 if (OpioidCatalog.TryGetBatch(mix.ID, out var spec, out int cuts))
                 {
-                    GameBridge.SetMarketValue(mix, OpioidEconomyRules.CutMarketValue(spec.Tier, cuts));
+                    var band = ProductEconomy.For(spec.ProductId)!.Value;
+                    NativeProductPrices.Apply(mix, OpioidEconomyRules.CutMarketValue(spec.Tier, cuts),
+                        ProductEconomy.CutValue(spec.MaxPrice, cuts), band.Previous);
                     OpioidEquipPresentation.ConfigurePrefab(mix, spec.Tier);
                     continue;
                 }
                 if (!OpioidCatalog.TryGetProduct(mix.ID, mix.Name, out spec, out cuts)) continue;
                 RegisterPresentation(mix.ID, spec);
                 OpioidEquipPresentation.ConfigurePrefab(mix, spec.Tier);
-                GameBridge.SetMarketValue(mix, cuts > 0 ? spec.BasePrice : mix.BasePrice);
+                NativeProductPrices.Apply(mix, cuts > 0 ? OpioidEconomyRules.CutMarketValue(spec.Tier, cuts) :
+                    Math.Clamp(mix.BasePrice, 1f, spec.MaxPrice), ProductEconomy.CutValue(spec.MaxPrice, cuts));
             }
         }
 
@@ -604,7 +608,9 @@ namespace Schedule2.Products
                     .WithRepresentationsFrom(GetRepresentationTemplate())
                     .WithName(string.IsNullOrWhiteSpace(descriptor.ProductName) ? fallbackSpec.DisplayName : descriptor.ProductName)
                     .WithDescription(string.IsNullOrWhiteSpace(descriptor.Description) ? fallbackSpec.Description : descriptor.Description)
-                    .WithProductPrice(cuts == 0 && descriptor.InitialPrice > 0f ? descriptor.InitialPrice : fallbackSpec.BasePrice)
+                    .WithProductPrice(cuts == 0 && descriptor.InitialPrice > 0f
+                        ? Math.Min(descriptor.InitialPrice, fallbackSpec.MaxPrice)
+                        : OpioidEconomyRules.CutMarketValue(fallbackTier, cuts))
                     .WithProperties(GetPropertiesForTier(fallbackTier, cuts > 0))
                     .WithLegalStatus(LegalStatus.Illegal)
                     .WithBaseAddictiveness(fallbackSpec.BaseAddictiveness)

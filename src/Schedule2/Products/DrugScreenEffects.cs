@@ -38,6 +38,7 @@ namespace Schedule2.Products
         {
             if (EffectPlan.FromBatch(batch) is { } plan)
                 Play(productId, plan, OpioidCatalog.TryGetBatch(batch.Primary, out _, out _) ? batch.Cuts : 0, guestFallback);
+            else if (_plan.IsHybrid) Reset();
         }
 
         internal static void Play(string productId, EffectPlan plan, int cuts = 0, bool guestFallback = false)
@@ -76,6 +77,11 @@ namespace Schedule2.Products
             if (string.Equals(productId, _product, StringComparison.OrdinalIgnoreCase)) Reset();
         }
 
+        internal static void ClearOtherHybrid(string productId)
+        {
+            if (_plan.IsHybrid && !string.Equals(productId, _product, StringComparison.OrdinalIgnoreCase)) Reset();
+        }
+
         internal static void Reset()
         {
             RestoreCamera();
@@ -94,6 +100,7 @@ namespace Schedule2.Products
             _stage = null;
             _overlay = null;
             _art = null;
+            _plan = default;
         }
 
         internal static void LateUpdate()
@@ -136,7 +143,7 @@ namespace Schedule2.Products
                 bool controlled = _controller != null && _controller.enabled && _controller.gameObject.activeInHierarchy;
                 if (controlled) feet.y = _controller!.bounds.min.y;
                 bool grounded = controlled ? _controller!.isGrounded : kind == EffectKind.ShadowTag;
-                bool jump = (kind == EffectKind.DanceFloor || kind == EffectKind.Hearts ||
+                bool jump = (_plan.IsHybrid || kind == EffectKind.DanceFloor || kind == EffectKind.Hearts ||
                             (kind == EffectKind.MoonBoots && controlled)) && Controls.GetButtonDown(ButtonCode.Jump);
                 int missing = kind == EffectKind.Relief ? Mathf.FloorToInt(player.MaxHealth - player.CurrentHealth) : 0;
                 if (kind == EffectKind.Hearts && _age >= _lookupAt)

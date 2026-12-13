@@ -22,6 +22,7 @@ namespace Schedule2.Clinic
         private Text? _open;
         private Text? _address;
         private Text? _quota;
+        private Text? _shared;
         private Text? _trust;
         private Text? _heat;
         private Text? _pickup;
@@ -62,9 +63,9 @@ namespace Schedule2.Clinic
                 _hours = Label(hours, "", 24, ClinicUI.Print, .58f, 0, .945f, 1, right: true);
                 Box("Rule", hours, ClinicUI.Rule, 0, 0, 1, .025f);
 
-                Label(panel, "Appointments", 27, ClinicUI.Print, .055f, .618f, .55f, .696f, bold: true);
+                Label(panel, "Your Codeine", 27, ClinicUI.Print, .055f, .618f, .55f, .696f, bold: true);
                 _quota = Label(panel, "", 21, ClinicUI.SecondaryPrint, .55f, .618f, .945f, .696f, right: true);
-                var list = Box("Prescription list", panel, ClinicUI.Sheet, .04f, .34f, .96f, .618f);
+                var list = Box("Prescription list", panel, ClinicUI.Sheet, .04f, .395f, .96f, .618f);
                 ClinicUI.Round(list.GetComponent<Image>());
                 for (int i = 0; i < Prescriptions.Length; i++)
                 {
@@ -80,8 +81,10 @@ namespace Schedule2.Clinic
                     _availability[i] = Label(row, "—", 21, ClinicUI.SecondaryPrint, .65f, .045f, .96f, .955f, right: true);
                 }
 
-                _trust = Label(panel, "", 21, ClinicUI.SecondaryPrint, .055f, .272f, .5f, .34f, bold: true);
-                _heat = Label(panel, "", 21, ClinicUI.SecondaryPrint, .51f, .272f, .945f, .34f, bold: true, right: true);
+                Label(panel, "Percs & Morphine", 21, ClinicUI.Print, .055f, .337f, .53f, .395f, bold: true);
+                _shared = Label(panel, "", 21, ClinicUI.SecondaryPrint, .53f, .337f, .945f, .395f, right: true);
+                _trust = Label(panel, "", 21, ClinicUI.SecondaryPrint, .055f, .272f, .5f, .337f, bold: true);
+                _heat = Label(panel, "", 21, ClinicUI.SecondaryPrint, .51f, .272f, .945f, .337f, bold: true, right: true);
                 var note = Box("Pickup note", panel, ClinicUI.Mint, .04f, .13f, .96f, .269f);
                 ClinicUI.Round(note.GetComponent<Image>());
                 _pickup = Label(note, "Checking appointment status…", 23, ClinicUI.Print, .045f, .06f, .955f, .94f);
@@ -113,7 +116,7 @@ namespace Schedule2.Clinic
 
         private void RefreshStatus()
         {
-            if (_address == null || _hours == null || _open == null || _quota == null || _pickup == null ||
+            if (_address == null || _hours == null || _open == null || _quota == null || _shared == null || _pickup == null ||
                 _trust == null || _heat == null || _mapButton == null || _mapLabel == null) return;
 
             _address.text = ClinicLocation.Address;
@@ -146,7 +149,7 @@ namespace Schedule2.Clinic
             if (!ClinicModule.Synced)
             {
                 _quota.text = "Syncing";
-                _heat.text = _trust.text = "";
+                _shared.text = _heat.text = _trust.text = "";
                 foreach (Text label in _availability) label.text = "—";
                 _pickup.text = "Waiting for clinic records from the host.";
                 return;
@@ -157,7 +160,9 @@ namespace Schedule2.Clinic
             int rank = ClinicModule.Rank;
             int filled = state.DailyScripts(now);
             int limit = OpioidEconomyRules.MaxClinicScriptsPerDay;
-            _quota.text = $"{filled}/{limit} filled today";
+            var today = state.CodeineToday(now);
+            _quota.text = $"{today.Remaining}/{today.Limit} left today";
+            _shared.text = $"Shared · {filled}/{limit} used";
             _trust.text = $"Vance trust  {state.VanceTrust}%";
             _heat.text = $"Audit heat  {state.AuditHeat}%";
             _heat.color = state.AuditHeat >= OpioidEconomyRules.AuditHeatThreshold ? ClinicUI.Red : ClinicUI.SecondaryPrint;
@@ -181,7 +186,7 @@ namespace Schedule2.Clinic
                     _ when state.DealerTrust < spec.RequiredDealerTrust => $"Dealer {spec.RequiredDealerTrust}%",
                     _ when state.ScamCount < spec.RequiredCompletedScams => spec.RequiredCompletedScams == 1
                         ? "1 prior visit" : $"{spec.RequiredCompletedScams} prior visits",
-                    _ when filled >= limit => "Daily limit",
+                    _ when (spec.Tier == OpioidTier.Codeine ? today.Remaining == 0 : filled >= limit) => "Daily limit",
                     _ => $"In {ClinicMemory.FormatRemaining(wait)}"
                 };
                 tile.fontStyle = hasPickup || blocked == null ? FontStyle.Bold : FontStyle.Normal;
@@ -192,6 +197,7 @@ namespace Schedule2.Clinic
                 ? $"Access suspended for {ClinicMemory.FormatRemaining(state.BanUntil - now)}."
                 : state.PendingDrop.HasValue ? VanceSupply.OrderStatus()
                 : anyPickup ? "Collect your prescription at reception."
+                : today.NextTrust is int trust ? $"At {trust}% Vance trust each player can get {today.NextLimit} Codeine bottles per day."
                 : open ? "Check in here or at reception once you reach Vance Walk-In." : "Come back during walk-in hours.";
         }
 

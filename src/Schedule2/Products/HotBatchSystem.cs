@@ -6,6 +6,7 @@ using S1API.Products;
 using Schedule2.Clinic;
 using Schedule2.Config;
 using Schedule2.Core.Opioids;
+using Schedule2.Core.Market;
 
 namespace Schedule2.Products
 {
@@ -46,14 +47,16 @@ namespace Schedule2.Products
         {
             string? name = S1API.Items.ItemManager.GetDefinition(output.SourceProductId)?.Name;
             if (!OpioidCatalog.TryGetProduct(output.SourceProductId, name, out var spec, out int cuts))
-                return new ProductMixingOutputDefinition(output.MixName, OpioidProductKind.Kind, output.CalculateNativeValue(output.SourcePrice));
+                return new ProductMixingOutputDefinition(output.MixName, OpioidProductKind.Kind, Math.Clamp(output.SourcePrice, 1f, 550f));
 
             OpioidRegistry.RegisterPresentation(output.OutputId, spec);
             HotBatchCalculator.ComputeMixFactors(output.Properties.Select(effect => effect.Id), out float purity, out float safety);
             HotBatchResult batch = HotBatchCalculator.Evaluate(spec.Tier, purity, safety);
-            float price = cuts > 0 ? OpioidEconomyRules.CutMarketValue(spec.Tier, cuts) : spec.Tier >= OpioidTier.Heroin
-                ? spec.BasePrice * batch.PriceMultiplier
-                : output.CalculateNativeValue(spec.BasePrice);
+            var band = ProductEconomy.For(spec.ProductId)!.Value;
+            float price = band.WithEffects(output.CalculateNativeValue(band.Base));
+            if (spec.Tier >= OpioidTier.Heroin)
+                price = Math.Clamp(MathF.Round(price * batch.PriceMultiplier), 1f, band.Maximum);
+            if (cuts > 0) price = OpioidEconomyRules.CutMarketValue(spec.Tier, cuts);
             string title = cuts > 0
                 ? $"Cut {spec.DisplayName} · {cuts}× cut · {output.MixName}"
                 : spec.DisplayName + " · " + output.MixName;

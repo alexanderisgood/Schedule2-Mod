@@ -103,13 +103,17 @@ namespace Schedule2.Clinic
             return session;
         }
 
-        internal static string Complete(ScamSession session, Player? guest = null)
+        internal static string Complete(ScamSession session) => GameBridge.IsHost
+            ? Complete(session, null, null, out _) : ClinicCoop.Finish(session);
+
+        internal static string Complete(ScamSession session, Player? guest, string? patientId, out int issued)
         {
-            if (!GameBridge.IsHost) return ClinicCoop.Finish(session);
-            if (!Ready || session.Outcome is not { } outcome)
+            issued = 0;
+            if (!GameBridge.IsHost || !Ready || session.Outcome is not { } outcome || (guest == null) != (patientId == null))
                 return "The appointment ended.";
             OpioidTier tier = session.Tier;
-            State.Record(tier, Now, session.Story.Id, session.Outfit, session.Suspicion, outcome, ModConfig.PoliceHeatMultiplier);
+            issued = State.Record(tier, Now, session.Story.Id, session.Outfit, session.Suspicion, outcome,
+                ModConfig.PoliceHeatMultiplier, patientId);
             UpdateProgression();
             if (outcome == ClinicOutcome.ForgeryCaught)
             {
@@ -129,34 +133,32 @@ namespace Schedule2.Clinic
             if (outcome == ClinicOutcome.WalkedOut)
                 return "You left before Vance signed a script.";
 
+            if (issued == 0) return "Vance couldn't issue that amount. Check your allowance at reception.";
             if (State.AuditHeat >= OpioidEconomyRules.AuditHeatThreshold)
                 LawController.ChangeIntensity(0.2f * ModConfig.PoliceHeatMultiplier);
-            int yield = OpioidEconomyRules.GetClinicYield(tier, outcome == ClinicOutcome.Bumped);
-            if (guest != null)
-            {
-                ClinicCoop.Credit(guest, tier, yield);
-                return DrVanceDialogue.Finish;
-            }
-            State.ScriptsToClaim.TryGetValue(tier, out int owed);
-            State.ScriptsToClaim[tier] = owed + yield;
-            return $"{DrVanceDialogue.Finish}\n{ClaimScript(tier)}";
+            return guest != null ? DrVanceDialogue.Finish : $"{DrVanceDialogue.Finish}\n{ClaimScript(tier, issued)}";
         }
 
-        internal static string ClaimScript(OpioidTier tier)
+        internal static string ClaimScript(OpioidTier tier, int requested = ClinicMemory.ReceptionPickup)
         {
             if (!GameBridge.IsHost) return ClinicCoop.Claim(tier);
             if (CheckAccess() is { } blocked) return blocked;
             if (State.PickupQuantity(tier) == 0) return "Nothing left to collect.";
-            int given = State.ClaimScript(tier, GiveProduct);
+            int given = State.ClaimScript(tier, GiveProduct, requested);
             if (given == 0) return "Your prescription is still at reception. Check your inventory space and try again.";
-            string receipt = Receipt(tier, given);
-            return State.ScriptsToClaim.TryGetValue(tier, out int remaining)
-                ? $"{receipt} {remaining} more at reception." : receipt;
+            State.ScriptsToClaim.TryGetValue(tier, out int remaining);
+            return Receipt(tier, given, remaining);
         }
 
-        internal static string Receipt(OpioidTier tier, int count) =>
-            $"Received {count} × {OpioidCatalog.GetSpec(tier).DisplayName}." +
-            (tier == OpioidTier.Codeine ? " Packed for sale. List it under Products → Opioids for orders." : "");
+        internal static string Receipt(OpioidTier tier, int count, int waiting)
+        {
+            string message = $"Received {count} × {OpioidCatalog.GetSpec(tier).DisplayName}.";
+            if (waiting > 0) message += $" {waiting} more at reception.";
+            if (tier != OpioidTier.Codeine) return message;
+            var today = State.CodeineToday(Now);
+            return message + " Packed for sale. List it under Products → Opioids for orders." +
+                $"\nYour Codeine allowance today · {today.Remaining} of {today.Limit} left.";
+        }
 
         internal static bool GiveProduct(OpioidTier tier, int count) =>
             GameBridge.IsHost && OpioidRegistry.TryGivePrescription(tier, count);

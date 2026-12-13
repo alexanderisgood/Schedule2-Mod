@@ -42,7 +42,8 @@ namespace Schedule2.Products
         // recipe, output quantity, completion time or inventory item from a client.
         private static string Inputs(Plan plan) => BatchTransfer.DescriptorId("", JsonConvert.SerializeObject(
             new object?[] { plan.Source.ID, Quantity(plan.ProductSlot), GameBridge.GetMember(plan.Ingredient, "ID"),
-                Quantity(plan.MixerSlot), plan.InputUnits, GameBridge.GetMember(plan.Product, "Quality")?.ToString() }));
+                Quantity(plan.MixerSlot), plan.InputUnits, GameBridge.GetMember(plan.Product, "Quality")?.ToString(),
+                GameBridge.GetMember(plan.Ingredient, "Quality")?.ToString() }));
 
         private static bool Pending(object station) => _pending != null && StationId(station) == _pending.Station;
         private static string StationError(object station) =>

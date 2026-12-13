@@ -1,4 +1,5 @@
 using System;
+using Schedule2.Core.Market;
 
 namespace Schedule2.Core.Opioids
 {
@@ -8,6 +9,7 @@ namespace Schedule2.Core.Opioids
     /// </summary>
     public static class OpioidEconomyRules
     {
+        // Shared Percs and Morphine scripts. Codeine has a separate daily bottle limit per patient.
         public const int MaxClinicScriptsPerDay = 2;
         public const int AuditHeatMax = 100;
         public const int AuditHeatThreshold = 60;
@@ -39,8 +41,8 @@ namespace Schedule2.Core.Opioids
             return percent >= .01 ? $"{percent:0.##}%" : "<0.01%";
         }
 
-        // The buyer sees the same fair price until they inspect the handoff.
-        public static float CutMarketValue(OpioidTier tier, int cuts = 1) => OpioidCatalog.GetSpec(tier).BasePrice;
+        public static float CutMarketValue(OpioidTier tier, int cuts = 1) =>
+            ProductEconomy.CutValue(OpioidCatalog.GetSpec(tier).BasePrice, cuts);
 
         public static double CutDetectionChance(int cuts) => cuts switch
         {

@@ -3,136 +3,252 @@ using System.Collections.Generic;
 using S1API.Entities;
 using S1API.Logging;
 using Schedule2.Core.Boards;
+using Schedule2.Logistics;
 using UnityEngine;
 
 namespace Schedule2.Boards
 {
-    // FishNet already owns board motion. Only send the cosmetic state for a
-    // specific spawned skateboard, with periodic refreshes for late joiners.
+    // FishNet owns the skateboard and all motion. These snapshots only drive
+    // an instance-local skin on the matching remote player's spawned board.
     internal static class BoardSync
     {
-        private sealed class Signal
-        {
-            public int Board = -1;
-            public JetMode Mode;
-            public float Fuel;
-        }
-
         private sealed class Replica
         {
-            internal readonly Player Rider;
-            internal readonly BoardSkin Skin;
-            internal JetMode Mode;
-            internal float Changed, Seen, Fuel;
-            internal Replica(Player player, Component board)
+            internal readonly int? Peer;
+            internal BoardSignal Signal;
+            internal Player? Rider;
+            internal Component? Board;
+            internal BoardSkin? Skin;
+            internal bool Linked, Relay;
+            internal float Changed, Seen, CheckAt;
+
+            internal Replica(int? peer, BoardSignal signal, Player? sender)
             {
-                Rider = player;
-                Skin = new BoardSkin(board.transform, true);
+                Peer = peer;
+                Signal = signal;
+                Rider = sender;
+                Changed = Time.unscaledTime;
             }
         }
 
         private static readonly Log Logger = new("Schedule2.Afterburner");
         private static readonly List<Replica> Peers = new();
         private static float _next;
-        private static JetMode? _last;
+        private static BoardSignal? _last;
+        private static int _players;
         private static bool _warned;
 
-        private static int Id(Component board)
+        private static int Id(object native)
         {
-            var network = GameBridge.GetMember(board, "NetworkObject") ?? board;
+            var network = GameBridge.GetMember(native, "NetworkObject") ?? native;
+            if (GameBridge.GetMember(network, "IsSpawned") is false) return -1;
             return GameBridge.GetMember(network, "ObjectId") switch
             {
                 int id => id,
                 ushort id when id != ushort.MaxValue => id,
+                short id => id,
+                uint id when id <= int.MaxValue => (int)id,
                 _ => -1
             };
         }
 
-        internal static void Publish(Component board, BoostDrive drive)
+        private static int RiderId(Player player) =>
+            GameBridge.GetMember(player, "S1Player") is { } native ? Id(native) : -1;
+
+        private static void Send(BoardSignal signal)
         {
-            if (Player.All.Count < 2 || _last == drive.Mode && Time.unscaledTime < _next) return;
-            int id = Id(board);
-            if (id < 0) return;
-            _last = drive.Mode;
-            _next = Time.unscaledTime + (drive.Mode == JetMode.Coasting ? 1f : .2f);
-            var signal = new Signal { Board = id, Mode = drive.Mode, Fuel = drive.Charge(Time.time) };
             if (GameBridge.IsHost) CoopLink.Broadcast('K', signal);
             else CoopLink.Send(null, 'K', signal);
+        }
+
+        internal static void Publish(Player player, Component board, BoostDrive drive)
+        {
+            int players = Player.All.Count;
+            if (players < 2 || _players == players && _last?.Mode == drive.Mode && Time.unscaledTime < _next) return;
+            int id = Id(board), rider = RiderId(player);
+            if (id < 0 || rider < 0) return;
+            _players = players;
+            _next = Time.unscaledTime + (drive.Mode == JetMode.Coasting ? .75f : .15f);
+            _last = BoardSignal.Capture(id, rider, drive, Time.time);
+            Send(_last);
         }
 
         internal static void Receive(int? peer, string body)
         {
             if (body.Length > 96 || GameBridge.IsHost != peer.HasValue ||
-                CoopLink.Read<Signal>(body) is not { } signal || signal.Board < 0 ||
-                (uint)signal.Mode > (uint)JetMode.Lifting || !(signal.Fuel >= 0 && signal.Fuel <= 1)) return;
+                CoopLink.Read<BoardSignal>(body) is not { } signal || !signal.Valid()) return;
 
-            // The sender never gets to select another rider. Guests only accept
-            // host relays and never replace their own local board visuals.
-            Player? sender = peer.HasValue ? CoopLink.PlayerFor(peer.Value) : null;
-            if (peer.HasValue && sender == null) return;
-            foreach (Player rider in Player.All)
+            Player? sender = null;
+            if (peer is int client)
             {
-                if (rider == null || rider.IsLocal || peer.HasValue && rider != sender) continue;
-                Component? board = BoostBoard.Active(rider);
-                if (board == null || Id(board) != signal.Board) continue;
-                if (GameBridge.GetMember(board, "Equippable") is Component equip && equip != null &&
-                    GameBridge.GetMember(equip, "itemInstance") is { } item &&
-                    GameBridge.GetMember(item, "ID") is string equipped && equipped != BoardCatalog.Id) return;
+                // Authenticate before queuing. A guest can't select a different
+                // rider, even if it happens to know that board's network ID.
+                sender = CoopLink.PlayerFor(client);
+                if (sender == null || sender.IsLocal) return;
+                int rider = RiderId(sender);
+                if (rider < 0 || !signal.MatchesRider(rider)) return;
+                signal.Rider = rider;
+            }
+            else if (signal.Rider >= 0 && Player.Local is { } local && RiderId(local) == signal.Rider) return;
 
-                var replica = Peers.Find(p => p.Skin.Root == board.transform);
-                if (replica == null)
-                {
-                    replica = new Replica(rider, board);
-                    Peers.Add(replica);
-                }
-                else if (replica.Rider != rider ||
-                    replica.Mode == signal.Mode && Time.unscaledTime - replica.Seen < .1f) return;
-                if (replica.Mode != signal.Mode) replica.Changed = Time.time;
-                replica.Mode = signal.Mode;
-                replica.Seen = Time.unscaledTime;
-                replica.Fuel = signal.Fuel;
-                if (peer.HasValue) CoopLink.Broadcast('K', signal);
+            int index = Peers.FindIndex(p => p.Peer == peer && (peer.HasValue ||
+                (signal.Rider >= 0 ? p.Signal.Rider == signal.Rider : p.Signal.Board == signal.Board)));
+            Replica? replica = index < 0 ? null : Peers[index];
+            if (signal.Mode == JetMode.Dismounted)
+            {
+                if (replica != null && replica.Signal.Board == signal.Board &&
+                    replica.Signal.Rider == signal.Rider) Remove(index);
                 return;
             }
+            if (replica != null && (replica.Signal.Board != signal.Board || peer.HasValue && replica.Rider != sender))
+            {
+                Remove(index);
+                replica = null;
+            }
+            float now = Time.unscaledTime;
+            if (replica == null)
+            {
+                if (Peers.Count >= 32) return;
+                replica = new Replica(peer, signal, sender);
+                Peers.Add(replica);
+            }
+            else if (replica.Signal.Mode != signal.Mode) replica.Changed = now;
+            else if (now - replica.Seen < .08f) return;
+            replica.Signal = signal;
+            replica.Seen = now;
+            replica.Relay = peer.HasValue;
+        }
+
+        // The owner's IsSkating and Equippable are input/viewmodel state.
+        // Observers can receive the K message before either native mount link,
+        // or only see the spawned donor object when joining an existing ride.
+        private static Component? Mounted(Player rider) =>
+            GameBridge.GetMember(rider, "S1Player") is { } native
+                ? GameBridge.GetMember(native, "ActiveSkateboard") as Component : null;
+
+        private static Component? Spawned(int board)
+        {
+            var manager = GameBridge.GetGameType("FishNet.InstanceFinder")?.GetProperty("NetworkManager")?.GetValue(null);
+            if (manager == null || GameBridge.GetMember(manager, GameBridge.IsHost ? "ServerManager" : "ClientManager")
+                is not { } side || GameBridge.GetMember(side, "Objects") is not { } objects ||
+                GameBridge.GetMember(objects, "Spawned") is not { } spawned ||
+                DispatchNative.Method(spawned, "TryGetValue", 2) is not { } lookup) return null;
+            var args = new object?[] { Convert.ChangeType(board, lookup.GetParameters()[0].ParameterType), null };
+            if (lookup.Invoke(spawned, args) is not true || args[1] is not Component network || network == null)
+                return null;
+            return GameBridge.GetNativeComponent(network.gameObject, "ScheduleOne.Skating.Skateboard") as Component;
+        }
+
+        private static int Owner(Component board)
+        {
+            var network = GameBridge.GetMember(board, "NetworkObject") ?? board;
+            if (GameBridge.GetMember(network, "Owner") is { } owner &&
+                GameBridge.GetMember(owner, "ClientId") is int id && id >= 0) return id;
+            return GameBridge.GetMember(network, "OwnerId") as int? ?? -1;
+        }
+
+        private static bool Resolve(Replica replica)
+        {
+            var signal = replica.Signal;
+            var rider = replica.Rider;
+            if (rider == null)
+            {
+                // Older senders supplied only the board ID.
+                rider = Player.All.Find(p => p != null && !p.IsLocal && (signal.Rider >= 0 ?
+                    RiderId(p) == signal.Rider : Mounted(p) is { } b && b != null && Id(b) == signal.Board));
+            }
+            if (rider == null || rider.IsLocal || !Player.All.Contains(rider)) return false;
+
+            var mounted = Mounted(rider);
+            if (mounted == null && replica.Linked) return false;
+            var board = replica.Board;
+            if (replica.Skin == null) board = mounted != null ? mounted : Spawned(signal.Board);
+            if (board == null || !board.gameObject.activeInHierarchy || mounted != null && mounted != board) return false;
+
+            int owner = CoopLink.Connection(rider) is { } connection &&
+                GameBridge.GetMember(connection, "ClientId") is int client ? client : -1;
+            if (replica.Peer.HasValue && replica.Peer != owner ||
+                !signal.MatchesMount(Id(board), RiderId(rider), GameBridge.GetMember(board, "IsOwner") is true,
+                    mounted != null, Owner(board), owner, !replica.Peer.HasValue)) return false;
+
+            // The native network prefab can still say goldenskateboard. Only
+            // an owner-published Afterburner signal for this exact spawn can
+            // override that placeholder. A normal gold board never sends one.
+            if (GameBridge.GetMember(board, "Equippable") is Component equip && equip != null &&
+                GameBridge.GetMember(equip, "itemInstance") is { } item &&
+                GameBridge.GetMember(item, "ID") is string equipped &&
+                equipped.Length > 0 && equipped != BoardCatalog.Id && equipped != BoardCatalog.DonorId) return false;
+
+            replica.Rider = rider;
+            replica.Board = board;
+            replica.Linked = mounted != null;
+            return true;
+        }
+
+        private static bool Step(Replica replica)
+        {
+            float now = Time.unscaledTime, age = now - replica.Seen;
+            if (age >= BoardSignal.Lifetime) return false;
+            if (replica.Skin != null && (replica.Board == null || !replica.Board.gameObject.activeInHierarchy ||
+                replica.Skin.Root == null || replica.Rider == null || !Player.All.Contains(replica.Rider))) return false;
+
+            // Retain an early snapshot until spawn, without extending its age
+            // or binding an already skinned object to a new pooled instance.
+            if (now >= replica.CheckAt || replica.Relay && replica.Skin != null)
+            {
+                replica.CheckAt = now + .08f;
+                if (!Resolve(replica)) return replica.Skin == null;
+                if (replica.Relay)
+                {
+                    CoopLink.Broadcast('K', replica.Signal);
+                    replica.Relay = false;
+                }
+                replica.Skin ??= new BoardSkin(replica.Board!.transform, true);
+            }
+            if (replica.Skin != null)
+            {
+                var signal = replica.Signal;
+                replica.Skin.Art.Step(signal.ModeAt(age) is JetMode.Forward or JetMode.Lifting,
+                    signal.Charge(age), signal.TiltAt(age, now - replica.Changed));
+            }
+            return true;
+        }
+
+        private static void Remove(int index)
+        {
+            var replica = Peers[index];
+            Peers.RemoveAt(index);
+            if (replica.Peer.HasValue && replica.Skin != null) CoopLink.Broadcast('K', replica.Signal.Dismount());
+            replica.Skin?.Dispose();
         }
 
         internal static void Tick()
         {
             for (int i = Peers.Count - 1; i >= 0; --i)
             {
-                Replica peer = Peers[i];
-                try
-                {
-                    float age = Time.unscaledTime - peer.Seen;
-                    if (age < 2.5f && peer.Skin.Root != null && Player.All.Contains(peer.Rider) &&
-                        !peer.Rider.IsLocal && BoostBoard.Active(peer.Rider) is { } board && board != null &&
-                        board.transform == peer.Skin.Root)
-                    {
-                        var mode = age > .55f ? JetMode.Coasting : peer.Mode;
-                        float tilt = mode == JetMode.Lifting ? 1 : mode == JetMode.Tilting ?
-                            Mathf.Clamp01((Time.time - peer.Changed) / BoostDrive.Hold) : 0;
-                        peer.Skin.Art.Step(mode is JetMode.Forward or JetMode.Lifting,
-                            Mathf.Clamp01(peer.Fuel + age / BoostDrive.Recharge), tilt);
-                        continue;
-                    }
-                }
+                try { if (Step(Peers[i])) continue; }
                 catch (Exception ex)
                 {
                     if (!_warned) Logger.Warning($"Dropping stale board effects. {ex.GetBaseException().Message}");
                     _warned = true;
                 }
-                Peers.RemoveAt(i);
-                peer.Skin.Dispose();
+                Remove(i);
             }
         }
 
-        internal static void Unmount() => _last = null;
+        internal static void Unmount()
+        {
+            var last = _last;
+            _last = null;
+            if (BoostBoard.Loaded && last != null) Send(last.Dismount());
+        }
 
         internal static void Clear()
         {
-            foreach (var peer in Peers) peer.Skin.Dispose();
+            foreach (var peer in Peers) peer.Skin?.Dispose();
             Peers.Clear();
             _warned = false;
+            _last = null;
             _next = 0;
         }
     }

@@ -43,6 +43,16 @@ namespace Schedule2.Products
             EffectKind.Bloom => new(EffectMark.Flower, 0xfdbaff, 0x9636c5),
             EffectKind.Pinball => new(EffectMark.Ball, 0xbffd49, 0x3233a7),
             EffectKind.DanceFloor => new(EffectMark.DiscoBall, 0x77fff5, 0x81268e),
+            EffectKind.SweetLeaf => new(EffectMark.Heart, 0xb3ff9b, 0x278552),
+            EffectKind.DiscoBud => new(EffectMark.Note, 0xd9baff, 0x813498),
+            EffectKind.Wonderland => new(EffectMark.Flower, 0xffbc6f, 0x481992),
+            EffectKind.NeonHaze => new(EffectMark.Bolt, 0xc3ff49, 0x422079),
+            EffectKind.FairyRing => new(EffectMark.Butterfly, 0xffbfe4, 0x318b71),
+            EffectKind.Kaleidoscope => new(EffectMark.Crystal, 0xacfaff, 0x6e3bba),
+            EffectKind.Heartbeat => new(EffectMark.Heart, 0xff84bb, 0x990844),
+            EffectKind.Aurora => new(EffectMark.Star, 0x6bffcf, 0x123c62),
+            EffectKind.Stardust => new(EffectMark.Twinkle, 0xffdc9a, 0x34205e),
+            EffectKind.Pulsewave => new(EffectMark.Note, 0x66eaff, 0x392284),
             _ => new(EffectMark.Heart, 0xffacc2, 0xc32d5c)
         };
     }

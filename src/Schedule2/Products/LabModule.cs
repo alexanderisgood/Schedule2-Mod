@@ -22,6 +22,7 @@ namespace Schedule2.Products
         {
             try { OnPreLoad(); }
             finally { LabStations.Reattach(); }
+            LabProducts.RefreshMarketValues();
             LabProducts.StockWarehouse();
             LabProducts.RegisterUnlocks();
         }

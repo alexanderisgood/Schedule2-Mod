@@ -22,6 +22,23 @@ namespace Schedule2.Core.Market
             return item == null ? 0 : Math.Max(0, item.Stock - Reserved(productId));
         }
 
+        // Only our products change the native-sized baseline. Use the posted
+        // unit price, even when prices are hidden from the public conversation.
+        private static (int Extra, int Limit, int Minutes, double Appeal) Demand(MarketListing item)
+        {
+            if (!item.ProductId.StartsWith("schedule2:", StringComparison.OrdinalIgnoreCase))
+                return (0, int.MaxValue, 120, 0);
+            return item.Price switch
+            {
+                <= 60 => (2, 14, 90, .08),
+                <= 100 => (1, 12, 105, .04),
+                <= 150 => (0, 8, 120, 0),
+                <= 220 => (-1, 4, 155, -.06),
+                <= 320 => (-2, 2, 185, -.12),
+                _ => (-3, 1, 220, -.18)
+            };
+        }
+
         public void Advance(int minute)
         {
             if (!Joined || minute < 0) return;
@@ -79,19 +96,24 @@ namespace Schedule2.Core.Market
                     order.Status == MarketOrderStatus.Accepted)) || !available(id)) continue;
                 var choices = stock.Where(item => likes == null || likes(id, item.ProductId)).ToList();
                 if (choices.Count == 0) continue;
-                if (preference != null)
+                // Leave room for occasional discoveries alongside familiar products.
+                bool explore = OrderSequence % 4 == 3;
+                if (choices.Count > 1 && !explore)
                 {
-                    var scores = choices.Select(item => preference(id, item.ProductId)).ToArray();
+                    var scores = choices.Select(item => (preference?.Invoke(id, item.ProductId) ?? 0) +
+                        Demand(item).Appeal + WordOfMouth(buyer.Name, item.ProductId, minute)).ToArray();
                     double best = scores.Max();
-                    if (best >= .15) choices = choices.Where((item, index) => best - scores[index] <= .10).ToList();
+                    choices = choices.Where((item, index) => best - scores[index] <= .10).ToList();
                 }
 
-                var item = choices[OrderSequence % choices.Count];
+                var item = choices[(explore ? OrderSequence / 4 : OrderSequence) % choices.Count];
+                var demand = Demand(item);
                 int units = AvailableStock(item.ProductId);
-                int usual = Math.Max(1, (int)Math.Round((2 + OrderSequence % 3) * SizeMultiplier()));
+                int usual = Math.Clamp((int)Math.Round((2 + OrderSequence % 3 + demand.Extra) * SizeMultiplier()),
+                    1, demand.Limit);
                 bool reserve = scheduled && buyer.Trust >= 75 && buyer.CleanSales >= 3 && Reputation >= 50 &&
                     (buyer.LastReservationDay < 0 || day - buyer.LastReservationDay >= 3) &&
-                    units >= usual + 2;
+                    Math.Min(units, demand.Limit) >= usual + 2 && !HippieVisitors.Includes(id, buyer.Name);
                 if (reserve) buyer.LastReservationDay = day;
                 var order = new MarketOrder
                 {
@@ -100,7 +122,7 @@ namespace Schedule2.Core.Market
                     ProductId = item.ProductId,
                     PromisedBatch = composition?.Invoke(item.ProductId),
                     Price = item.Price,
-                    Quantity = lastChance ? 1 : Math.Min(units, reserve ? usual * 2 : usual),
+                    Quantity = lastChance ? 1 : Math.Min(units, Math.Min(demand.Limit, reserve ? usual * 2 : usual)),
                     Reservation = reserve,
                     CreatedMinute = minute,
                     DueDay = day + (reserve ? 1 : 0)
@@ -109,9 +131,10 @@ namespace Schedule2.Core.Market
                 // offer must leave no phantom order or changes to existing cooldowns.
                 if (offerImmediately != null && !offerImmediately(order)) continue;
                 Orders.Add(order);
-                NextOfferMinute = minute + (int)Math.Ceiling(120 / FrequencyMultiplier());
+                NextOfferMinute = minute + (int)Math.Ceiling(demand.Minutes / FrequencyMultiplier());
                 int cooldown = buyer.Warned ? 2 * MinutesPerDay : MinutesPerDay;
-                buyer.NextOrderMinute = minute + (lastChance ? MinutesPerDay : (int)Math.Ceiling(cooldown / FrequencyMultiplier()));
+                buyer.NextOrderMinute = minute + (lastChance ? MinutesPerDay :
+                    (int)Math.Ceiling(cooldown * (demand.Minutes / 120d) / FrequencyMultiplier()));
                 return order;
             }
             return null;

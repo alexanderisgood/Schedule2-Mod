@@ -79,6 +79,10 @@ namespace Schedule2.Core.Lab
         public string StationId { get; set; } = "";
         public int ReadyAt { get; set; }
         public string? UnpressedId { get; set; }
+        // Snapshot a paid-for, mixed input at load time. Don't resolve its
+        // properties from a different inventory stack when collecting later.
+        public string? MixedInputId { get; set; }
+        public string? PressedDescriptor { get; set; }
         public int Quantity { get; set; }
         public string? OutputId { get; set; }
 
@@ -88,7 +92,22 @@ namespace Schedule2.Core.Lab
             ReadyAt = now + LabRecipe.Ecstasy.Minutes
         };
 
-        public LabRecipe? Recipe() => UnpressedId == null ? LabRecipe.ForOutput(StationId, OutputId) : null;
+        public static LabBatch PressBlend(string source, string descriptor, int now) => new()
+        {
+            StationId = LabRecipe.PillPress, MixedInputId = source, PressedDescriptor = descriptor,
+            Quantity = LabRecipe.Ecstasy.Yield, ReadyAt = now + LabRecipe.Ecstasy.Minutes
+        };
+
+        public int InputCount => UnpressedId != null ? Quantity : 1;
+
+        public void BeginPress(int now, bool precise)
+        {
+            if (StationId == LabRecipe.PillPress)
+                ReadyAt = now + LabRecipe.Ecstasy.Minutes - (precise ? 15 : 0);
+        }
+
+        public LabRecipe? Recipe() => UnpressedId == null && MixedInputId == null ?
+            LabRecipe.ForOutput(StationId, OutputId) : null;
 
         // The first format recorded neither output nor count. Both old machines
         // made three units. Do not change paid-for jobs on update.

@@ -24,6 +24,8 @@ namespace Schedule2.Products
             public Action Operation;
             public string Input = "";
             public int Count;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public bool Precise;
         }
 
         private sealed class Response
@@ -100,23 +102,38 @@ namespace Schedule2.Products
             {
                 if (FindInput(station.Station, ClinicModule.Now) is not { } load)
                 {
-                    station.Show(station.Station.Id == PillPress ? "Select loose MDMA, Pulse Base or a pill mix" :
+                    station.Show(station.Station.Id == PillPress ? "Select loose MDMA, an MDMA mix, Pulse Base or a pill mix" :
                         "Bring a Blotter Cartridge.", blocked: true);
                     return;
                 }
                 var recipe = load.Batch.Recipe();
-                if (recipe != null && ClinicCoop.HasSnapshot && Locked(station, recipe, ClinicModule.Rank)) return;
+                var mix = MixFor(load.Batch);
+                var required = mix == null ? recipe : LabRecipe.Restriction(mix.Composition);
+                if (required != null && ClinicCoop.HasSnapshot && Locked(station, required, ClinicModule.Rank)) return;
+                string label = $"{load.Batch.OutputCount()} × {mix?.Name ?? recipe?.Name ?? "pill mix"}";
                 if (!execute)
                 {
-                    station.Show(recipe == null ? $"Repress {load.Batch.Quantity} × pill mix" :
-                        $"Load 1 {recipe.InputName} for {recipe.Yield} × {recipe.Name}");
+                    station.Show(LoadLabel(load.Batch, label));
                     return;
                 }
                 request.Operation = Action.Load;
                 request.Input = load.Id;
-                request.Count = recipe == null ? load.Batch.Quantity : 1;
-                _selectedSlot = load.Slot;
+                request.Count = load.Batch.InputCount;
+                Operate(station, key, label, load.Slot, load.Id, request.Count, precise =>
+                {
+                    if (_waiting != null) return;
+                    request.Precise = precise;
+                    _selectedSlot = load.Slot;
+                    SendRequest(station, request);
+                });
+                return;
             }
+            SendRequest(station, request);
+        }
+
+        private static void SendRequest(InstalledStation station, Request request)
+        {
+            float now = Time.unscaledTime;
             if (!CoopLink.Send(null, Channel, request))
             {
                 station.Show("Could not reach the host.", temporary: true);
@@ -139,9 +156,9 @@ namespace Schedule2.Products
         {
             if (peer is int sender)
             {
-                if (body.Length <= 320 && CoopLink.Read<Request>(body) is { } request &&
+                if (body.Length <= 512 && CoopLink.Read<Request>(body) is { } request &&
                     Guid.TryParseExact(request.Station, "D", out var guid) && guid != Guid.Empty &&
-                    request.Input is { Length: <= 128 }) Respond(sender, request);
+                    request.Input is { Length: <= 256 }) Respond(sender, request);
                 return;
             }
             if (CoopLink.Read<Response>(body) is not { } reply) return;
@@ -229,9 +246,11 @@ namespace Schedule2.Products
                 else
                 {
                     batches.Remove(held.Key);
+                    RecordPress(held.Batch, held.Offer.Product);
                     if (ItemManager.GetDefinition(held.Offer.Product) is { } product) Discover(product);
                 }
-                Send(load ? "Batch started." : "Batch collected.");
+                Send(!load ? "Batch collected." : held.Batch.StationId == PillPress && held.Request.Precise
+                    ? "Perfect press · 45 min" : "Batch started.");
                 return;
             }
             if (!inspect && Completed.Contains((peer, request.Ticket))) { Send(""); return; }
@@ -251,17 +270,15 @@ namespace Schedule2.Products
             if (request.Operation == Action.Load)
             {
                 if (batch != null) { Send("A batch is already in the station."); return; }
-                if (request.Count == 1 && LabRecipe.ForInput(station.Station.Id, request.Input) is { } recipe)
-                    batch = recipe.Start(ClinicModule.Now);
-                else if (station.Station.Id == PillPress && request.Count is > 0 and <= PillBatches.StackLimit &&
-                    LabSaveData.Unpressed?.ContainsKey(request.Input) == true)
-                    batch = LabBatch.Repress(request.Input, request.Count, ClinicModule.Now);
+                batch = ResolveInput(station.Station.Id, request.Input, request.Count, ClinicModule.Now);
+                if (batch == null || batch.InputCount != request.Count)
+                { Send("Check the station and its input."); return; }
+                batch.BeginPress(ClinicModule.Now, request.Precise);
             }
             if (batch == null || batch.StationId != station.Station.Id || batch.OutputCount() is < 1 or > PillBatches.StackLimit)
             { Send("Check the station and its input."); return; }
             var standard = batch.Recipe();
-            BatchProducts.BatchDescriptor? mix = null;
-            if (batch.UnpressedId != null) LabSaveData.Unpressed?.TryGetValue(batch.UnpressedId, out mix);
+            var mix = MixFor(batch);
             if (standard == null && mix == null) { Send("This recipe is unavailable."); return; }
             var gate = mix == null ? standard : LabRecipe.Restriction(mix.Composition);
             if (gate != null && !gate.Available(ClinicModule.Rank))
@@ -301,6 +318,7 @@ namespace Schedule2.Products
 
         internal static void Tick()
         {
+            PressLever.Tick();
             float now = Time.unscaledTime;
             if (_rescanAt > 0 && now >= _rescanAt) Reattach();
             CheckClocks(now);
@@ -329,6 +347,7 @@ namespace Schedule2.Products
 
         internal static void ResetCoop()
         {
+            PressLever.Reset();
             ClearWaiting();
             Reservations.Clear();
             InspectedAt.Clear();

@@ -275,6 +275,7 @@ namespace Schedule2.Products
                 var order = __3 == null ? null : ReadProductList(__3);
                 var replacement = order == null ? null : Alternative(order, contents);
                 var history = CustomerMarket.Dependence(buyer.ID, true);
+                bool newVisit = true;
                 foreach (var line in contents.Units)
                 {
                     string promisedId = replacement?.PromisedId ?? WeedCuts.Labels.Listing(line.Key);
@@ -282,20 +283,19 @@ namespace Schedule2.Products
                     {
                         var expected = CustomerMarket.PromisedBatch(buyer.ID, promisedId) ?? replacement?.Promised ??
                             (promisedId != line.Key ? BatchProducts.Composition(promisedId) : null) ?? actual;
-                        history.RecordPurchase(expected, actual, ClinicModule.Now / 1440, "player", BatchProducts.HabitStrength);
+                        history.RecordPurchase(expected, actual, ClinicModule.Now / 1440, "player", BatchProducts.HabitStrength, newVisit);
+                        newVisit = false;
                     }
                 }
                 foreach (var group in contents.Units.GroupBy(p => replacement?.PromisedId ?? WeedCuts.Labels.Listing(p.Key)))
                     CustomerMarket.RecordDelivery(buyer.ID, group.Key, group.Sum(p => p.Value));
-                if (contents.Cuts == 0 && replacement == null)
-                {
-                    CustomerMarket.RecordCleanSale(buyer.ID);
-                    return;
-                }
+                bool clean = contents.Cuts == 0 && replacement == null;
+                bool reaction = !clean && contents.CausesReaction(Random.NextDouble);
                 // Persist the result of the roll. Reloading must neither reroll it nor
                 // postpone an existing complaint if this customer buys again in the meantime.
-                if (contents.CausesReaction(Random.NextDouble))
+                if (reaction)
                     ClinicSaveData.State.PendingBuyerReactions.TryAdd(buyer.ID, ClinicModule.Now + 30);
+                CustomerMarket.RecordFeedback(buyer.ID, contents.Units, clean, reaction, replacement?.PromisedId);
             }
             catch (Exception exception)
             {

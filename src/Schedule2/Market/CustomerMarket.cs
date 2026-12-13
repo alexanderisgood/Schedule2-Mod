@@ -57,6 +57,11 @@ namespace Schedule2.Market
             {
                 Logger.Warning($"Customer group scheduling is unavailable: {exception.GetBaseException().Message}");
             }
+            try { VisitorPreferences.Install(harmony, customer); }
+            catch (Exception exception)
+            {
+                Logger.Warning($"Native visitor preferences unavailable: {exception.GetBaseException().Message}");
+            }
             MarketMessages.Install(harmony);
             RivalMarket.Install(harmony);
             CustomerAddictionUI.Install(harmony);
@@ -203,8 +208,9 @@ namespace Schedule2.Market
                 order.Status == MarketOrderStatus.Accepted)?.PromisedBatch;
 
         internal static double ProductPreference(string buyer, string product) =>
-            Dependence(buyer) is { } history && BatchProducts.Composition(product) is { } batch
-                ? history.Suitability(batch) : 0;
+            BatchProducts.Composition(product) is { } batch
+                ? CustomerTaste.Preference(buyer, product, batch, Dependence(buyer),
+                    Group?.Members.TryGetValue(buyer, out var member) == true ? member.Name : null) : 0;
 
         private static void ReleaseOrder(MarketState group, string id)
         {
@@ -227,11 +233,22 @@ namespace Schedule2.Market
             MarketMessages.Refresh();
         }
 
-        internal static void RecordCleanSale(string id)
+        internal static void RecordFeedback(string id, IReadOnlyDictionary<string, int> units, bool clean, bool reaction,
+            string? promisedId = null)
         {
-            if (!Ready || Group is not { Joined: true } group) return;
-            group.RecordCleanSale(id, ClinicModule.Now);
-            MarketMessages.Refresh();
+            if (!Ready || Group is not { } group || units.Count == 0) return;
+            // The server reports both direct and dealer payments here. Give the
+            // whole handover one review, even with multiple products or packages.
+            if (CustomerTaste.ReviewProduct(units, BatchProducts.Composition) is { } choice &&
+                Dependence(id, true) is { } history)
+            {
+                string product = promisedId ?? WeedCuts.Labels.Listing(choice.ProductId);
+                string name = ItemManager.GetDefinition(product)?.Name ?? BatchProducts.Name(choice.Batch.Primary);
+                group.RecordFeedback(id, history, product, name, choice.Batch, clean, reaction, ClinicModule.Now,
+                    HippieVisitors.Loves(product) ? NPC.Get(id)?.FullName : null);
+            }
+            else if (clean) group.RecordCleanSale(id, ClinicModule.Now);
+            if (group.Joined) MarketMessages.Refresh();
         }
 
         internal static void RecordDelivery(string id, string productId, int quantity)
@@ -402,8 +419,10 @@ namespace Schedule2.Market
             Buyers.Clear();
             foreach (var npc in NPC.All)
             {
-                if (npc.Relationship.IsUnlocked && npc.Customer.IsCustomer && !string.IsNullOrEmpty(npc.ID))
-                    Buyers[npc.ID] = npc;
+                if (!npc.Relationship.IsUnlocked || !npc.Customer.IsCustomer || string.IsNullOrEmpty(npc.ID)) continue;
+                if (HippieVisitors.Includes(npc.ID, npc.FullName) &&
+                    (npc.Transform == null || !npc.Transform.gameObject.activeInHierarchy)) continue;
+                Buyers[npc.ID] = npc;
             }
             group.SyncMembers(Buyers.Select(entry => new KeyValuePair<string, string>(entry.Key, entry.Value.FullName)));
         }
@@ -582,7 +601,8 @@ namespace Schedule2.Market
                 member.CleanSales >= 2 && member.Trust >= 65).ToArray())
             foreach (string contactId in regular.Relationship.ConnectionIDs)
             {
-                if (NPC.Get(contactId) is not { } contact || !contact.Customer.IsCustomer || contact.Relationship.IsUnlocked)
+                if (NPC.Get(contactId) is not { } contact || !contact.Customer.IsCustomer || contact.Relationship.IsUnlocked ||
+                    HippieVisitors.Includes(contact.ID, contact.FullName))
                     continue;
                 contact.Relationship.Unlock(NPCRelationship.UnlockType.DirectApproach, notify: true);
                 if (!contact.Relationship.IsUnlocked) continue;

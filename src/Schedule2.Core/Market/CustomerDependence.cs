@@ -19,6 +19,12 @@ namespace Schedule2.Core.Market
         public string Seller { get; set; } = "";
         public int SellerStreak { get; set; }
         public int LastRivalDay { get; set; } = -1;
+        public int Satisfaction { get; set; } = 50;
+        public int WeakStreak { get; set; }
+        public string FavouriteProductId { get; set; } = "";
+        public string FavouriteName { get; set; } = "";
+        public string RecentProductId { get; set; } = "";
+        public int RepeatPurchases { get; set; }
 
         public double Level(string substance) => Substances.TryGetValue(substance, out var entry) ? entry.Level : 0;
 
@@ -30,19 +36,59 @@ namespace Schedule2.Core.Market
             return entry.Level * (1 - .65 * Math.Abs(entry.UsualStrength - batch.Share(batch.Primary)));
         }
 
-        public void RecordPurchase(BatchComposition declared, BatchComposition actual, int day, string seller,
-            Func<string, double> habitStrength)
+        // Called once per paid handover. Substance history below is per product,
+        // so a bundle of different products must not count as several visits.
+        internal PurchaseOpinion Review(string customerId, string productId, string name, BatchComposition batch,
+            bool clean, bool reaction, bool lovesProduct)
         {
-            if (Seller == seller) SellerStreak++;
-            else
+            bool weak = batch.Cuts > 0;
+            WeakStreak = weak ? Math.Min(4, WeakStreak + 1) : 0;
+            bool poor = batch.Substances.Count > 1 && BlendRecipe.CompatibilityFor(batch) == BlendCompatibility.Poor;
+            if (weak || !clean || reaction || poor)
             {
+                RecentProductId = "";
+                RepeatPurchases = 0;
+                Satisfaction = Math.Max(0, Satisfaction - (reaction ? 24 : weak ? 6 * WeakStreak : 8));
+                if (WeakStreak >= 2 && FavouriteProductId == productId)
+                    FavouriteProductId = FavouriteName = "";
+                LastPurchase = reaction ? "Last batch caused a reaction" :
+                    WeakStreak > 1 ? "Weak again. Buying less for now" :
+                    weak ? "Last batch felt weak" : !clean ? "Last batch felt different" : "Didn't like that blend";
+                return weak ? PurchaseOpinion.Weak : !clean ? PurchaseOpinion.Different : PurchaseOpinion.PoorBlend;
+            }
+
+            bool match = lovesProduct || CustomerTaste.Matches(customerId, batch);
+            Satisfaction = Math.Min(100, Satisfaction + (lovesProduct ? 15 : match ? 10 : 6));
+            RepeatPurchases = RecentProductId == productId ? Math.Min(3, RepeatPurchases + 1) : 1;
+            RecentProductId = productId;
+            if (RepeatPurchases >= (match ? 2 : 3) && FavouriteProductId != productId)
+            {
+                FavouriteProductId = productId;
+                FavouriteName = name;
+                LastPurchase = "Found a new favourite";
+                return PurchaseOpinion.NewFavourite;
+            }
+            // The existing handover card carries this short line to guests too.
+            string taste = lovesProduct ? "Loves LSD and Ecstasy" : CustomerTaste.For(customerId) == CustomerPreference.Hybrid
+                ? "Likes hybrids" : "Prefers pure batches";
+            LastPurchase = FavouriteProductId == productId ? "Bought a favourite again" :
+                $"{Satisfaction}% satisfied · {taste}";
+            return PurchaseOpinion.Satisfied;
+        }
+
+        public void RecordPurchase(BatchComposition declared, BatchComposition actual, int day, string seller,
+            Func<string, double> habitStrength, bool newVisit = true)
+        {
+            if (newVisit)
+            {
+                SellerStreak = Seller == seller ? SellerStreak + 1 : 1;
                 Seller = seller;
-                SellerStreak = 1;
             }
 
             bool mismatch = !declared.Matches(actual);
             string primary = declared.Primary;
-            bool tooWeak = Substances.TryGetValue(primary, out var usual) &&
+            // The other half of an accurately advertised hybrid isn't a shortfall.
+            bool tooWeak = (actual.Cuts > 0 || mismatch) && Substances.TryGetValue(primary, out var usual) &&
                 actual.Share(primary) < usual.UsualStrength * .70;
             LastPurchase = tooWeak || mismatch && actual.Share(primary) < declared.Share(primary)
                 ? "Last batch felt weak" : mismatch ? "Last batch felt different" : "Last batch met expectations";

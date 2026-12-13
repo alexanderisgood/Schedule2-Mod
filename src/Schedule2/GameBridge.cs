@@ -228,16 +228,6 @@ namespace Schedule2
                  AccessTools.Field(native.GetType(), "ConsumeAnimation")?.GetValue(native)) as Component;
         }
 
-        internal static void SetMarketValue(ProductDefinition definition, float value)
-        {
-            if (Mathf.Approximately(definition.MarketValue, value)) return;
-            object? native = NativeProduct(definition);
-            if (native == null) return;
-            var property = AccessTools.Property(native.GetType(), "MarketValue");
-            if (property?.CanWrite == true) property.SetValue(native, value);
-            else AccessTools.Field(native.GetType(), "MarketValue")?.SetValue(native, value);
-        }
-
         internal static object? NativeProduct(ProductDefinition definition) =>
             AccessTools.Property(typeof(ProductDefinition), "S1ProductDefinition")?.GetValue(definition);
 

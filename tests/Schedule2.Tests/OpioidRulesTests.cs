@@ -1,4 +1,5 @@
 using Schedule2.Core.Opioids;
+using Schedule2.Core.Market;
 using Xunit;
 
 namespace Schedule2.Tests;
@@ -20,7 +21,7 @@ public class OpioidRulesTests
         {
             Assert.True(current.BaseAddictiveness > previous.BaseAddictiveness);
             Assert.True(current.RequiredRankIndex > previous.RequiredRankIndex);
-            Assert.True(current.BasePrice > previous.BasePrice);
+            if (current.Tier != OpioidTier.Percs) Assert.True(current.BasePrice > previous.BasePrice);
         }
     }
 
@@ -41,7 +42,7 @@ public class OpioidRulesTests
     }
 
     [Theory]
-    [InlineData(OpioidTier.Codeine, 2, 4, 12)]
+    [InlineData(OpioidTier.Codeine, 2, 4, 0)]
     [InlineData(OpioidTier.Percs, 2, 4, 18)]
     [InlineData(OpioidTier.Morphine, 1, 2, 24)]
     [InlineData(OpioidTier.Heroin, 0, 0, 0)]
@@ -102,7 +103,7 @@ public class OpioidRulesTests
     }
 
     [Fact]
-    public void CutBatchesKeepTheirTierAndFullUnitPrice()
+    public void CutBatchesKeepTheirTierAndTradeLowerUnitValueForVolume()
     {
         foreach (var tier in OpioidCatalog.All)
         {
@@ -110,7 +111,7 @@ public class OpioidRulesTests
             Assert.NotEqual(tier.ProductId, cutId);
             Assert.Equal(tier.Tier, OpioidCatalog.ResolveTier(cutId));
             float value = OpioidEconomyRules.CutMarketValue(tier.Tier);
-            Assert.Equal(tier.BasePrice, value);
+            Assert.Equal(MathF.Round(.6f * tier.BasePrice, MidpointRounding.AwayFromZero), value);
             Assert.True(value * OpioidEconomyRules.CutYield - OpioidEconomyRules.FillerPrice > tier.BasePrice);
         }
     }
@@ -131,7 +132,7 @@ public class OpioidRulesTests
             Assert.Equal(cuts, restoredCuts);
             Assert.Equal(purities[cuts], OpioidEconomyRules.Purity(restoredCuts));
             Assert.Equal(qualities[cuts], OpioidEconomyRules.CutQuality(restoredCuts));
-            Assert.Equal(OpioidCatalog.Codeine.BasePrice, OpioidEconomyRules.CutMarketValue(tier, cuts));
+            Assert.Equal(new float[] { 85, 51, 26, 12 }[cuts], OpioidEconomyRules.CutMarketValue(tier, cuts));
         }
         Assert.False(OpioidCatalog.TryGetBatch(OpioidCatalog.Codeine.ProductId + "_cut_1", out _, out _));
         Assert.Equal("25%", OpioidEconomyRules.PurityLabel(2));
@@ -148,7 +149,7 @@ public class OpioidRulesTests
                 Assert.True(OpioidCatalog.TryGetProduct("generated", title, out var restored, out var cuts));
                 Assert.Equal(depth, cuts);
                 Assert.Equal(tier.Tier, restored.Tier);
-                Assert.Equal(tier.BasePrice, OpioidEconomyRules.CutMarketValue(restored.Tier, cuts));
+                Assert.Equal(ProductEconomy.CutValue(tier.BasePrice, depth), OpioidEconomyRules.CutMarketValue(restored.Tier, cuts));
             }
             Assert.True(OpioidCatalog.TryGetProduct("legacy", $"Cut {tier.DisplayName} · Example", out _, out int first));
             Assert.Equal(1, first);

@@ -36,10 +36,11 @@ namespace Schedule2.Products
             var screen = root.transform;
 
             _vignette = Texture(null);
-            _ink = plan.Activity.Kind is EffectKind.Warmth or EffectKind.SlowPulse or EffectKind.Relief
+            _ink = plan.IsHybrid || plan.Activity.Kind is EffectKind.Warmth or EffectKind.SlowPulse or EffectKind.Relief
                 ? _vignette : Texture(plan.Activity.Kind);
             _tint = Layer(screen, "Edge wash", _vignette);
             _pattern = Layer(screen, "Highlights", _ink);
+            if (plan.IsHybrid) _pattern.enabled = false;
             if (cuts > 0 && Random.value < OpioidEconomyRules.CutSideEffectChance(cuts))
             {
                 _reactionColor = Random.Range(0, 3) switch
@@ -84,7 +85,7 @@ namespace Schedule2.Products
             else
             {
                 _tint.color = Alpha(_shade, (night ? .52f : .32f) * level + .05f * pulse * world);
-                DrawPattern(kind, time, reduced, pulse, world, level, stage.Groove);
+                if (!_plan.IsHybrid) DrawPattern(kind, time, reduced, pulse, world, level, stage.Groove);
             }
             if (_reaction != null)
             {

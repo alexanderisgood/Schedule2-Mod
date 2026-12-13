@@ -23,7 +23,7 @@ namespace Schedule2.Clinic
         private static readonly System.Random Rolls = new();
         private static readonly List<VisitInput> Moves = new();
         private static readonly Dictionary<string, (Guid Id, OpioidTier Tier, int Count)> Deliveries = new();
-        private static (int Peer, Player Guest, Guid Ticket, ScamSession Session, float Until)? _visit;
+        private static (int Peer, Player Guest, string PatientId, Guid Ticket, ScamSession Session, float Until)? _visit;
         private static Request? _pending;
         private static Guid _ticket, _lastPickup;
         private static float _nextSync, _deadline;
@@ -51,6 +51,7 @@ namespace Schedule2.Clinic
             public string Message = "";
             public int Rank;
             public int Trust, Dealer, Scams, Heat, BanUntil, ScriptDay, Filled;
+            public int CodeineDay, CodeineIssued;
             public bool SecondOpinion;
             public Dictionary<OpioidTier, int> Cooldowns = new();
             public Dictionary<OpioidTier, int>? Pickups;
@@ -76,15 +77,6 @@ namespace Schedule2.Clinic
         private static bool IsScript(OpioidTier tier) =>
             tier is OpioidTier.Codeine or OpioidTier.Percs or OpioidTier.Morphine;
 
-        internal static void Credit(Player guest, OpioidTier tier, int count)
-        {
-            if (Patient(guest) is not { } id) throw new InvalidOperationException("Missing patient identifier.");
-            var records = ClinicModule.State.GuestScripts;
-            if (!records.TryGetValue(id, out var stock)) records[id] = stock = new();
-            stock.TryGetValue(tier, out int owed);
-            stock[tier] = owed + count;
-        }
-
         private static bool Respond(int peer, string patient, Reply result)
         {
             var state = ClinicModule.State;
@@ -96,6 +88,8 @@ namespace Schedule2.Clinic
             result.BanUntil = state.BanUntil;
             result.ScriptDay = state.ScriptDay;
             result.Filled = state.ScriptsOnDay;
+            result.CodeineDay = state.CodeineDay;
+            state.GuestCodeineIssued.TryGetValue(patient, out result.CodeineIssued);
             result.SecondOpinion = state.SecondOpinion;
             result.Cooldowns = state.NextScript;
             state.GuestScripts.TryGetValue(patient, out result.Pickups);
@@ -146,20 +140,15 @@ namespace Schedule2.Clinic
             {
                 if (!Deliveries.TryGetValue(id, out var grant) || grant.Id != request.Id) return;
                 Deliveries.Remove(id);
-                if (request.Action == "accepted" && ClinicModule.State.GuestScripts.TryGetValue(id, out var items)
-                    && items.TryGetValue(grant.Tier, out int available))
-                {
-                    if (available <= grant.Count) items.Remove(grant.Tier);
-                    else items[grant.Tier] = available - grant.Count;
+                if (request.Action == "accepted" && ClinicModule.State.ConfirmPickup(grant.Tier, grant.Count, id))
                     OpioidRegistry.DiscoverPrescription(grant.Tier);
-                }
                 Respond(peer, id, new Reply());
                 return;
             }
             var visit = _visit;
             if (request.Action == "finish")
             {
-                if (visit is not { } current || current.Peer != peer || current.Guest != guest ||
+                if (visit is not { } current || current.Peer != peer || current.Guest != guest || current.PatientId != id ||
                     current.Ticket != request.Ticket || Time.unscaledTime > current.Until)
                 { ReplyWith("This appointment has expired."); return; }
                 // End the reservation even if the patient walked away or became incapacitated.
@@ -182,7 +171,7 @@ namespace Schedule2.Clinic
                     ReplyWith("Vance is seeing another patient. Try again in a moment.");
                     return;
                 }
-                if (state.ClinicBlock(tier, ClinicModule.Now, ClinicModule.Rank, ClinicModule.Open) is { } reason)
+                if (state.ClinicBlock(tier, ClinicModule.Now, ClinicModule.Rank, ClinicModule.Open, id) is { } reason)
                 { ReplyWith(reason); return; }
                 var story = AilmentDatabase.All.FirstOrDefault(s => s.Id == request.Selection);
                 if (story == null) return;
@@ -195,27 +184,27 @@ namespace Schedule2.Clinic
                 var session = new ScamSession(tier, story, outfit, result.Suspicion, result.Corruptibility,
                     result.Difficulty, new System.Random(result.Roll));
                 if (Respond(peer, id, result))
-                    _visit = (peer, guest, result.Ticket, session, Time.unscaledTime + 300);
+                    _visit = (peer, guest, id, result.Ticket, session, Time.unscaledTime + 300);
                 return;
             }
 
+            int requested = ClinicMemory.ReceptionPickup;
             if (request.Action == "finish" && visit is { } completed)
             {
                 if (request.Inputs == null || !completed.Session.Replay(request.Inputs))
                 { ReplyWith("Vance couldn't verify your appointment."); return; }
                 tier = completed.Session.Tier;
-                result.Message = ClinicModule.Complete(completed.Session, guest);
-                if (completed.Session.Outcome is not (ClinicOutcome.Standard or ClinicOutcome.Bumped))
+                result.Message = ClinicModule.Complete(completed.Session, guest, id, out requested);
+                if (requested == 0)
                 { Respond(peer, id, result); return; }
             }
             else if (request.Action != "claim" || !IsScript(tier)) return;
 
             if (Deliveries.ContainsKey(id)) { ReplyWith("Your last pickup is still being confirmed."); return; }
-            if (!state.GuestScripts.TryGetValue(id, out var stock) ||
-                !stock.TryGetValue(tier, out int owed) || owed <= 0)
+            result.Count = state.PickupQuantity(tier, requested, id);
+            if (result.Count == 0)
             { ReplyWith("Nothing left to collect."); return; }
             result.Issued = tier;
-            result.Count = Math.Min(owed, 4);
             // Keep the prescription in the save until the patient's inventory accepts it.
             // A second pickup is blocked while the reservation is outstanding.
             if (Respond(peer, id, result)) Deliveries[id] = (request.Id, tier, result.Count);
@@ -264,6 +253,7 @@ namespace Schedule2.Clinic
                 VanceTrust = result.Trust, DealerTrust = result.Dealer, ScamCount = result.Scams,
                 AuditHeat = result.Heat, BanUntil = result.BanUntil, SecondOpinion = result.SecondOpinion,
                 ScriptDay = result.ScriptDay, ScriptsOnDay = result.Filled, NextScript = result.Cooldowns,
+                CodeineDay = result.CodeineDay, CodeineIssued = result.CodeineIssued,
                 ScriptsToClaim = result.Pickups ?? new()
             };
             HasSnapshot = true;
@@ -303,8 +293,10 @@ namespace Schedule2.Clinic
                     ? SeedDealer.BuyLocal(request.Selection) : result.Message);
                 return;
             }
-            if (request.Action is "claim" or "finish" && result.Count is > 0 and <= 4 &&
-                result.Issued == request.Tier && IsScript(result.Issued))
+            int requested = request.Action == "finish" ? result.Count : ClinicMemory.ReceptionPickup;
+            if (request.Action is "claim" or "finish" && result.Count > 0 &&
+                result.Issued == request.Tier && IsScript(result.Issued) &&
+                Snapshot.PickupQuantity(result.Issued, requested) == result.Count)
             {
                 bool given = false;
                 try
@@ -316,7 +308,8 @@ namespace Schedule2.Clinic
                     if (given) _lastPickup = request.Id;
                     ConfirmPickup(request.Id);
                 }
-                result.Message = given ? ClinicModule.Receipt(result.Issued, result.Count) :
+                result.Message = given ? ClinicModule.Receipt(result.Issued, result.Count,
+                    Snapshot.ScriptsToClaim[result.Issued] - result.Count) :
                     "Your prescription is still at reception. Make room and try again.";
             }
             if (show) ScamMinigameUI.ShowNotice(result.Message);

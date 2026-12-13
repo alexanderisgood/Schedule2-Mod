@@ -86,16 +86,22 @@ public class ClinicMemoryTests
     }
 
     [Fact]
-    public void ClinicYieldUsesIndependentCooldownsAndDailyCap()
+    public void PercsAndMorphineKeepTheirSharedCapAndIndependentCooldowns()
     {
         var memory = new ClinicMemory { VanceTrust = 60, DealerTrust = 65, ScamCount = 4 };
         Record(memory, Morning, OpioidTier.Codeine);
-        Assert.Equal(12 * 60, memory.CooldownRemaining(OpioidTier.Codeine, Morning));
-        Assert.NotNull(memory.ClinicBlock(OpioidTier.Codeine, Morning + 60, 35, true));
+        Assert.Equal(0, memory.CooldownRemaining(OpioidTier.Codeine, Morning));
+        Assert.Equal(0, memory.DailyScripts(Morning));
+        Assert.Null(memory.ClinicBlock(OpioidTier.Codeine, Morning + 60, 35, true));
         Assert.Null(memory.ClinicBlock(OpioidTier.Percs, Morning + 60, 35, true));
         Record(memory, Morning + 60, OpioidTier.Percs);
-        Assert.Equal(2, memory.DailyScripts(Morning + 60));
-        Assert.NotNull(memory.ClinicBlock(OpioidTier.Morphine, Morning + 120, 35, true));
+        Assert.Equal(18 * 60, memory.CooldownRemaining(OpioidTier.Percs, Morning + 60));
+        Assert.Null(memory.ClinicBlock(OpioidTier.Morphine, Morning + 120, 35, true));
+        Record(memory, Morning + 120, OpioidTier.Morphine);
+        Assert.Equal(24 * 60, memory.CooldownRemaining(OpioidTier.Morphine, Morning + 120));
+        Assert.Equal(2, memory.DailyScripts(Morning + 120));
+        Assert.Equal("Today's shared prescriptions are used up.", memory.ClinicBlock(OpioidTier.Percs, Morning + 121, 35, true, "guest"));
+        Assert.Null(memory.ClinicBlock(OpioidTier.Codeine, Morning + 121, 35, true));
         Assert.Equal(0, memory.DailyScripts(Morning + ClinicMemory.MinutesPerDay));
         Assert.Null(memory.ClinicBlock(OpioidTier.Codeine, Morning + ClinicMemory.MinutesPerDay, 35, true));
         Assert.NotNull(memory.ClinicBlock(OpioidTier.Codeine, Morning + ClinicMemory.MinutesPerDay, 35, false));
@@ -105,10 +111,10 @@ public class ClinicMemoryTests
     public void OnlyTheMostRecentThreeVisitsCanAddRepeatedStorySuspicion()
     {
         var memory = new ClinicMemory();
-        Record(memory, Morning, story: "first");
-        Record(memory, Morning + 1, story: "second");
-        Record(memory, Morning + 2, story: "third");
-        Record(memory, Morning + 3, story: "fourth");
+        Record(memory, Morning, story: "first", outcome: ClinicOutcome.WalkedOut);
+        Record(memory, Morning + 1, story: "second", outcome: ClinicOutcome.WalkedOut);
+        Record(memory, Morning + 2, story: "third", outcome: ClinicOutcome.WalkedOut);
+        Record(memory, Morning + 3, story: "fourth", outcome: ClinicOutcome.WalkedOut);
         Assert.Equal(new[] { "second", "third", "fourth" }, memory.Visits.Select(visit => visit.Story));
         Assert.Equal(5, memory.BeginVisit(OpioidTier.Codeine, Morning + 7 * 60, "first", "outfit"));
         Assert.Equal(30, memory.BeginVisit(OpioidTier.Codeine, Morning + 7 * 60, "second", "outfit"));

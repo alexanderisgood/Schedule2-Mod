@@ -9,7 +9,9 @@ namespace Schedule2.Core.Effects
     public enum EffectKind
     {
         Warmth, SlowPulse, Relief, HeavyLids, FentLean, Bloom, Pinball, DanceFloor, Hearts,
-        Bubbles, MoonBoots, SnowGlobe, AlleyCats, ShadowTag
+        Bubbles, MoonBoots, SnowGlobe, AlleyCats, ShadowTag,
+        SweetLeaf, DiscoBud, Wonderland, NeonHaze, FairyRing, Kaleidoscope, Heartbeat,
+        Aurora, Stardust, Pulsewave
     }
 
     public sealed class EffectActivity
@@ -102,6 +104,7 @@ namespace Schedule2.Core.Effects
     {
         public ProductEffect Main { get; }
         public EffectActivity Activity { get; }
+        public bool IsHybrid { get; }
         public float Strength { get; }
         public int Seconds => Main.Duration(Strength);
         public ProductEffect? Accent { get; }
@@ -111,9 +114,16 @@ namespace Schedule2.Core.Effects
         {
             Main = main;
             Activity = main.Signature;
+            IsHybrid = false;
             Strength = ProductEffect.Fraction(strength);
             Accent = accent != main && accentStrength > 0 ? accent : null;
             AccentStrength = Accent == null ? 0 : ProductEffect.Fraction(accentStrength);
+        }
+
+        private EffectPlan(ProductEffect main, float strength, EffectActivity hybrid) : this(main, strength)
+        {
+            Activity = hybrid;
+            IsHybrid = true;
         }
 
         internal EffectPlan(EffectPlan source, EffectActivity activity)
@@ -146,7 +156,12 @@ namespace Schedule2.Core.Effects
                     b = share;
                 }
             }
-            return first == null ? null : new EffectPlan(first, (float)a, other, (float)b);
+            if (first == null) return null;
+            // Keep the original timer, but play just the special scene. Neither ingredient
+            // can roll a second trip, add an accent or grant a movement bonus.
+            return HybridShow.Find(BlendRecipe.SpecialName(batch)) is { } hybrid
+                ? new EffectPlan(first, (float)a, hybrid)
+                : new EffectPlan(first, (float)a, other, (float)b);
 
             static bool Better(ProductEffect candidate, double share, ProductEffect? current, double previous) =>
                 share > previous || share == previous && (current == null || candidate.Kind < current.Kind);

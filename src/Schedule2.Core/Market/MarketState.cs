@@ -101,12 +101,15 @@ namespace Schedule2.Core.Market
         public float SizeMultiplier() => Joined ? Scale(.5f) : 1;
         public float ReferralMultiplier() => Joined ? Scale(.1f) : 1;
 
-        public void RecordCleanSale(string customerId, int minute = -1)
+        public void RecordCleanSale(string customerId, int minute = -1) =>
+            RecordCleanSale(customerId, minute, genericReview: true);
+
+        private void RecordCleanSale(string customerId, int minute, bool genericReview)
         {
             if (!IsMember(customerId)) return;
             var buyer = Members[customerId];
             buyer.CleanSales++;
-            if (buyer.CleanSales == 1 || buyer.CleanSales % 4 == 0)
+            if (genericReview && (buyer.CleanSales == 1 || buyer.CleanSales % 4 == 0))
                 Say(minute, buyer.Name, buyer.CleanSales == 1
                     ? "Mine was clean. Got exactly what I expected."
                     : "Been back a few times. Still good every time.");
@@ -141,9 +144,15 @@ namespace Schedule2.Core.Market
             buyer.Complaints++;
             int repeat = Math.Min(3, buyer.Complaints - 1);
             ChangeReputation(-(reaction ? 12 : 8) - repeat * 3);
-            Say(minute, buyer.Name, reaction
-                ? "That last batch made me sick. I'm sitting this one out."
-                : "Mine was cut. Anyone else have trouble with that batch?");
+            if (reaction)
+            {
+                string product = buyer.PendingReactionProductName;
+                Say(minute, buyer.Name, product.Length > 0
+                    ? $"{product} made me sick. I'm sitting this one out."
+                    : "That last batch made me sick. I'm sitting this one out.", buyer.PendingReactionProductId, -1);
+                buyer.PendingReactionProductId = buyer.PendingReactionProductName = "";
+            }
+            else Say(minute, buyer.Name, "Mine was cut. Anyone else have trouble with that batch?");
             foreach (var peer in Members.Values.Where(member => member.Unlocked))
             {
                 bool direct = peer == buyer;
@@ -171,11 +180,12 @@ namespace Schedule2.Core.Market
 
         public void Announce(string message, int minute = -1) => Say(minute, "", message);
 
-        public void Say(int minute, string sender, string text)
+        public void Say(int minute, string sender, string text, string productId = "", int opinion = 0)
         {
             // News remains readable by earlier saves. Its oldest entries may predate timestamps.
             News.Insert(0, sender.Length == 0 ? text : $"{sender}: {text}");
-            Messages.Insert(0, new MarketMessage { Minute = minute, Sender = sender, Text = text });
+            Messages.Insert(0, new MarketMessage
+                { Minute = minute, Sender = sender, Text = text, ProductId = productId, Opinion = opinion });
             if (News.Count > 12) News.RemoveRange(12, News.Count - 12);
             if (Messages.Count > 12) Messages.RemoveRange(12, Messages.Count - 12);
         }

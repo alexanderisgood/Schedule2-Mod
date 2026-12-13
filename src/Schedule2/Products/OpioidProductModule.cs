@@ -10,6 +10,8 @@ namespace Schedule2.Products
             OpioidRegistry.Initialize();
             HotBatchSystem.Register();
             MixingStations.Install();
+            NativeMixRecipes.Install();
+            ProductRecipePanel.Install();
             BuyerScare.Register();
             CustomerSales.Register();
         }

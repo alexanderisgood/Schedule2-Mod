@@ -35,7 +35,7 @@ namespace Schedule2.Core.Market
                 Joined = true, GroupName = group.GroupName, Day = day,
                 Reputation = group.Reputation, MemberCount = group.ActiveMemberCount(),
                 Reviews = group.Reviews().Take(12).Select(m => new MarketMessage
-                    { Minute = m.Minute, Sender = m.Sender, Text = m.Text }).ToArray(),
+                    { Minute = m.Minute, Sender = m.Sender, Text = m.Text, ProductId = m.ProductId }).ToArray(),
                 Posted = group.PostDay == day
             };
             if (!feed.Posted) return feed;

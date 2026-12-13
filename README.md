@@ -2,25 +2,25 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.129 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.129/Schedule2-v0.1.129-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.129)
+**[Download Schedule 2 v0.1.130 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.130/Schedule2-v0.1.130-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.130)
 
-For co-op, update the host and every joining player to v0.1.129 and restart both games. This update gives Unpressed MDMA an amber rock model, smaller collision shape and packaging support at both stations. Back up your save before updating. The packaging checks used simulated slots. In-game verification is pending.
+For co-op, update the host and every joining player to v0.1.130 and restart both games. This version adds a Pill Press minigame, ordered recipes in Products, a Mixing Journal and a new balance pass for custom products. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
 
 ---
 
 ## Feature Overview
 
-- **Afterburner** is a $10,000 skateboard at Shred Shack. Its custom deck has a swivelling booster and illuminated charge rails. Press **Left Shift** for a burst, tap **Space** for a normal jump or hold **Space** for 0.35 seconds to launch upwards. You can redirect a burst into a jump. The booster recharges in three seconds. The rider controls movement and other players receive the flames, tilt and trails.
+- **Afterburner** is a $10,000 skateboard at Shred Shack. Its custom deck has a swivelling booster and illuminated charge rails. Press **Left Shift** for a 0.6-second boost. Hold it to repeat after a one-second cooldown. Tap **Space** for a normal jump or hold for 0.35 seconds to launch upwards. The jump recharges separately in three seconds. In co-op the held deck and mounted board use the custom model, with flames, tilt and trails while riding.
 - **Street sales** pay a 5% bonus on successful walk-up offers, rounded to the nearest dollar with a $1 minimum. Contracts and dealer payouts keep their normal rates.
 - **City patrols** include two neutral cartel members who circulate between six districts while the cartel is active. They leave scripted encounters to the game. Police inventories get a daily check for missing equipment. One or two officers on foot carry a cosmetic patrol rifle, with assignments rotating each day.
 
 - **Five-Tier Opioid Progression (`Codeine` -> `Percs` -> `Morphine` -> `Heroin` -> `Fentanyl`):**
-  - Every opioid features high addictiveness (`0.62` to `0.98`) with monotonic street value and rank progression (`Hoodlum I` through `Block Boss I`).
+  - Every opioid features high addictiveness (`0.62` to `0.98`) with increasing rank requirements (`Hoodlum I` through `Block Boss I`).
   - **Dual Balance:** Supply scarcity (daily clinic caps, per-tier cooldowns, Prescription Audit heat, supplier order ceilings) combined with Hyland Point `FullRank` prestige, `vanceTrust`, and `dealerTrust` gates.
   - **Hot-Batch OD & Purity Math:** Mixing Tier 4 (`Heroin`) or Tier 5 (`Fentanyl`) balances sale price (`0.70x–1.45x`) against quadratic overdose risk above safe purity thresholds.
 - **Vance Walk-In Pain & Wellness & Dr. Martin Vance, MD:**
   - Find Vance Walk-In on the phone map in Westville, or open `VanceCare` and select **Show on map**. The storefront contains a reception and waiting area, exam room, and locked back storage room.
-  - Both players can check in at reception or use **VanceCare → Check in** on site. One person can see Vance at a time. Trust, limits and cooldowns are shared. Each patient pays their own fee and collects their own prescription. The host manages wholesale orders and clinic planters.
+  - Both players can check in at reception or use **VanceCare → Check in** on site. One person can see Vance at a time. Vance trust is shared. Each player has a separate daily Codeine allowance of 4, 8, 12 or 16 bottles at 0%, 25%, 50% or 75% trust. The other clinic products keep their shared limits and cooldowns. Each patient pays their own fee and collects their own prescription. The host manages wholesale orders and clinic planters.
   - New Codeine prescriptions come packed. For loose Codeine from an older save, use one Baggie per bottle at a Packaging Station. List **Codeine Syrup** under **Products → Opioids** for orders.
   - Mara Finch sells poppy seeds at her stand outside the clinic once the first Docks or Elite recipe unlocks. There is no additional rank requirement.
   - **Act I (`Hoodlum I`–`Hustler I`):** Scam Dr. Vance during clinic hours (`08:00–18:00`) for Codeine, Percs, and Morphine scripts.
@@ -35,12 +35,16 @@ For co-op, update the host and every joining player to v0.1.129 and restart both
 - **Oscar’s arcade equipment** adds the Uzi and RPG with original models, shop icons, animated charge strips, sound effects and vehicle fires.
 - **Lab equipment and products** include the Blotter Station and Pill Press. Oscar carries the equipment and supplies. Both players can load or collect a batch. The host keeps the timer and the player interacting with the machine uses their own inventory.
   - **Unpressed MDMA** is the amber rock. Mix it, package it at either Packaging Station or take it to the Pill Press. The pouch marked **Unpressed MDMA Mix** is a press-only batch.
-  - **Ecstasy** takes one loose Unpressed MDMA for four tablets in one game hour. Existing press jobs keep their original quantities.
-  - **Hustler I** unlocks 2C-B at the Pill Press. Select one Pulse Base for two tablets in one game hour. Oscar no longer sells finished tablets.
+  - **Ecstasy** takes one loose Unpressed MDMA or one selected loose MDMA mix for four tablets. Mixed tablets keep the properties, other ingredients and dilution of the input. Repressing a packet preserves its unit count. Existing jobs keep their original quantities.
+  - **Pill Press** uses a lever. Interact, let go, then hold Interact again and release in the green zone. A precise pull finishes in 45 game minutes. Other pulls take an hour. Cancel before the stroke finishes to keep the input.
+  - **Hustler I** unlocks 2C-B at the Pill Press. Select one Pulse Base for two tablets. Oscar no longer sells finished tablets.
   - **Bagman I** unlocks the LSD equipment. Load one Blotter Cartridge at the Blotter Station for three blotters in two game hours.
 - **Cartel influence** appears at the bottom of the Contacts map. Each paid customer deal takes one percentage point off influence in the buyer’s home region, down to zero. A bulk handover counts once.
 - **Customer groups** appear in Messages for guests too. Everyone can read reviews and check the daily stock list. The host controls posting and price visibility.
 - **[Mixing](#mixing)** lets either player make a new product or use Pharmaceutical Cut at a Mixing Station.
+- **Products → Show Recipe** shows the station, ingredients and yield for each step, in order. Select **All** to choose a different product. Host and guests share recorded recipes. Older mixes can show missing steps if the save has no record of the ingredients.
+- **Mixing Journal** tracks discoveries, prices, estimated returns and group reviews. The seven named pairs and three secret blends each have their own look and player effect. The journal hides undiscovered combinations.
+- **Customer tastes** affect repeat orders and feedback. The visiting hippies especially like LSD and Ecstasy.
 - **Customer history** appears under **View addiction by drug** during a handover. Hover or click to see each recorded substance and how its level changed. The host supplies these records in co-op.
 - **Mixing Mania** has a host action under **Settings → Schedule 2 → Find Nelson’s call**. With the Uncle Nelson objective active, use it to locate a payphone. It can restore a missing call when the game identifies one clear match. It leaves other calls and quest progress alone.
 - **[Player effects](#player-effects)** include five subtle opioid effects, randomised trips for LSD and 2C-B, a rhythm game and a friendship meter.
@@ -49,21 +53,37 @@ For co-op, update the host and every joining player to v0.1.129 and restart both
 
 ## Mixing
 
-Place an unpackaged product in the first slot and a second loose product in the mixer slot. Each pair makes **one** new unit. The preview shows how much you’ll get. Clear the output slot if it contains another product. Package the finished blend and select it in Products to list it for sale.
+Place an unpackaged product in the first slot and a second loose product in the mixer slot. Each pair makes **two units of a new product**. Mix up to three different active ingredients. Identical compositions cannot be mixed together. The preview shows how much you’ll get. Clear the output slot if it contains another product. Package the finished blend and select it in Products to list it for sale.
 
 | First product | Second product | Blend | Bonus property |
 | --- | --- | --- | --- |
 | Weed | Unpressed MDMA | Sweet Leaf | Euphoric |
 | Weed | Ecstasy | Disco Bud | Energizing |
-| Weed | LSD | Moon Garden | Thought-Provoking |
+| Weed | LSD | Wonderland | Thought-Provoking |
 | Weed | 2C-B | Neon Haze | Glowie |
 | Shrooms | Unpressed MDMA | Fairy Ring | Bright-Eyed |
 | LSD | 2C-B | Kaleidoscope | Electrifying |
 | Unpressed MDMA | Ecstasy | Heartbeat | Refreshing |
 
-Both orders give the same blend name for an even, uncut pair. A blend keeps up to eight properties, with the bonus added if there’s room. If the first product is a tablet, collect the unpressed mix and finish the stack at the Pill Press. Repressing preserves the number of units.
+Either slot order works. Each blend keeps up to eight properties, including its signature bonus. Mixing two products makes a finished blend. Adding a normal ingredient or Pharmaceutical Cut to tablets makes a packet for the Pill Press.
 
-**Pharmaceutical Cut** makes two units at half strength per pair. The preview identifies a cut before you start.
+The value of a fresh blend starts at the average of both inputs. Poor matches lose 15%, neutral pairs stay level and compatible recipes gain 10%, 20% or 30%. Reusing an active ingredient does not earn another compatibility bonus.
+
+**Pharmaceutical Cut** makes two units at half strength. Each pass lowers the value of each unit. For example, Unpressed MDMA starts at $110 and drops to $66, $34 and $15 on successive cuts. Further cuts also risk more refusals.
+
+| Product | Base value | Good mix | Maximum value |
+| --- | ---: | ---: | ---: |
+| Ecstasy | $35 | $60 | $85 |
+| Hyland Percs | $65 | $105 | $140 |
+| Codeine Syrup | $85 | $130 | $175 |
+| Unpressed MDMA | $110 | $175 | $230 |
+| 2C-B | $125 | $200 | $275 |
+| LSD | $140 | $220 | $300 |
+| Morphine | $150 | $240 | $320 |
+| Heroin | $200 | $330 | $450 |
+| Fentanyl | $275 | $425 | $550 |
+
+Values are per unit in the game. A negotiated payout can differ from market value.
 
 Plain cut weed shares its original strain’s Products listing. For example, if Granddaddy Purple is for sale, you can fill an order with clean and cut Granddaddy Purple together. The packaging, quantity and minimum quality still have to match. A standard first cut stays standard and the risk of a refusal drops by 20% relative to the usual cut risk.
 
@@ -147,7 +167,7 @@ Guest clients can load the item definitions in shared storage. Purchases, action
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.129/Schedule2-v0.1.129-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.130/Schedule2-v0.1.130-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

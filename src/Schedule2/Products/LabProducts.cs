@@ -13,6 +13,7 @@ using Schedule2.Assets;
 using Schedule2.Clinic;
 using Schedule2.Core.Effects;
 using Schedule2.Core.Lab;
+using Schedule2.Core.Market;
 using Schedule2.Logistics;
 using UnityEngine;
 using ItemCreator = S1API.Items.Storable.ItemCreator;
@@ -37,10 +38,10 @@ namespace Schedule2.Products
         private static readonly FieldInfo? NativeItem = AccessTools.Field(typeof(ItemInstance), "S1ItemInstance");
         private static readonly Spec[] Products =
         {
-            new Spec(Lsd, LabRecipe.Lsd.Name, "lsd_blotter", 125, .04f, $"Print at the Blotter Station from {RequiredRank(LabRecipe.Lsd)}."),
-            new Spec(TwoCb, LabRecipe.TwoCb.Name, "two_cb", 95, .11f, $"Press Pulse Base at the Pill Press from {RequiredRank(LabRecipe.TwoCb)}."),
-            new Spec(Ecstasy, "Ecstasy", "ecstasy", 82, .24f, "An MDMA tablet from the Pill Press."),
-            new Spec(Mdma, "Unpressed MDMA", MdmaRock.Asset, 72, .24f, "Loose MDMA crystals. Package for sale or take to the Pill Press.")
+            new Spec(Lsd, LabRecipe.Lsd.Name, "lsd_blotter", .04f, $"Print at the Blotter Station from {RequiredRank(LabRecipe.Lsd)}."),
+            new Spec(TwoCb, LabRecipe.TwoCb.Name, "two_cb", .11f, $"Press Pulse Base at the Pill Press from {RequiredRank(LabRecipe.TwoCb)}."),
+            new Spec(Ecstasy, "Ecstasy", "ecstasy", .24f, "An MDMA tablet from the Pill Press."),
+            new Spec(Mdma, "Unpressed MDMA", MdmaRock.Asset, .24f, "Loose MDMA crystals. Package for sale or take to the Pill Press.")
         };
         private static ProductKind? _kind;
         private static ChemistryStationRecipe? _mdmaRecipe;
@@ -103,11 +104,11 @@ namespace Schedule2.Products
         {
             var spec = FindSpec(output.SourceProductId, ItemManager.GetDefinition(output.SourceProductId)?.Name);
             if (spec == null)
-                return new ProductMixingOutputDefinition(output.MixName, output.SourceKind, Math.Clamp(output.SourcePrice, 1f, 999f));
+                return new ProductMixingOutputDefinition(output.MixName, output.SourceKind, Math.Clamp(output.SourcePrice, 1f, 300f));
 
             RegisterPresentation(spec, output.OutputId);
             return new ProductMixingOutputDefinition($"{spec.Name} · {output.MixName}", output.SourceKind,
-                Math.Clamp(output.CalculateNativeValue(spec.Price), 1f, 999f));
+                spec.Prices.WithEffects(output.CalculateNativeValue(spec.Price)));
         }
 
         private static Spec? FindSpec(string id, string? name) => Products.FirstOrDefault(spec => spec.Id == id ||
@@ -116,6 +117,18 @@ namespace Schedule2.Products
         internal static string? SubstanceId(ProductDefinition product) =>
             product is CustomProductDefinition custom && custom.ProductKind.Id == KindId
                 ? FindSpec(product.ID, product.Name)?.Id : null;
+
+        internal static void RefreshMarketValues()
+        {
+            foreach (var product in ItemManager.GetAllItemDefinitions().OfType<CustomProductDefinition>())
+            {
+                if (product.ProductKind.Id != KindId || FindSpec(product.ID, product.Name) is not { } spec) continue;
+                var band = spec.Prices;
+                bool original = product.ID == spec.Id;
+                float price = original ? band.Base : Math.Clamp(product.BasePrice, 1f, band.Maximum);
+                NativeProductPrices.Apply(product, price, band.Maximum, original ? band.Previous : null);
+            }
+        }
 
         internal static void CopyPresentation(string substance, string outputId)
         {
@@ -411,12 +424,12 @@ namespace Schedule2.Products
 
             internal GameObject? Model() => Id == Mdma ? MdmaRock.Model() : BundleLoader.LoadAuthoredPrefab(Asset);
 
-            internal Spec(string id, string name, string asset, int price, float addictiveness, string description)
+            internal Spec(string id, string name, string asset, float addictiveness, string description)
             {
                 Id = id;
                 Name = name;
                 Asset = asset;
-                Price = price;
+                Prices = ProductEconomy.For(id) ?? throw new ArgumentException(id);
                 Addictiveness = addictiveness;
                 Description = description;
                 Effect = ProductEffect.Find(id) ?? throw new ArgumentException(id);
@@ -425,7 +438,8 @@ namespace Schedule2.Products
             internal string Id { get; }
             internal string Name { get; }
             internal string Asset { get; }
-            internal int Price { get; }
+            internal PriceBand Prices { get; }
+            internal float Price => Prices.Base;
             internal float Addictiveness { get; }
             internal int Seconds => Effect.Seconds;
             internal string Description { get; }

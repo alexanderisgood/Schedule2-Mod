@@ -5,6 +5,8 @@ namespace Schedule2.Core.Market
         public int Minute { get; set; } = -1;
         public string Sender { get; set; } = "";
         public string Text { get; set; } = "";
+        public string ProductId { get; set; } = "";
+        public int Opinion { get; set; }
     }
 
     public sealed class MarketListing
@@ -27,7 +29,11 @@ namespace Schedule2.Core.Market
         public bool Lost { get; set; }
         public int NextOrderMinute { get; set; }
         public int LastReservationDay { get; set; } = -1;
+        public string PendingReactionProductId { get; set; } = "";
+        public string PendingReactionProductName { get; set; } = "";
     }
+
+    internal enum PurchaseOpinion { Satisfied, NewFavourite, Weak, Different, PoorBlend }
 
     public enum MarketOrderStatus { Pending, Accepted, Declined, Expired, Fulfilled, Missed }
 
