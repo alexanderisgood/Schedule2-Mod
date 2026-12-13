@@ -7,6 +7,7 @@ using S1API.Logging;
 using S1API.Products;
 using Schedule2.Clinic;
 using Schedule2.Core.Opioids;
+using Schedule2.Logistics;
 using Schedule2.Market;
 using Schedule2.UI;
 using UnityEngine;
@@ -14,7 +15,7 @@ using UnityEngine.UI;
 
 namespace Schedule2.Products
 {
-    internal static class MixingStations
+    internal static partial class MixingStations
     {
         private const string Interface = "ScheduleOne.UI.Stations.MixingStationInterface";
         private const string Station = "ScheduleOne.ObjectScripts.MixingStation";
@@ -75,7 +76,13 @@ namespace Schedule2.Products
         private static bool IsSpecial(string id) => id == OpioidCatalog.CuttingAgentId ||
             ItemManager.GetDefinition(id) is ProductDefinition && BatchProducts.Composition(id) != null;
 
-        private static bool Packaged(object item) => GameBridge.GetMember(item, "AppliedPackaging") is UnityEngine.Object wrapping && wrapping != null;
+        // A slot returns the base ItemInstance wrapper even for packaged products.
+        private static object ProductItem(object item) =>
+            GameBridge.GetGameType("ScheduleOne.Product.ProductItemInstance") is { } type
+                ? DispatchNative.Cast(item, type) ?? item : item;
+
+        internal static bool Packaged(object item) => GameBridge.GetMember(ProductItem(item), "AppliedPackaging")
+            is UnityEngine.Object wrapping && wrapping != null;
 
         private static bool CanStartNativeMix(object __instance, ref bool __result)
         {
@@ -97,13 +104,15 @@ namespace Schedule2.Products
             (IsSpecial(id) || GameBridge.GetMember(station, "ProductSlot") is { } input &&
                 GameBridge.GetMember(input, "ItemInstance") is { } source &&
                 GameBridge.GetMember(source, "ID") is string sourceId &&
-                BatchProducts.Composition(sourceId) is { } composition && PillBatches.UnpressedName(composition.Primary) != null);
+                BatchProducts.Composition(sourceId) is { } composition &&
+                (composition.Primary == LabProducts.Mdma || PillBatches.UnpressedName(composition.Primary) != null));
 
         private static bool ShowPreview(object __instance)
         {
             if (!Ready || GameBridge.GetMember(__instance, "Station") is not { } station) return true;
             try
             {
+                WatchStation(station);
                 if (CurrentJob(station) is { } active)
                 {
                     SetText(__instance, "PreviewLabel", $"{active.Quantity} × {ItemManager.GetDefinition(active.ProductId)?.Name ?? "Mixed batch"}");
@@ -122,13 +131,15 @@ namespace Schedule2.Products
                 string? unpressed = plan.Recipe.UnpressedName;
                 string label = unpressed == null ? plan.Recipe.Descriptor.Name : $"{unpressed} Mix";
                 string composition = BatchProducts.Describe(plan.Recipe.Descriptor.Composition);
-                SetText(__instance, "PreviewLabel", $"{plan.OutputUnits} {(plan.OutputUnits == 1 ? "unit" : "units")} · {label}");
+                SetText(__instance, "PreviewLabel", $"{plan.OutputUnits} × {label}");
                 SetText(__instance, "PreviewPropertiesLabel", unpressed == null ? composition : $"{composition}\nPill Press required");
                 if (GameBridge.GetMember(__instance, "PreviewIcon") is Image icon)
                 {
                     var powder = unpressed == null ? null : ItemManager.GetDefinition(
                         plan.Recipe.Descriptor.Composition.Primary == LabProducts.Ecstasy ? LabProducts.Mdma : PillBatches.PowderBag);
-                    icon.sprite = powder?.Icon ?? plan.Source.Icon;
+                    var accent = Core.Effects.EffectPlan.FromBatch(plan.Recipe.Descriptor.Composition);
+                    icon.sprite = powder?.Icon ?? (accent == null ? null : ItemManager.GetDefinition(accent.Value.Main.Id)?.Icon)
+                        ?? plan.Source.Icon;
                     icon.enabled = icon.sprite != null;
                 }
                 return false;
@@ -158,10 +169,10 @@ namespace Schedule2.Products
                     ReadPlan(station) is not { } plan) return;
 
                 string kind = plan.Recipe.Yield == 2 ? "Cut" : "Blend";
-                string composition = BatchProducts.Describe(plan.Recipe.Descriptor.Composition);
-                string detail = plan.Recipe.UnpressedName == null ? composition : "Collect the powder, then use the Pill Press";
+                string detail = plan.Recipe.UnpressedName == null
+                    ? $"Package for sale · ${plan.Recipe.Descriptor.Price:0} each" : "Finish at the Pill Press";
                 SetText(__instance, "InstructionLabel",
-                    $"{plan.OutputUnits} {(plan.OutputUnits == 1 ? "unit" : "units")} · {kind} · {detail}");
+                    $"{kind} · {plan.InputUnits} + {plan.InputUnits} → {plan.OutputUnits} · {detail}");
             }
             catch (Exception error) { ClinicUI.ReportFailure("Mixing Station status", error); }
         }
@@ -171,10 +182,11 @@ namespace Schedule2.Products
             if (!Ready || GameBridge.GetMember(__instance, "Station") is not { } station ||
                 !SpecialInput(station) && CurrentJob(station) == null) return true;
 
+            bool waiting = Pending(station);
             if (GameBridge.GetMember(__instance, "BeginButton") is Button button)
-                button.interactable = !_transferring && GameBridge.IsHost && CurrentJob(station) == null &&
+                button.interactable = !_transferring && !waiting && ClinicModule.Ready && CurrentJob(station) == null &&
                     GameBridge.GetMember(station, "CurrentMixOperation") == null && ReadPlan(station) != null;
-            SetText(__instance, "IngredientProblemLabel", GameBridge.IsHost ? "" : "The host starts cuts and blends.");
+            SetText(__instance, "IngredientProblemLabel", waiting ? "Waiting for the host…" : StationError(station));
             return false;
         }
 
@@ -182,38 +194,20 @@ namespace Schedule2.Products
         {
             if (!Ready || GameBridge.GetMember(__instance, "Station") is not { } station ||
                 !SpecialInput(station) && CurrentJob(station) == null) return true;
-            if (!GameBridge.IsHost || !ClinicModule.Ready || _transferring || MarketSaveData.MixerJobs is not { } jobs ||
-                StationId(station) is not { } key || jobs.ContainsKey(key) ||
+            if (!ClinicModule.Ready || _transferring || Pending(station) || CurrentJob(station) != null ||
                 GameBridge.GetMember(station, "CurrentMixOperation") != null) return false;
 
             try
             {
-                if (ReadPlan(station) is not { } plan) return false;
-                ItemDefinition? output = plan.Recipe.UnpressedName == null
-                    ? BatchProducts.Create(plan.Recipe.Descriptor) : PillBatches.CreateUnpressed(plan.Recipe);
-                if (output == null) return false;
-                if (GameBridge.GetMember(station, "OutputSlot") is not { } slot || !Fits(slot, output, plan.OutputUnits))
+                if (StationId(station) is not { } key || ReadPlan(station) is not { } plan) return false;
+                if (!GameBridge.IsHost)
                 {
-                    SetText(__instance, "IngredientProblemLabel", "Clear the output slot first.");
+                    RequestStart(key, plan);
+                    UpdateBeginButton(__instance);
                     return false;
                 }
-                object? leftoverSource = Copy(plan.Product, Quantity(plan.ProductSlot) - plan.InputUnits);
-                object? leftoverMixer = Copy(plan.Ingredient, Quantity(plan.MixerSlot) - plan.InputUnits);
-                _transferring = true;
-                int minutes = GameBridge.GetMember(station, "MixTimePerItem") is int time ? Math.Max(1, time) : 5;
-                jobs.Add(key, new Job { ProductId = output.ID, Quantity = plan.OutputUnits, ReadyAt = ClinicModule.Now + minutes * plan.InputUnits });
-                try
-                {
-                    SetItem(plan.ProductSlot, leftoverSource);
-                    SetItem(plan.MixerSlot, leftoverMixer);
-                }
-                catch
-                {
-                    jobs.Remove(key);
-                    SetItem(plan.ProductSlot, plan.Product);
-                    SetItem(plan.MixerSlot, plan.Ingredient);
-                    throw;
-                }
+                string error = StartJob(station, key, plan);
+                SetText(__instance, "IngredientProblemLabel", error);
                 ShowPreview(__instance);
                 RefreshInstruction(__instance);
             }
@@ -221,8 +215,55 @@ namespace Schedule2.Products
             {
                 ClinicUI.ReportFailure("Starting a cut or blend", error);
             }
-            finally { _transferring = false; }
             return false;
+        }
+
+        // Local and remote clicks share one transaction. Only the host reads
+        // the live slots, computes yield, debits ingredients and creates output.
+        private static string StartJob(object station, string key, Plan plan)
+        {
+            if (!GameBridge.IsHost || !Ready || !ClinicModule.Ready || _transferring ||
+                MarketSaveData.MixerJobs is not { } jobs || jobs.ContainsKey(key) ||
+                GameBridge.GetMember(station, "CurrentMixOperation") != null)
+                return "The station is busy.";
+            if (GameBridge.GetMember(plan.ProductSlot, "IsRemovalLocked") is true ||
+                GameBridge.GetMember(plan.MixerSlot, "IsRemovalLocked") is true)
+                return "Wait for the station to release the ingredients.";
+            ItemDefinition? output = plan.Recipe.UnpressedName == null
+                ? BatchProducts.Create(plan.Recipe.Descriptor) : PillBatches.CreateUnpressed(plan.Recipe);
+            if (output == null || output.ID == plan.Source.ID || output.ID == GameBridge.GetMember(plan.Ingredient, "ID") as string)
+                return "This recipe needs a distinct output. Check the ingredients.";
+            if (GameBridge.GetMember(station, "OutputSlot") is not { } slot || !Fits(slot, output, plan.OutputUnits))
+                return "Clear the output slot first.";
+
+            int sourceLeft = Quantity(plan.ProductSlot) - plan.InputUnits;
+            int mixerLeft = Quantity(plan.MixerSlot) - plan.InputUnits;
+            var leftoverSource = Copy(plan.Product, sourceLeft);
+            var leftoverMixer = Copy(plan.Ingredient, mixerLeft);
+            int minutes = GameBridge.GetMember(station, "MixTimePerItem") is int time ? Math.Max(1, time) : 5;
+            var job = new Job { ProductId = output.ID, Quantity = plan.OutputUnits,
+                ReadyAt = ClinicModule.Now + minutes * plan.InputUnits,
+                Descriptor = Newtonsoft.Json.JsonConvert.SerializeObject(plan.Recipe.Descriptor, Newtonsoft.Json.Formatting.None) };
+            jobs.Add(key, job);
+            _transferring = true;
+            try
+            {
+                SetItem(plan.ProductSlot, leftoverSource);
+                SetItem(plan.MixerSlot, leftoverMixer);
+                if (!Matches(plan.ProductSlot, plan.Source.ID, sourceLeft) ||
+                    !Matches(plan.MixerSlot, (string)GameBridge.GetMember(plan.Ingredient, "ID")!, mixerLeft))
+                    throw new InvalidOperationException("The mixing station refused an input change.");
+            }
+            catch
+            {
+                jobs.Remove(key);
+                try { SetItem(plan.ProductSlot, plan.Product); }
+                finally { SetItem(plan.MixerSlot, plan.Ingredient); }
+                throw;
+            }
+            finally { _transferring = false; }
+            NotifyGuests(key, job);
+            return "";
         }
 
         private static void Finish(object __instance)
@@ -243,8 +284,16 @@ namespace Schedule2.Products
                 _transferring = true;
                 int total = Quantity(slot) + job.Quantity;
                 var product = Native(output.CreateInstance(total));
+                if (GameBridge.GetMember(product, "ID") as string != job.ProductId) return;
+                var before = GameBridge.GetMember(slot, "ItemInstance");
                 SetItem(slot, product);
+                if (!Matches(slot, job.ProductId, total))
+                {
+                    SetItem(slot, before);
+                    return;
+                }
                 jobs.Remove(key);
+                NotifyGuests(key, null);
                 if (output is CustomProductDefinition custom && !ProductManager.DiscoveredProducts.Any(item => item.ID == output.ID))
                     custom.Discover();
                 if (ui != null)
@@ -265,13 +314,24 @@ namespace Schedule2.Products
 
         private static void SetItem(object slot, object? item) => Find(slot.GetType(), "SetStoredItem").Invoke(slot, new[] { item, (object)true });
 
-        private static bool Fits(object slot, ItemDefinition output, int count) =>
-            Find(slot.GetType(), "GetCapacityForItem").Invoke(slot, new[] { Native(output.CreateInstance(count)), (object)true }) is int capacity && capacity >= count;
+        private static bool Matches(object slot, string id, int count) =>
+            Quantity(slot) == count && (count == 0 || GameBridge.GetMember(slot, "ItemInstance") is { } item &&
+                GameBridge.GetMember(item, "ID") as string == id);
 
-        private static string? StationId(object station) => GameBridge.GetMember(station, "GUID")?.ToString();
+        private static bool Fits(object slot, ItemDefinition output, int count)
+        {
+            // Similar properties or borrowed visuals do not make two products stackable.
+            if (count < 1 || !Matches(slot, output.ID, Quantity(slot))) return false;
+            var sample = Native(output.CreateInstance(count));
+            return GameBridge.GetMember(sample, "ID") as string == output.ID &&
+                Find(slot.GetType(), "GetCapacityForItem").Invoke(slot, new[] { sample, (object)true }) is int space && space >= count;
+        }
+
+        private static string? StationId(object station) =>
+            Guid.TryParse(GameBridge.GetMember(station, "GUID")?.ToString(), out var id) && id != Guid.Empty ? id.ToString() : null;
 
         private static Job? CurrentJob(object station) => StationId(station) is { } key &&
-            MarketSaveData.MixerJobs?.TryGetValue(key, out var job) == true ? job : null;
+            (GameBridge.IsHost ? MarketSaveData.MixerJobs : GuestJobs)?.TryGetValue(key, out var job) == true ? job : null;
 
         private static Plan? ReadPlan(object station)
         {
@@ -284,6 +344,8 @@ namespace Schedule2.Products
                 ItemManager.GetDefinition(sourceId) is not ProductDefinition source) return null;
             int units = Math.Min(Quantity(productSlot), Quantity(mixerSlot));
             if (GameBridge.GetMember(station, "MaxMixQuantity") is int maximum && maximum > 0) units = Math.Min(units, maximum);
+            if (SameSlot(productSlot, mixerSlot)) return null;
+            product = ProductItem(product);
             var quality = (Quality)Convert.ToInt32(GameBridge.GetMember(product, "Quality") ?? (int)Quality.Standard);
             var recipe = units > 0 ? BatchProducts.Preview(source, ingredientId, quality) : null;
             if (recipe == null) return null;
@@ -306,6 +368,7 @@ namespace Schedule2.Products
             public string ProductId { get; set; } = "";
             public int Quantity { get; set; }
             public int ReadyAt { get; set; }
+            public string? Descriptor { get; set; }
         }
 
         private sealed class Plan

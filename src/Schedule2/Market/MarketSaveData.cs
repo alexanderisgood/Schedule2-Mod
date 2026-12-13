@@ -27,11 +27,14 @@ namespace Schedule2.Market
         private Dictionary<string, MixingStations.Job> _mixerJobs = new();
 
         private static MarketSaveData? _current;
+        // Joining players receive product definitions before a local save exists.
+        private static readonly Dictionary<string, BatchComposition> Received = new();
 
         internal static MarketState? Group => _current?._group;
         internal static RivalMarketState? Rivals => _current?._rivals;
         internal static Dictionary<string, CustomerDependence>? Customers => _current?._customers;
-        internal static Dictionary<string, BatchComposition>? Compositions => _current?._compositions;
+        internal static Dictionary<string, BatchComposition>? Compositions =>
+            GameBridge.IsHost ? _current?._compositions : Received;
         internal static Dictionary<string, MixingStations.Job>? MixerJobs => _current?._mixerJobs;
         internal static bool Invited => _current?._invited == true;
 
@@ -45,6 +48,10 @@ namespace Schedule2.Market
             if (_current != null) _current._invited = true;
         }
 
-        internal static void Reset() => _current = null;
+        internal static void Reset()
+        {
+            _current = null;
+            Received.Clear();
+        }
     }
 }

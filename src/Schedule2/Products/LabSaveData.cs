@@ -14,14 +14,17 @@ namespace Schedule2.Products
         private Dictionary<string, BatchProducts.BatchDescriptor> _unpressed = new();
 
         internal static Dictionary<string, LabBatch>? Batches { get; private set; }
-        internal static Dictionary<string, BatchProducts.BatchDescriptor>? Unpressed { get; private set; }
+        private static readonly Dictionary<string, BatchProducts.BatchDescriptor> Received = new();
+        private static Dictionary<string, BatchProducts.BatchDescriptor>? _hostPackets;
+        internal static Dictionary<string, BatchProducts.BatchDescriptor>? Unpressed =>
+            GameBridge.IsHost ? _hostPackets : Received;
 
         public override SaveableLoadOrder LoadOrder => SaveableLoadOrder.BeforeBaseGame;
 
         protected override void OnCreated()
         {
             Batches = _batches;
-            Unpressed = _unpressed;
+            _hostPackets = _unpressed;
         }
 
         protected override void OnLoaded()
@@ -33,7 +36,8 @@ namespace Schedule2.Products
         internal static void Reset()
         {
             Batches = null;
-            Unpressed = null;
+            _hostPackets = null;
+            Received.Clear();
         }
     }
 }

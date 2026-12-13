@@ -100,18 +100,23 @@ namespace Schedule2.Products
 
         private static void Respond(int peer, string request)
         {
-            if (BatchTransfer.RequestedId(request) is not { } id ||
-                _descriptors?.Invoke(null, null) is not Array entries) return;
+            if (BatchTransfer.RequestedId(request) is { } id && Descriptor(id) is { } json &&
+                BatchTransfer.Reply(request, json) is { } reply)
+                BunkerJoin.Channel?.ToClient(peer, reply);
+        }
+
+        internal static string? Descriptor(string id)
+        {
+            if (!GameBridge.IsHost || _descriptors?.Invoke(null, null) is not Array entries) return null;
             foreach (var row in entries)
             {
                 if (row == null || GameBridge.GetMember(row, "ProductId") as string != id ||
                     GameBridge.GetMember(row, "ProviderId") as string != BatchProducts.ProviderId ||
                     GameBridge.GetMember(row, "ProviderVersion") is not 1 ||
                     GameBridge.GetMember(row, "ProviderData") is not string json) continue;
-                if (BatchTransfer.Reply(request, json) is { } reply)
-                    BunkerJoin.Channel?.ToClient(peer, reply);
-                return;
+                return json;
             }
+            return null;
         }
 
         internal static void Tick()

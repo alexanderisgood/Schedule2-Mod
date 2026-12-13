@@ -24,7 +24,7 @@ public sealed class LabRecipeTests
 
     [Theory]
     [InlineData(LabRecipe.PillPress, LabRecipe.PulseBase, ProductEffect.TwoCb, 2, 60)]
-    [InlineData(LabRecipe.PillPress, ProductEffect.Mdma, ProductEffect.Ecstasy, 3, 60)]
+    [InlineData(LabRecipe.PillPress, ProductEffect.Mdma, ProductEffect.Ecstasy, 4, 60)]
     [InlineData(LabRecipe.BlotterStation, LabRecipe.Cartridge, ProductEffect.Lsd, 3, 120)]
     public void TimedBatchRetainsOutputAndQuantityAfterReload(string station, string input, string output,
         int count, int minutes)
@@ -50,6 +50,15 @@ public sealed class LabRecipeTests
         Assert.Equal(expected, batch.Recipe()!.Output);
         Assert.Equal(3, batch.OutputCount());
         Assert.Equal(321, batch.ReadyAt);
+    }
+
+    [Fact]
+    public void NewYieldDoesNotChangeAStartedThreeTabletBatch()
+    {
+        var saved = LabRecipe.Ecstasy.Start(175);
+        saved.Quantity = 3;
+        Assert.Equal(3, Reload(saved).OutputCount());
+        Assert.Equal(4, LabRecipe.Ecstasy.Start(175).OutputCount());
     }
 
     [Fact]

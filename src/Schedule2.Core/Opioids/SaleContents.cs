@@ -15,6 +15,12 @@ namespace Schedule2.Core.Opioids
         public IReadOnlyDictionary<string, int> Units => _units;
         public int Cuts { get; private set; }
 
+        // A full region is 1.0. The reward is per paid handoff, even when
+        // that handoff contains multiple stacks or several different products.
+        public float InfluenceChange(float current, float payment) =>
+            _units.Count != 0 && payment > 0 && float.IsFinite(payment) && current is > 0 and <= 1
+                ? -Math.Min(.01f, current) : 0f;
+
         public void Add(string id, int quantity, string? generatedOpioidName = null, float otherMarketValue = 0,
             int compositionCuts = 0)
         {

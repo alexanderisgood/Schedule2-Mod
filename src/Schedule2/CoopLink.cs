@@ -20,7 +20,7 @@ namespace Schedule2
         private static readonly JsonSerializerSettings Options = new()
         {
             TypeNameHandling = TypeNameHandling.None, MetadataPropertyHandling = MetadataPropertyHandling.Ignore,
-            MaxDepth = 8, DefaultValueHandling = DefaultValueHandling.Ignore, CheckAdditionalContent = true
+            MaxDepth = 8, CheckAdditionalContent = true
         };
 
         internal static T? Read<T>(string body) where T : class => JsonConvert.DeserializeObject<T>(body, Options);
@@ -50,19 +50,41 @@ namespace Schedule2
                 BatchJoin.Enqueue(peer, text);
                 return;
             }
-            if (!ClinicModule.Ready || text.Length < 2 || text[0] is not ('C' or 'D') || Inbox.Count >= 64) return;
+            if (!ClinicModule.Ready || text.Length is < 2 or > MaxLength ||
+                text[0] is not ('C' or 'D' or 'G' or 'M' or 'L' or 'P' or 'B') || Inbox.Count >= 96) return;
             Inbox.Enqueue((peer, text));
+        }
+
+        internal static object? Connection(Player player)
+        {
+            if (player.IsLocal || GameBridge.GetMember(player, "S1Player") is not { } native) return null;
+            var owner = GameBridge.GetMember(native, "Owner");
+            if (owner != null && GameBridge.GetMember(owner, "ClientId") is int id && id >= 0) return owner;
+            return GameBridge.GetMember(native, "Connection");
         }
 
         internal static Player? PlayerFor(int peer)
         {
             foreach (var player in Player.All)
             {
-                if (player == null || player.IsLocal || GameBridge.GetMember(player, "S1Player") is not { } native) continue;
-                var owner = GameBridge.GetMember(native, "Connection") ?? GameBridge.GetMember(native, "Owner");
-                if (owner != null && GameBridge.GetMember(owner, "ClientId") is int id && id == peer) return player;
+                if (player != null && Connection(player) is { } owner &&
+                    GameBridge.GetMember(owner, "ClientId") is int id && id == peer) return player;
             }
             return null;
+        }
+
+        internal static void Broadcast(char channel, object message)
+        {
+            if (!GameBridge.IsHost || BunkerJoin.Channel == null) return;
+            foreach (var player in Player.All)
+            {
+                try
+                {
+                    if (player != null && Connection(player) is { } owner &&
+                        GameBridge.GetMember(owner, "ClientId") is int id && id >= 0) Send(id, channel, message);
+                }
+                catch (Exception error) { Logger.Warning($"Skipping disconnected player: {error.GetBaseException().Message}"); }
+            }
         }
 
         internal static void Tick()
@@ -77,6 +99,11 @@ namespace Schedule2
                     if (GameBridge.IsHost != peer.HasValue) continue;
                     string body = text.Substring(1);
                     if (text[0] == 'C') ClinicCoop.Receive(peer, body);
+                    else if (text[0] == 'B') BatchCatalog.Receive(peer, body);
+                    else if (text[0] == 'G') GroupSync.Receive(peer, body);
+                    else if (text[0] == 'M') MixingStations.Receive(peer, body);
+                    else if (text[0] == 'P') LabStations.Receive(peer, body);
+                    else if (text[0] == 'L') DealerSync.Receive(peer, body);
                     else DependenceSync.Receive(peer, body);
                 }
                 catch (Exception error)
@@ -85,14 +112,21 @@ namespace Schedule2
                 }
             }
             ClinicCoop.Tick();
+            MixingStations.TickGuest();
+            LabStations.Tick();
         }
 
         internal static void Reset()
         {
             Inbox.Clear();
             BatchJoin.Reset();
+            BatchCatalog.Reset();
             ClinicCoop.Reset();
             DependenceSync.Reset();
+            GroupSync.Reset();
+            DealerSync.Reset();
+            MixingStations.ResetCoop();
+            LabStations.ResetCoop();
         }
     }
 }

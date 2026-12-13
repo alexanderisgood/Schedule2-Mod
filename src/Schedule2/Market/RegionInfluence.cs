@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using S1API.Map;
 using Schedule2.Clinic;
 using Schedule2.UI;
@@ -8,13 +9,14 @@ using Cartel = S1API.Cartel.Cartel;
 
 namespace Schedule2.Market
 {
-    // Contacts selects one region at a time. Keep the strip on the stationary
-    // screen rather than on the scrollable, zoomable set of relationship circles.
+    // The phone keeps screens alive and rotates their parent when switching apps.
+    // Use Contacts' stationary map viewport, never the shared phone canvas.
     internal static class RegionInfluence
     {
         internal const string Contacts = "ScheduleOne.UI.Phone.ContactsApp.ContactsApp";
         private static float _next;
         private static Component? _app;
+        private static MemberInfo? _activeApp;
         private static RectTransform? _panel, _fill;
         private static Text? _influence, _reputation;
 
@@ -25,15 +27,52 @@ namespace Schedule2.Market
             _next = 0;
         }
 
+        internal static void Hide()
+        {
+            if (_panel != null && _panel.gameObject.activeSelf) _panel.gameObject.SetActive(false);
+        }
+
+        internal static GameObject? ActiveApp()
+        {
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            if (_activeApp == null && GameBridge.GetGameType("ScheduleOne.UI.Phone.Phone") is { } phone)
+                _activeApp = (MemberInfo?)phone.GetProperty("ActiveApp", flags) ?? phone.GetField("ActiveApp", flags);
+            return (_activeApp switch
+            {
+                PropertyInfo p => p.GetValue(null),
+                FieldInfo f => f.GetValue(null),
+                _ => null
+            }) as GameObject;
+        }
+
         internal static void Tick()
         {
-            if (!ClinicModule.Ready || Time.unscaledTime < _next) return;
-            _next = Time.unscaledTime + .5f;
+            if (!ClinicModule.Ready) { Hide(); return; }
+            bool visible = _panel != null && _panel.gameObject.activeSelf;
+            if (!visible && Time.unscaledTime < _next) return;
             try
             {
+                // Check ownership every frame while visible, even during the
+                // quarter-second between data updates or a direct app switch.
+                var active = ActiveApp();
+                if (active == null || !active.activeInHierarchy ||
+                    visible && !_panel!.IsChildOf(active.transform))
+                {
+                    Hide();
+                    _next = Time.unscaledTime + .2f;
+                    return;
+                }
+                if (Time.unscaledTime < _next) return;
+                _next = Time.unscaledTime + .25f;
                 if (_app == null) _app = GameBridge.NativeSingleton(Contacts) as Component;
-                if (_app == null || RectOf(GameBridge.GetMember(_app, "uiScreen")) is not { } screen ||
-                    screen == null || !screen.gameObject.activeInHierarchy) return;
+                if (_app == null || GameBridge.GetMember(_app, "RegionUIs") == null ||
+                    RectOf(GameBridge.GetMember(_app, "ScrollRect")) is not { } screen ||
+                    screen == null || !screen.gameObject.activeInHierarchy || !screen.IsChildOf(active.transform) ||
+                    screen.rect.width <= 0 || screen.rect.height <= 0)
+                {
+                    Hide();
+                    return;
+                }
 
                 // Only the six game regions have an S1API influence value. A locked
                 // or expansion region keeps its native unlock instructions.
@@ -42,7 +81,7 @@ namespace Schedule2.Market
                     !Enum.TryParse<Region>(GameBridge.GetMember(_app, "SelectedRegion")?.ToString(), out var region) ||
                     !Enum.IsDefined(typeof(Region), region))
                 {
-                    if (_panel != null) _panel.gameObject.SetActive(false);
+                    Hide();
                     return;
                 }
 
@@ -57,19 +96,19 @@ namespace Schedule2.Market
                     var local = screen.InverseTransformPoint(edge);
                     bottom = Mathf.Clamp((local.y - screen.rect.yMin) / screen.rect.height + .012f, bottom, .26f);
                 }
-                // The right-hand column contains the selected customer's name and data.
-                ClinicUI.Stretch(_panel, new Vector2(.012f, bottom), new Vector2(.683f, bottom + .082f));
+                // The native map already excludes the selected customer's details.
+                ClinicUI.Stretch(_panel, new Vector2(.018f, bottom), new Vector2(.972f, bottom + .1f));
                 float? value = Cartel.Instance?.Influence?.GetInfluence(region);
                 int percent = value is float v && float.IsFinite(v) && v >= 0 ?
                     Mathf.RoundToInt(Mathf.Clamp01(v) * 100) : -1;
                 _influence!.text = $"{region}   ·   Cartel influence  " + (percent < 0 ? "—" : $"{percent}%");
                 ClinicUI.Stretch(_fill!, Vector2.zero, new Vector2(Math.Max(0, percent) / 100f, 1));
-                var group = CustomerMarket.Group;
-                _reputation!.text = group is { Joined: true } ? MarketMessages.ReputationText(group) : "";
+                _reputation!.text = GroupSync.Reputation is int rep ? MarketMessages.ReputationText(rep) : "";
             }
             catch (Exception error)
             {
-                if (_panel != null) _panel.gameObject.SetActive(false);
+                Hide();
+                _next = Time.unscaledTime + 1f;
                 ClinicUI.ReportFailure("Reading regional cartel influence in Contacts", error);
             }
         }
@@ -102,6 +141,7 @@ namespace Schedule2.Market
 
         private static void Remove()
         {
+            Hide();
             if (_panel != null) UnityEngine.Object.Destroy(_panel.gameObject);
             _panel = _fill = null;
             _influence = _reputation = null;

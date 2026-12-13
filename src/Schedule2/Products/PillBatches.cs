@@ -16,6 +16,7 @@ namespace Schedule2.Products
     {
         internal const int StackLimit = 20;
         internal const string PowderBag = "baggie";
+        internal const string Prefix = "schedule2:unpressed_";
         private static readonly Log Logger = new Log("Schedule2.PillPress");
         private static GameObject? _mdmaPouch;
         private static Sprite? _mdmaIcon;
@@ -31,10 +32,18 @@ namespace Schedule2.Products
         {
             if (LabSaveData.Unpressed is not { } entries) return null;
             var data = recipe.Descriptor;
-            string id = BatchTransfer.DescriptorId("schedule2:unpressed_", JsonConvert.SerializeObject(data, Formatting.None));
+            string id = BatchTransfer.DescriptorId(Prefix, JsonConvert.SerializeObject(data, Formatting.None));
             var packet = Register(id, data);
             if (packet != null) entries[id] = data;
             return packet;
+        }
+
+        internal static bool RestoreFromHost(string id, BatchProducts.BatchDescriptor data)
+        {
+            if (UnpressedName(data.Composition.Primary) == null || Register(id, data) is not { } packet) return false;
+            ItemManager.EnsureItemRegistered(packet);
+            if (LabSaveData.Unpressed is { } entries) entries[id] = data;
+            return true;
         }
 
         internal static void Restore(IReadOnlyDictionary<string, BatchProducts.BatchDescriptor> entries)

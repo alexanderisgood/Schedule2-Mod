@@ -43,6 +43,8 @@ namespace Schedule2.Market
         private static float _height;
         private static float _postOffset;
         private static bool _ownsTyping;
+        internal static bool ViewingMessages => _screen != null && _screen.gameObject.activeInHierarchy &&
+            RegionInfluence.ActiveApp() is { } app && app != null && _screen.IsChildOf(app.transform);
 
         internal static void Install(HarmonyLib.Harmony harmony)
         {
@@ -89,7 +91,7 @@ namespace Schedule2.Market
             }
         }
 
-        private static bool NameHasFocus => _name != null && _name.isActiveAndEnabled && _name.isFocused;
+        private static bool NameHasFocus => _name != null && _name.isActiveAndEnabled && _name.isFocused && ViewingMessages;
 
         internal static void UpdateNameInput()
         {
@@ -108,7 +110,14 @@ namespace Schedule2.Market
             }
         }
 
-        private static bool OnSetPhoneOpen(bool __0) => __0 || (!NameHasFocus && !_ownsTyping);
+        private static bool OnSetPhoneOpen(bool __0)
+        {
+            if (__0) return true;
+            if (NameHasFocus) return false;
+            RegionInfluence.Hide();
+            CloseGroup();
+            return true;
+        }
 
         private static void OnSetOpen(object __instance, bool __0)
         {
@@ -119,6 +128,9 @@ namespace Schedule2.Market
                     CloseGroup();
                     return;
                 }
+                if (GameBridge.GetMember(__instance, "mainMessagesUIScreen") == null) return;
+                RegionInfluence.Hide();
+                GroupSync.Request(opening: true);
                 Attach(__instance);
                 KeepGroupPinned();
             }
@@ -236,25 +248,25 @@ namespace Schedule2.Market
             return Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(.5f, .5f), 100f);
         }
 
-        private static string Preview(MarketState group)
+        private static string Preview(GroupFeed group)
         {
-            int day = ClinicModule.Now / 1440;
-            var review = group.Reviews().FirstOrDefault();
-            if (review != null && (group.PostDay != day || review.Minute >= group.PostCreatedMinute))
+            var review = group.Reviews.FirstOrDefault();
+            if (review != null && (!group.Posted || review.Minute >= group.PostCreatedMinute))
             {
                 string text = $"{review.Sender}: {review.Text}";
                 return text.Length > 58 ? text.Substring(0, 57) + "…" : text;
             }
-            if (group.PostDay != day) return "Your stock list goes out at 8 a.m.";
-            var item = group.Listings.FirstOrDefault(stock => group.AvailableStock(stock.ProductId) > 0);
-            if (item == null) return group.Listings.Count > 0 ? "You: Today's list is out of stock." : "You: Stock list is empty.";
+            if (!group.Posted) return "The stock list goes out at 8 a.m.";
+            string sender = GameBridge.IsHost ? "You" : "Host";
+            var item = group.Listings.FirstOrDefault(stock => stock.Available > 0);
+            if (item == null) return group.Listings.Length > 0 ? $"{sender}: Today's list is out of stock." : $"{sender}: Stock list is empty.";
             string price = group.ShowPrices ? $" · ${item.Price:0} each" : "";
-            return $"You: {item.Name}{price}";
+            return $"{sender}: {item.Name}{price}";
         }
 
         private static bool OnExit(object __0)
         {
-            if (_group == null || !_group.gameObject.activeInHierarchy) return true;
+            if (_group == null || !_group.gameObject.activeInHierarchy || !ViewingMessages) return true;
             var used = AccessTools.Property(__0.GetType(), "Used");
             if (used?.CanWrite == true) used.SetValue(__0, true);
             else if (AccessTools.Property(__0.GetType(), "used") is { CanWrite: true } nativeUsed)
@@ -266,7 +278,7 @@ namespace Schedule2.Market
 
         private static void OnConnectionsOpen(object __instance, bool __0)
         {
-            if (!__0) return;
+            if (!__0) { RegionInfluence.Hide(); return; }
             try
             {
                 RegionInfluence.Opened(__instance);
@@ -313,7 +325,8 @@ namespace Schedule2.Market
 
         private static void OpenGroup()
         {
-            if (_screen == null || CustomerMarket.Group is not { } group) return;
+            if (_screen == null || GroupSync.View is not { } group || !group.Joined && !CustomerMarket.CanJoin) return;
+            GroupSync.Request(opening: true);
             CloseGroup();
             if (_group != null) UnityEngine.Object.Destroy(_group.gameObject);
             _group = Box(_screen, Surface, 0, 0, 1, 1, true);
@@ -336,7 +349,8 @@ namespace Schedule2.Market
             Button(header, "Stock", () => ScrollTo(_postOffset), .79f, buttonBottom, .974f, buttonTop, out _, Green, Surface);
             _reputation = Label(header, "", 18, .04f, .03f, .96f, .33f, Muted);
             _reputation.alignment = TextAnchor.MiddleCenter;
-            var viewport = Box(_group, Surface, .035f, .098f, .965f, .854f, true);
+            bool canPost = GameBridge.IsHost;
+            var viewport = Box(_group, Surface, .035f, canPost ? .098f : .014f, .965f, .854f, true);
             viewport.gameObject.AddComponent<Mask>().showMaskGraphic = false;
             var scroll = viewport.gameObject.AddComponent<ScrollRect>();
             _scroll = scroll;
@@ -348,6 +362,12 @@ namespace Schedule2.Market
             _rows = Box(viewport, Surface, 0, 1, 1, 1);
             _rows.pivot = new Vector2(.5f, 1);
             scroll.content = _rows;
+
+            if (!canPost)
+            {
+                Refresh();
+                return;
+            }
 
             // Keep the controls within reach even if today's list is taller than the phone.
             var actions = Box(_group, Header, 0, 0, 1, .098f);
@@ -405,8 +425,9 @@ namespace Schedule2.Market
         {
             try
             {
-                var state = CustomerMarket.Group;
+                var state = GroupSync.View;
                 bool visible = CustomerMarket.CanJoin || state is { Joined: true };
+                if (!visible && _group != null && _group.gameObject.activeSelf) CloseGroup();
                 if (_entry != null) _entry.gameObject.SetActive(visible);
                 if (_entryText != null)
                     _entryText.text = state is { Joined: true } ? state.GroupName : "New group";
@@ -424,7 +445,7 @@ namespace Schedule2.Market
                 if (_title != null) _title.text = group.GroupName;
                 if (_reputation != null && _noticeUntil == 0)
                 {
-                    _reputation.text = $"{ReputationText(group)}   ·   {MemberText(group)}";
+                    _reputation.text = $"{ReputationText(group.Reputation)}   ·   {MemberText(group.MemberCount)}";
                 }
 
                 RenderConversation(group);
@@ -435,38 +456,39 @@ namespace Schedule2.Market
             }
         }
 
-        internal static string MemberText(MarketState group)
-        {
-            int count = group.ActiveMemberCount();
-            return count == 1 ? "1 member" : $"{count} members";
-        }
+        internal static string MemberText(MarketState group) => MemberText(group.ActiveMemberCount());
+        private static string MemberText(int count) => count == 1 ? "1 member" : $"{count} members";
 
-        internal static string ReputationText(MarketState group, string separator = " · ")
+        internal static string ReputationText(MarketState group) => ReputationText(group.Reputation);
+
+        internal static string ReputationText(int reputation)
         {
-            string level = group.Reputation switch
+            string level = reputation switch
             {
                 >= 75 => "Trusted",
                 >= 45 => "Steady",
                 >= 25 => "Shaky",
                 _ => "Bad"
             };
-            return $"Street rep {group.Reputation}{separator}{level}";
+            return $"Street rep {reputation} · {level}";
         }
 
-        private static void RenderConversation(MarketState group)
+        private static void RenderConversation(GroupFeed group)
         {
             if (_rows == null || _scroll == null) return;
-            int day = ClinicModule.Now / 1440;
-            bool posted = group.PostDay == day;
+            int day = group.Day;
+            bool posted = group.Posted;
             var listings = posted ? group.Listings.Select(item =>
             {
-                int available = group.AvailableStock(item.ProductId);
+                int available = item.Available;
                 string quantity = available > 0 ? $"×{available:N0}" : "Out of stock";
                 return (item.Name, Detail: group.ShowPrices ? $"{quantity}\n${item.Price:0} each" : quantity);
             }).ToArray() : Array.Empty<(string Name, string Detail)>();
-            string post = posted ? "List items for sale in Products, then tap Update post." :
-                "Your daily list goes out at 8 a.m. Tap Post now to share it early.";
-            var reviews = group.Reviews().ToArray();
+            string post = GameBridge.IsHost
+                ? posted ? "List items for sale in Products, then tap Update post." :
+                    "Your daily list goes out at 8 a.m. Tap Post now to share it early."
+                : posted ? "The host hasn't listed any products." : "The daily list goes out at 8 a.m.";
+            var reviews = group.Reviews;
             string key = $"{_rows.rect.width:0}|{day}|{group.PostCreatedMinute}|{group.ShowPrices}|{posted}|" +
                 string.Join("|", listings.Select(item => $"{item.Name}:{item.Detail}")) + "|" +
                 string.Join("|", reviews.Select(m => $"{m.Minute}:{m.Sender}:{m.Text}"));
@@ -498,7 +520,7 @@ namespace Schedule2.Market
             feed.Add((postMinute, () =>
             {
                 _postOffset = _height;
-                Bubble(posted ? "You  ·  Today's stock" : "Morning post", post,
+                Bubble(posted ? GameBridge.IsHost ? "You  ·  Today's stock" : "Host  ·  Today's stock" : "Morning post", post,
                     posted ? Stamp(postMinute, day) : "", posted, listings);
             }));
 

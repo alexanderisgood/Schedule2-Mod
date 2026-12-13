@@ -237,6 +237,16 @@ namespace Schedule2.Products
                 if (Buyer(__instance) is not { } buyer) return;
                 var contents = ReadItems(__0);
                 if (contents.Units.Count == 0) return;
+                // This postfix runs on the server's completed handoff only.
+                // Keep it outside the product loop and independent of group membership.
+                Attempt("lower regional cartel influence", () =>
+                {
+                    var region = buyer.Region;
+                    if (!Enum.IsDefined(typeof(S1API.Map.Region), region) ||
+                        S1API.Cartel.Cartel.Instance?.Influence is not { } influence) return;
+                    float delta = contents.InfluenceChange(influence.GetInfluence(region), __2);
+                    if (delta < 0) influence.ChangeInfluence(region, delta);
+                });
                 var order = __3 == null ? null : ReadProductList(__3);
                 var replacement = order == null ? null : Alternative(order, contents);
                 var history = CustomerMarket.Dependence(buyer.ID, true);
@@ -315,9 +325,12 @@ namespace Schedule2.Products
             var result = new SaleContents();
             foreach (var item in Entries(items))
             {
-                if (ProductItem(item) is { } product && GameBridge.GetMember(product, "ID") is string id &&
-                    Invoke(product, "GetTotalAmount") is int units)
+                if (ProductItem(item) is not { } product || GameBridge.GetMember(product, "ID") is not string id)
+                    continue;
+                if (DispatchNative.Method(product, "GetTotalAmount", 0)?.Invoke(product, null) is int units)
                     Add(result, id, units);
+                else if (GameBridge.GetMember(product, "Quantity") is int count && count > 0)
+                    Add(result, id, checked(count * Math.Max(1, GameBridge.GetMember(product, "Amount") as int? ?? 1)));
             }
             return result;
         }
@@ -334,14 +347,7 @@ namespace Schedule2.Products
             contents.Add(id, units, name, price, composition?.Cuts ?? 0);
         }
 
-        // A native IL2CPP list does not implement System.Collections.IEnumerable.
-        private static IEnumerable<object> Entries(object list)
-        {
-            var indexer = list.GetType().GetProperty("Item", new[] { typeof(int) });
-            if (indexer == null || GameBridge.GetMember(list, "Count") is not int count) yield break;
-            for (int i = 0; i < count; i++)
-                if (indexer.GetValue(list, new object[] { i }) is { } entry) yield return entry;
-        }
+        private static IEnumerable<object> Entries(object list) => DispatchNative.Items(list);
 
         private static object? Invoke(object target, string name, params object?[] args)
         {

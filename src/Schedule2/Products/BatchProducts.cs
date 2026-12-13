@@ -96,19 +96,21 @@ namespace Schedule2.Products
             BatchComposition composition;
             string[] effects;
             string name;
-            if (cut || secondaryComposition != null)
+            var blend = BlendRecipe.For(primary, addonId, secondaryComposition);
+            if (blend != null)
             {
-                composition = cut ? primary.Cut() : primary.Blend(secondaryComposition!);
-                effects = source.Properties.Concat(secondary?.Properties ?? Array.Empty<PropertyBase>())
-                    .Select(effect => effect.ID).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToArray();
-                if (secondary != null) value = (value + Math.Max(secondary.BasePrice, secondary.MarketValue)) / 2f;
+                composition = blend.Composition;
+                effects = blend.Properties(source.Properties.Concat(secondary?.Properties ?? Array.Empty<PropertyBase>())
+                    .Select(effect => effect.ID));
+                if (secondary != null) value = blend.Price(value, Math.Max(secondary.BasePrice, secondary.MarketValue));
                 if (cut && OpioidCatalog.TryGetBatch(primary.Primary, out var spec, out _)) value = spec.BasePrice;
                 name = cut ? $"Cut {Name(primary.Primary)} ({composition.Substances.Values.Sum():0.##%})" :
-                    $"{Name(primary.Primary)} & {Name(secondaryComposition!.Primary)} Blend";
+                    blend.Name ?? $"{Name(primary.Primary)} & {Name(secondaryComposition!.Primary)} Blend";
             }
             else
             {
-                if (unpressed == null || ItemManager.GetDefinition(addonId) is not { } ingredient ||
+                if (unpressed == null && primary.Primary != LabProducts.Mdma ||
+                    ItemManager.GetDefinition(addonId) is not { } ingredient ||
                     NativeMixerProperties(source, ingredient) is not { } mixed) return null;
                 composition = primary;
                 effects = DispatchNative.Items(mixed).Select(effect => DispatchNative.ReadString(effect, "ID"))
@@ -127,7 +129,7 @@ namespace Schedule2.Products
                 Composition = composition, Effects = effects, Template = template, Name = name,
                 Price = Math.Clamp(value, 1f, 999f), Quality = cut ? (Quality)Math.Max(0, (int)quality - 1) : quality
             };
-            return new Recipe(cut ? 2 : 1, data, unpressed);
+            return new Recipe(blend?.Yield ?? 1, data, unpressed);
         }
 
         private static object? NativeMixerProperties(ProductDefinition source, ItemDefinition ingredient)
@@ -159,15 +161,19 @@ namespace Schedule2.Products
             if (product == null) product = Build(id, data, json)?.Build();
             // S1API can restore the definition before this save has the same recipe.
             else if (MarketSaveData.Compositions?.ContainsKey(id) == false) Remember(id, data.Composition);
-            if (product != null && OpioidCatalog.TryGetBatch(data.Composition.Primary, out var opioid, out _))
+            if (product == null || product.ID != id) return null;
+            ItemManager.EnsureItemRegistered(product);
+            if (OpioidCatalog.TryGetBatch(data.Composition.Primary, out var opioid, out _))
                 OpioidEquipPresentation.ConfigurePrefab(product, opioid.Tier);
             return product;
         }
 
         internal static bool RestoreFromHost(string id, string json)
         {
-            // Only called for an entry requested from the active host manifest and
-            // verified by BatchTransfer. Build using the same provider as a saved game.
+            // Validate both pre-spawn recipes and live station announcements.
+            bool unpressed = id.StartsWith(PillBatches.Prefix, StringComparison.Ordinal);
+            if (id != BatchTransfer.DescriptorId(unpressed ? PillBatches.Prefix : BatchTransfer.Prefix, json))
+                return false;
             var data = CoopLink.Read<BatchDescriptor>(json);
             if (data == null || data.Template is not { Length: > 0 and <= 128 } ||
                 data.Name is not { Length: > 0 and <= 512 } || !float.IsFinite(data.Price) ||
@@ -179,7 +185,12 @@ namespace Schedule2.Products
                 data.Composition.Cuts < 0 || parts.Any(part => part.Key.Length is 0 or > 128 ||
                     !double.IsFinite(part.Value) || part.Value is < 0 or > 1) || parts.Values.Sum() > 1.000001)
                 return false;
-            if (ItemManager.GetDefinition(id) is CustomProductDefinition) return true;
+            if (unpressed) return PillBatches.RestoreFromHost(id, data);
+            if (ItemManager.GetDefinition(id) is CustomProductDefinition)
+            {
+                Remember(id, data.Composition);
+                return true;
+            }
             var product = Build(id, data, json)?.Build();
             if (product == null) return false;
             ItemManager.EnsureItemRegistered(product);
@@ -220,6 +231,8 @@ namespace Schedule2.Products
             if (MarketSaveData.Compositions is { } entries) entries[id] = composition;
             if (OpioidCatalog.TryGetBatch(composition.Primary, out var spec, out _))
                 OpioidRegistry.RegisterPresentation(id, spec);
+            else if (ProductEffect.Find(composition.Primary) == null && EffectPlan.FromBatch(composition) is { } plan)
+                LabProducts.CopyBlendIcon(plan.Main.Id, id);
             else LabProducts.CopyPresentation(composition.Primary, id);
         }
 

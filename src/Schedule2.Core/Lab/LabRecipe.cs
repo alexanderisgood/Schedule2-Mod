@@ -15,7 +15,7 @@ namespace Schedule2.Core.Lab
         private const int Hustler = 3;
         private const int Bagman = 4;
         public static readonly LabRecipe Ecstasy = new(PillPress, ProductEffect.Mdma, "Unpressed MDMA",
-            ProductEffect.Ecstasy, "Ecstasy", 3, 60);
+            ProductEffect.Ecstasy, "Ecstasy", 4, 60);
         public static readonly LabRecipe TwoCb = new(PillPress, PulseBase, "Pulse Base",
             ProductEffect.TwoCb, "2C-B", 2, 60, Hustler);
         public static readonly LabRecipe Lsd = new(BlotterStation, Cartridge, "Blotter Cartridge",
@@ -90,6 +90,9 @@ namespace Schedule2.Core.Lab
 
         public LabRecipe? Recipe() => UnpressedId == null ? LabRecipe.ForOutput(StationId, OutputId) : null;
 
-        public int OutputCount() => Quantity > 0 ? Quantity : Recipe()?.Yield ?? 0;
+        // The first format recorded neither output nor count. Both old machines
+        // made three units. Do not change paid-for jobs on update.
+        public int OutputCount() => Quantity > 0 ? Quantity :
+            OutputId == null && Recipe() != null ? 3 : Recipe()?.Yield ?? 0;
     }
 }

@@ -182,10 +182,12 @@ namespace Schedule2.Minigame
             {
                 _root.SetActive(false);
                 UnityEngine.Object.Destroy(_root);
-                if (_nativeCursor) GameBridge.SetClinicUI(false);
                 Cursor.lockState = _priorLock;
                 Cursor.visible = _priorVisible;
             }
+            // The native camera's UI registration outlives a destroyed canvas.
+            // Release only our own registration even when Unity removed it first.
+            if (_nativeCursor && GameBridge.SetClinicUI(false)) _nativeCursor = false;
             _root = null;
             _card = null;
             _body = null;
@@ -197,14 +199,19 @@ namespace Schedule2.Minigame
 
         internal static void Tick(float seconds)
         {
-            if (_root == null) return;
+            if (_root == null)
+            {
+                if (_nativeCursor && GameBridge.SetClinicUI(false)) _nativeCursor = false;
+                return;
+            }
             var player = Player.Local;
             bool steppedAway = _openedPosition is { } origin && player != null &&
                 (player.Position - origin).sqrMagnitude > 2.75f * 2.75f;
             bool dismissInput = Time.unscaledTime - _openedAt > 0.20f &&
                 (Controls.GetButtonDown(ButtonCode.Escape) || Controls.GetButtonDown(ButtonCode.Back) ||
                  Controls.MotionAxis.sqrMagnitude > .25f);
-            if (player == null || player.IsDead || steppedAway || dismissInput)
+            if (player == null || player.IsDead || player.IsSleeping || player.IsReadyToSleep ||
+                !_root.activeInHierarchy || steppedAway || dismissInput)
             {
                 Close();
                 return;

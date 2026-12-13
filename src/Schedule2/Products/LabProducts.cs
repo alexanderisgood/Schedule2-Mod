@@ -58,7 +58,7 @@ namespace Schedule2.Products
                 .WithOutputFactoryCompatibility("schedule2:psychedelic_mix", 1)
                 .WithOutputFactory(BuildMix).Build();
             CustomProductSaveProviderRegistry.Register(new LabSaveProvider());
-            TimeManager.OnTick += DiscoverPurchasedProduct;
+            TimeManager.OnTick += DiscoverCarriedProduct;
             PatchLegacyMdma();
         }
 
@@ -121,7 +121,18 @@ namespace Schedule2.Products
             if (FindSpec(substance, null) is { } spec) RegisterPresentation(spec, outputId, useBatchStrength: true);
         }
 
-        private static void DiscoverPurchasedProduct()
+        // Retain the original product's world model but give the new blend
+        // the second ingredient's icon instead of another plain weed stack.
+        internal static void CopyBlendIcon(string substance, string outputId)
+        {
+            if (Presentations.Contains(outputId) || FindSpec(substance, null) is not { } spec) return;
+            var profile = new ProductPresentationProfileBuilder()
+                .WithIcon(() => SupplyPresentation.LoadIcon(spec.Asset)).Build();
+            ProductPresentationProfileRegistry.RegisterForProduct("schedule2", outputId, profile);
+            Presentations.Add(outputId);
+        }
+
+        private static void DiscoverCarriedProduct()
         {
             if (LabSaveData.Batches == null || !GameBridge.IsHost) return;
             var discovered = ProductManager.DiscoveredProducts;
@@ -316,10 +327,10 @@ namespace Schedule2.Products
             }
 
             shop.RemoveItem(Mdma);
-            foreach (string id in new[] { LabStations.BlotterStation, LabStations.PillPress, Cartridge, PulseBase, CoolingBlend, TwoCb })
+            shop.RemoveItem(TwoCb);
+            foreach (string id in new[] { LabStations.BlotterStation, LabStations.PillPress, Cartridge, PulseBase, CoolingBlend })
             {
                 if (ItemManager.GetDefinition(id) is not { } item) continue;
-                if (id == TwoCb && item is ProductDefinition tablet) tablet.BasePurchasePrice = 62f;
                 if (!shop.HasItem(id) && shop.AddItem(item))
                     Logger.Msg($"Stocked {item.Name} at {shop.Name}.");
             }

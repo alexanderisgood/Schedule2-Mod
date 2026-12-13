@@ -100,17 +100,14 @@ namespace Schedule2
         internal static IEnumerable<(object Slot, string Id)> CarriedItems()
         {
             object? inventory = NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory");
-            object? slots = inventory == null ? null :
-                AccessTools.Method(inventory.GetType(), "GetAllInventorySlots", Type.EmptyTypes)?.Invoke(inventory, null);
+            if (inventory == null) yield break;
+            object? slots = AccessTools.Method(inventory.GetType(), "GetAllInventorySlots", Type.EmptyTypes)
+                ?.Invoke(inventory, null) ?? GetMember(inventory, "hotbarSlots");
             if (slots == null) yield break;
 
-            Type type = slots.GetType();
-            PropertyInfo? itemAt = type.GetProperty("Item", new[] { typeof(int) });
-            if (itemAt == null || GetMember(slots, "Count") is not int count) yield break;
-            for (int index = 0; index < count; index++)
+            foreach (var slot in Logistics.DispatchNative.Items(slots))
             {
-                object? slot = itemAt.GetValue(slots, new object[] { index });
-                if (slot != null && GetMember(slot, "ItemInstance") is { } item &&
+                if (GetMember(slot, "ItemInstance") is { } item &&
                     GetMember(item, "ID") is string id)
                     yield return (slot, id);
             }
@@ -121,28 +118,35 @@ namespace Schedule2
             if (!IsHost || Player.Local == null) return false;
             foreach (var (slot, carriedId) in CarriedItems())
             {
-                if (string.Equals(id, carriedId, StringComparison.OrdinalIgnoreCase) && TryTakeCarried(slot, id, 1))
+                if (string.Equals(id, carriedId, StringComparison.OrdinalIgnoreCase) && TryTakeLocal(slot, id, 1))
                     return true;
             }
             return false;
         }
 
-        internal static bool TryTakeCarried(object slot, string id, int quantity)
+        // The owner of PlayerInventory is the only peer with its slots. Guest
+        // lab operations call this only after receiving a matching reservation.
+        internal static bool TryTakeLocal(object slot, string id, int quantity)
         {
-            if (!IsHost || Player.Local == null || quantity < 1 ||
+            if (Player.Local == null || quantity < 1 ||
                 GetMember(slot, "ItemInstance") is not { } item || GetMember(item, "ID") is not string carriedId ||
                 !string.Equals(id, carriedId, StringComparison.OrdinalIgnoreCase) ||
-                GetMember(slot, "Quantity") is not int count || count < quantity) return false;
+                (GetMember(slot, "Quantity") ?? GetMember(item, "Quantity")) is not int count || count < quantity) return false;
 
             if (count == quantity && AccessTools.Method(slot.GetType(), "ClearStoredInstance", new[] { typeof(bool) }) is { } clear)
-            {
                 clear.Invoke(slot, new object[] { true });
-                return true;
+            else
+            {
+                var change = slot.GetType().GetMethods().FirstOrDefault(m => m.Name == "ChangeQuantity" &&
+                    m.GetParameters().Length >= 1 && m.GetParameters()[0].ParameterType == typeof(int) &&
+                    m.GetParameters().Skip(1).All(p => p.HasDefaultValue));
+                if (change == null) return false;
+                change.Invoke(slot, new object[] { -quantity }.Concat(change.GetParameters().Skip(1)
+                    .Select(p => p.DefaultValue)).ToArray());
             }
-            var change = AccessTools.Method(slot.GetType(), "ChangeQuantity", new[] { typeof(int) });
-            if (change == null) return false;
-            change.Invoke(slot, new object[] { -quantity });
-            return true;
+            if (GetMember(slot, "ItemInstance") is not { } remaining) return count == quantity;
+            return GetMember(remaining, "ID") as string == id &&
+                (GetMember(slot, "Quantity") ?? GetMember(remaining, "Quantity")) is int after && after == count - quantity;
         }
 
         internal static object? GetMember(object target, string name)

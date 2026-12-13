@@ -7,15 +7,17 @@ using S1API.Items;
 using S1API.Items.Buildable;
 using S1API.Logging;
 using S1API.Products;
+using S1API.Property;
 using Schedule2.Assets;
 using Schedule2.Clinic;
 using Schedule2.Core.Clinic;
 using Schedule2.Core.Lab;
+using Schedule2.Logistics;
 using UnityEngine;
 
 namespace Schedule2.Products
 {
-    internal static class LabStations
+    internal static partial class LabStations
     {
         internal const string BlotterStation = LabRecipe.BlotterStation;
         internal const string PillPress = LabRecipe.PillPress;
@@ -51,7 +53,7 @@ namespace Schedule2.Products
                     if (model == null || icon == null)
                         throw new InvalidOperationException("The authored model or icon is missing.");
                     string description = station.Id == PillPress
-                        ? $"Select MDMA for Ecstasy, Pulse Base for 2C-B ({LabProducts.RequiredRank(LabRecipe.TwoCb)}), " +
+                        ? $"Select 1 MDMA for {LabRecipe.Ecstasy.Yield} Ecstasy, 1 Pulse Base for {LabRecipe.TwoCb.Yield} 2C-B ({LabProducts.RequiredRank(LabRecipe.TwoCb)}), " +
                           "or a pill mix to repress the stack. Runs for 1 hour."
                         : $"Load one Blotter Cartridge to print {LabRecipe.Lsd.Yield} LSD blotters. " +
                           $"Runs for {ClinicMemory.FormatRemaining(LabRecipe.Lsd.Minutes)}.";
@@ -74,16 +76,54 @@ namespace Schedule2.Products
             Station? station = Definitions.FirstOrDefault(candidate => candidate.Id == args.ItemId);
             GameObject target = args.GameObject;
             if (station == null || target == null) return;
-            int instanceId = target.GetInstanceID();
-            if (Stations.TryGetValue(instanceId, out var prior) && prior.Target != null) return;
-
             var buildable = GameBridge.GetNativeComponent(target, "ScheduleOne.EntityFramework.BuildableItem");
             if (buildable == null) return;
+            Attach(target, buildable, station);
+        }
+
+        // Restored furniture and late-joining observers can miss the placement
+        // event, or receive it before the prefab's colliders are enabled.
+        internal static void Reattach()
+        {
+            try
+            {
+                foreach (var property in PropertyManager.GetOwnedProperties())
+                foreach (var item in DispatchNative.Members(GameBridge.GetMember(property, "InnerProperty"),
+                             "BuildableItems").OfType<Component>())
+                {
+                    if (item == null || GameBridge.GetMember(item, "ItemInstance") is not { } instance ||
+                        GameBridge.GetMember(instance, "ID") is not string id ||
+                        Definitions.FirstOrDefault(candidate => candidate.Id == id) is not { } station) continue;
+                    Attach(item.gameObject, item, station);
+                }
+            }
+            catch (Exception error) { Logger.Warning($"Restoring lab prompts: {error.GetBaseException().Message}"); }
+            _rescanAt = Time.unscaledTime + 4;
+        }
+
+        private static void Attach(GameObject target, object buildable, Station station)
+        {
+            int instanceId = target.GetInstanceID();
+            if (Stations.TryGetValue(instanceId, out var prior) && prior.Target != null &&
+                prior.Prompt is { IsRemoved: false }) return;
             var installed = new InstalledStation(target, buildable, station);
-            installed.Prompt = InteractionPrompt.CreateBuilder(target)
-                .WithMessage($"Use {station.Name}").WithRange(2f).WithPriority(2)
-                .OnHovered(() => Refresh(installed)).OnInteractionStarted(() => Interact(installed, execute: true)).Build();
-            Stations[instanceId] = installed;
+            try
+            {
+                // Never replace a native pickup prompt. Prefer an existing solid
+                // child collider if the root already has an interaction.
+                var collider = GameBridge.ComponentsInHierarchy<Collider>(target.transform)
+                    .Where(c => c.enabled && !c.isTrigger && c.gameObject.activeInHierarchy)
+                    .OrderByDescending(c => c.bounds.size.sqrMagnitude).FirstOrDefault();
+                var hit = collider != null && GameBridge.GetNativeComponent(target,
+                    "ScheduleOne.Interaction.InteractableObject") != null ? collider.gameObject : target;
+                var builder = InteractionPrompt.CreateBuilder(hit)
+                    .WithMessage($"Use {station.Name}").WithRange(2.75f).WithPriority(6).WithoutAngleLimit()
+                    .OnHovered(() => Refresh(installed)).OnInteractionStarted(() => Interact(installed, execute: true));
+                if (collider != null) builder.WithDisplayLocation(collider);
+                installed.Prompt = builder.Build();
+                Stations[instanceId] = installed;
+            }
+            catch (Exception error) { Logger.Warning($"Attaching {station.Name}: {error.GetBaseException().Message}"); }
         }
 
         private static void Refresh(InstalledStation installed)
@@ -97,13 +137,23 @@ namespace Schedule2.Products
         // Re-evaluate the hovered action at interaction time, before changing inventory.
         private static void Interact(InstalledStation installed, bool execute)
         {
-            if (!GameBridge.IsHost)
+            try
             {
-                installed.Show("Ask the host to operate this station.", blocked: true);
-                return;
+                if (!ClinicModule.Ready || installed.Id is not { } id) installed.Show("Station loading…", blocked: true);
+                else if (!GameBridge.IsHost) GuestInteract(installed, id, execute);
+                else if (Reserved(id)) installed.Show("Another player is using the station.", status: true);
+                else HostInteract(installed, id, execute);
             }
+            catch (Exception error)
+            {
+                installed.Show("Station unavailable. Try again.", temporary: true);
+                Logger.Warning($"Using {installed.Station.Name}: {error.GetBaseException().Message}");
+            }
+        }
 
-            if (LabSaveData.Batches is not { } batches || installed.Id is not { } id)
+        private static void HostInteract(InstalledStation installed, string id, bool execute)
+        {
+            if (LabSaveData.Batches is not { } batches)
             {
                 installed.Show("Station loading…", blocked: true);
                 return;
@@ -116,7 +166,7 @@ namespace Schedule2.Products
             var input = batchKey == null ? FindInput(station, now) : null;
             if (batchKey == null && input == null)
             {
-                installed.Show(station.Id == PillPress ? "Select MDMA, Pulse Base or a pill mix" :
+                installed.Show(station.Id == PillPress ? "Select loose MDMA, Pulse Base or a pill mix" :
                     "Bring a Blotter Cartridge from Oscar’s warehouse.", blocked: true);
                 return;
             }
@@ -148,7 +198,11 @@ namespace Schedule2.Products
                     installed.Show($"{recipe.Name} is unavailable. Reload the save to try again.", temporary: true);
                     return;
                 }
-                if (!GameBridge.TryTakeCarried(load.Slot, load.Id, mix == null ? 1 : batch.Quantity)) return;
+                if (!GameBridge.TryTakeLocal(load.Slot, load.Id, mix == null ? 1 : batch.Quantity))
+                {
+                    installed.Show("Check the selected stack and try again.", temporary: true);
+                    return;
+                }
                 batches[id] = batch;
             }
 
@@ -169,13 +223,14 @@ namespace Schedule2.Products
                 installed.Show("This batch is unavailable. Reload the save to try again.", temporary: true);
                 return;
             }
+            if (mix != null) Announce(product.ID, mix);
             if (!GameBridge.TryGive(product, quantity))
             {
                 installed.Show("Make room in your inventory.", temporary: true);
                 return;
             }
             batches.Remove(batchKey ?? id);
-            if (product is CustomProductDefinition custom) custom.Discover();
+            Discover(product);
             installed.Show($"Collected {output}", temporary: true);
         }
 
@@ -189,8 +244,11 @@ namespace Schedule2.Products
         private static (object Slot, string Id, LabBatch Batch)? FindInput(Station station, int now)
         {
             var inventory = GameBridge.NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory");
-            var equipped = inventory == null ? null : GameBridge.GetMember(inventory, "EquippedItem");
+            var equipped = inventory == null ? null : GameBridge.GetMember(inventory, "equippedSlot") is { } active
+                ? GameBridge.GetMember(active, "ItemInstance") : GameBridge.GetMember(inventory, "EquippedItem");
             string? selected = equipped == null ? null : GameBridge.GetMember(equipped, "ID") as string;
+            if (selected != null && LabRecipe.ForInput(station.Id, selected) != null &&
+                MixingStations.Packaged(equipped!)) return null;
 
             // Keep the old fallback order (mix, then MDMA). An explicit choice
             // always wins, including a locked recipe, so we never debit a substitute.
@@ -198,11 +256,20 @@ namespace Schedule2.Products
             foreach (var (slot, id) in GameBridge.CarriedItems())
             {
                 var batch = LabRecipe.ForInput(station.Id, id)?.Start(now);
-                if (station.Id == PillPress && LabSaveData.Unpressed?.ContainsKey(id) == true &&
-                    GameBridge.GetMember(slot, "Quantity") is int count && count > 0)
+                if (GameBridge.GetMember(slot, "ItemInstance") is not { } item) continue;
+                if (station.Id == PillPress && (LabSaveData.Unpressed?.ContainsKey(id) == true ||
+                    !GameBridge.IsHost && id.StartsWith(PillBatches.Prefix, StringComparison.Ordinal)) &&
+                    (GameBridge.GetMember(slot, "Quantity") ?? GameBridge.GetMember(item, "Quantity")) is int count && count > 0)
                     batch = LabBatch.Repress(id, count, now);
                 if (batch == null) continue;
-                if (id == selected) return (slot, id, batch);
+                if (MixingStations.Packaged(item))
+                {
+                    if (GameBridge.GetMember(slot, "IsSelected") is true) return null;
+                    continue;
+                }
+                if (GameBridge.GetMember(slot, "IsSelected") is true || ReferenceEquals(item, equipped)) return (slot, id, batch);
+                if (id == selected) { first = (slot, id, batch); continue; }
+                if (first?.Id == selected && selected != null) continue;
                 if (first == null || first.Value.Id == LabRecipe.PulseBase ||
                     first.Value.Id == LabProducts.Mdma && batch.UnpressedId != null)
                     first = (slot, id, batch);
@@ -219,11 +286,12 @@ namespace Schedule2.Products
             return batches.Where(entry => entry.Value.StationId == installed.Station.Id)
                 .OrderBy(entry => entry.Value.ReadyAt)
                 .Select(entry => entry.Key)
-                .FirstOrDefault(key => !Stations.Values.Any(station => station.Target != null && station.Id == key));
+                .FirstOrDefault(key => !Reserved(key) && !Stations.Values.Any(station => station.Target != null && station.Id == key));
         }
 
         internal static void Reset()
         {
+            ResetCoop();
             foreach (var station in Stations.Values) station.Prompt?.Dispose();
             Stations.Clear();
         }

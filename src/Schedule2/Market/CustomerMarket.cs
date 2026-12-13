@@ -32,6 +32,7 @@ namespace Schedule2.Market
         private static bool _reportedFailure;
         private static bool _reportedReady;
         private static int _lastReferralDay = -1;
+        private static bool _sleepPending;
 
         public int Order => 30;
 
@@ -64,7 +65,10 @@ namespace Schedule2.Market
         public void OnPreLoad()
         {
             PlaytestActions.Reset();
+            GroupSync.Reset();
+            MarketMessages.Reset();
             _lastMinute = -1;
+            _sleepPending = false;
             _reportedReady = false;
             PromptedReservations.Clear();
         }
@@ -292,7 +296,14 @@ namespace Schedule2.Market
             {
                 try
                 {
-                    if (Ready)
+                    if (ClinicModule.Ready && Player.Local != null)
+                    {
+                        GroupSync.Request();
+                        MarketMessages.CheckApp();
+                        DealerSync.Check();
+                        BatchCatalog.Check();
+                    }
+                    if (Ready && !WaitingForSleep())
                     {
                         if (!_reportedReady)
                         {
@@ -300,7 +311,6 @@ namespace Schedule2.Market
                             Logger.Msg($"Customer market loaded. Rank index {ClinicModule.Rank}, " +
                                 $"save state {Group != null}, scheduling hook {_nativeContractsReady}.");
                         }
-                        MarketMessages.CheckApp();
                         if (Group is { } group)
                         {
                             if (!group.Joined)
@@ -328,6 +338,22 @@ namespace Schedule2.Market
                 }
                 yield return new WaitForSecondsRealtime(1f);
             }
+        }
+
+        // Don't add a new invitation, order, or rival encounter between a
+        // co-op player's bed confirmation and the native overnight transition.
+        private static bool WaitingForSleep()
+        {
+            var players = Player.All;
+            int waiting = players.Count(player => player != null && (player.IsReadyToSleep || player.IsSleeping));
+            bool pending = waiting > 0 || TimeManager.SleepInProgress;
+            if (pending != _sleepPending)
+            {
+                Logger.Msg(pending ? $"Pausing new orders for sleep ({waiting} ready or asleep)." :
+                    "Sleep ended or cancelled. Resuming orders.");
+                _sleepPending = pending;
+            }
+            return pending;
         }
 
         private static void Invite(MarketState group)

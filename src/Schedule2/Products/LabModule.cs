@@ -21,6 +21,7 @@ namespace Schedule2.Products
         public void OnLoadComplete()
         {
             OnPreLoad();
+            LabStations.Reattach();
             LabProducts.StockWarehouse();
             LabProducts.RegisterUnlocks();
         }

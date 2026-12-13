@@ -1,0 +1,116 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Newtonsoft.Json;
+using S1API.Items;
+using S1API.Products;
+using Schedule2.Core.Market;
+using Schedule2.Logistics;
+using Schedule2.Market;
+using UnityEngine;
+
+namespace Schedule2.Products
+{
+    // Registration makes a stack readable. Discovery adds it to Products.
+    // Native discovery can arrive before a guest finishes registering a blend.
+    internal static class BatchCatalog
+    {
+        private const char Channel = 'B';
+        private static readonly Dictionary<int, float> LastPoll = new();
+        private static readonly Queue<string> Requests = new();
+        private static float _next;
+
+        private sealed class Page
+        {
+            public string[] Ids = Array.Empty<string>();
+            public string Id = "";
+            public string? Descriptor;
+        }
+
+        internal static void Check()
+        {
+            if (GameBridge.IsHost) return;
+            if (Requests.Count != 0)
+            {
+                for (int i = 0; i < 6 && Requests.Count != 0; i++)
+                    CoopLink.Send(null, Channel, Requests.Dequeue());
+                return;
+            }
+            if (Time.unscaledTime < _next) return;
+            _next = Time.unscaledTime + 12;
+            CoopLink.Send(null, Channel, "?");
+        }
+
+        internal static void Receive(int? peer, string body)
+        {
+            if (peer is int sender)
+            {
+                if (body.Length <= 64 && CoopLink.Read<string>(body) is { } request) Respond(sender, request);
+                return;
+            }
+            if (CoopLink.Read<Page>(body) is not { } page) return;
+            if (page.Descriptor != null)
+            {
+                if (BatchProducts.RestoreFromHost(page.Id, page.Descriptor) && BatchTransfer.IsBatchId(page.Id) &&
+                    !ProductManager.DiscoveredProducts.Any(p => p.ID == page.Id))
+                    CoopLink.Send(null, Channel, "+" + page.Id);
+                return;
+            }
+            if (page.Ids is not { Length: > 0 and <= 48 }) return;
+            var visible = new HashSet<string>(ProductManager.DiscoveredProducts.Select(p => p.ID));
+            foreach (var id in page.Ids)
+            {
+                if (string.IsNullOrEmpty(id) || Requests.Count >= 512) break;
+                if (BatchTransfer.IsBatchId(id))
+                {
+                    if (ItemManager.GetDefinition(id) is not CustomProductDefinition ||
+                        MarketSaveData.Compositions?.ContainsKey(id) != true) Requests.Enqueue("?" + id);
+                    else if (!visible.Contains(id)) Requests.Enqueue("+" + id);
+                }
+                else if (id.StartsWith(PillBatches.Prefix, StringComparison.Ordinal) &&
+                    (ItemManager.GetDefinition(id) == null || LabSaveData.Unpressed?.ContainsKey(id) != true))
+                    Requests.Enqueue("?" + id);
+            }
+            Check();
+        }
+
+        private static void Respond(int peer, string request)
+        {
+            if (CoopLink.PlayerFor(peer) is not { } player || CoopLink.Connection(player) is not { } owner) return;
+            if (request == "?")
+            {
+                if (LastPoll.TryGetValue(peer, out float last) && Time.unscaledTime - last < 5) return;
+                LastPoll[peer] = Time.unscaledTime;
+                var ids = ProductManager.DiscoveredProducts.Select(p => p.ID).Where(BatchTransfer.IsBatchId)
+                    .Concat(LabSaveData.Unpressed?.Keys.AsEnumerable() ?? Enumerable.Empty<string>()).Distinct().ToArray();
+                for (int i = 0; i < ids.Length; i += 48)
+                    CoopLink.Send(peer, Channel, new Page { Ids = ids.Skip(i).Take(48).ToArray() });
+                return;
+            }
+            if (request.Length < 2) return;
+            string id = request.Substring(1);
+            if (!BatchTransfer.IsBatchId(id))
+            {
+                if (request[0] == '?' && LabSaveData.Unpressed?.TryGetValue(id, out var powder) == true)
+                    CoopLink.Send(peer, Channel, new Page { Id = id, Descriptor = JsonConvert.SerializeObject(powder, Formatting.None) });
+                return;
+            }
+            // A guest can only recover an already discovered batch. No upload,
+            // new discovery, forced listing, or grant of inventory is accepted.
+            if (!ProductManager.DiscoveredProducts.Any(p => p.ID == id)) return;
+            if (request[0] == '?' && BatchJoin.Descriptor(id) is { } descriptor)
+                CoopLink.Send(peer, Channel, new Page { Id = id, Descriptor = descriptor });
+            else if (request[0] == '+' && GameBridge.NativeSingleton("ScheduleOne.Product.ProductManager") is { } manager &&
+                     DispatchNative.Method(manager, "SetProductDiscovered", 3) is { } discover &&
+                     discover.GetParameters()[0].ParameterType.IsInstanceOfType(owner))
+                discover.Invoke(manager, new object[] { owner, id, ProductManager.ListedProducts.Any(p => p.ID == id) });
+        }
+
+        internal static void Reset()
+        {
+            LastPoll.Clear();
+            Requests.Clear();
+            _next = 0;
+        }
+    }
+}
