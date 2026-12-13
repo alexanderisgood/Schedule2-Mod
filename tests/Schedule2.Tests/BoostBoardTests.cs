@@ -125,7 +125,7 @@ public sealed class BoostBoardTests
     }
 
     [Fact]
-    public void JumpCanStartBetweenBurstsAndHasAnIndependentCooldown()
+    public void LandingRechargesJumpBetweenBurstsWithoutChangingTheShiftCooldown()
     {
         var drive = new BoostDrive();
         drive.Step(0, true, true, true, false, false, false, true);
@@ -135,20 +135,98 @@ public sealed class BoostBoardTests
         Assert.True(drive.TakeLaunch());
         Assert.True(drive.JumpGauge);
         drive.Step(1.8f, true, false, false, false, false, false, true);
-            Assert.Equal(JetMode.Forward, drive.Mode);
+        Assert.Equal(JetMode.Forward, drive.Mode);
         drive.Step(2f, true, true, false, false, false, false, true);
         Assert.Equal(JetMode.Forward, drive.Mode);
         Assert.False(drive.JumpGauge);
         drive.Step(2.1f, true, true, false, true, true, false);
         drive.Step(2.5f, true, true, false, false, true, false);
-        Assert.False(drive.TakeLaunch());
+        Assert.True(drive.TakeLaunch());
+        drive.Step(2.6f, true, false, true, false, false, false);
+        Assert.Equal(JetMode.Lifting, drive.Mode);
         drive.Dismount();
         drive.Step(3f, true, true, false, true, true, false);
         drive.Step(3.5f, true, true, false, false, true, false);
         Assert.False(drive.TakeLaunch());
-        drive.Step(4.4f, true, true, false, true, true, false);
-        drive.Step(4.8f, true, true, false, false, true, false);
+        drive.Step(5.6f, true, true, false, true, true, false);
+        drive.Step(6f, true, true, false, false, true, false);
         Assert.True(drive.TakeLaunch());
+    }
+
+    [Fact]
+    public void SinglePhysicsTouchRefillsEvenDuringUpwardBurnWithoutRefiringSpace()
+    {
+        var drive = new BoostDrive();
+        drive.Step(0, true, true, false, true, true, false);
+        drive.Step(.4f, true, true, false, false, true, false);
+        drive.ObserveGround(.41f, true);
+        Assert.True(drive.TakeLaunch());
+        drive.ObserveGround(.42f, true);
+        Assert.True(drive.Airborne);
+        Assert.True(drive.Charge(.42f) < 1);
+        drive.ObserveGround(.44f, false);
+        drive.ObserveGround(.46f, true);
+        drive.ObserveGround(.48f, false);
+        Assert.False(drive.Airborne);
+        Assert.Equal(JetMode.Coasting, drive.Mode);
+        Assert.Equal(0, drive.Tilt);
+        Assert.Equal(1, BoardSignal.Capture(4, 1, drive, .48f).Fuel);
+        drive.Step(.5f, true, true, false, false, true, false);
+        drive.Step(1, true, true, false, false, true, false);
+        Assert.False(drive.TakeLaunch());
+        drive.Step(1.1f, true, true, false, false, false, false);
+        drive.Step(1.2f, true, true, false, true, true, false);
+        drive.Step(1.6f, true, false, false, false, true, false);
+        Assert.True(drive.TakeLaunch());
+        Assert.False(drive.TakeLaunch());
+    }
+
+    [Fact]
+    public void NativeLandingEventCanCatchAWholeBounceBetweenSamples()
+    {
+        var drive = new BoostDrive();
+        drive.Step(0, true, true, false, true, true, false);
+        drive.Step(.4f, true, true, false, false, true, false);
+        drive.Landed();
+        Assert.True(drive.TakeLaunch());
+        Assert.True(drive.Airborne);
+        drive.Landed();
+        drive.Landed();
+        Assert.False(drive.Airborne);
+        Assert.Equal(1f, drive.Charge(.41f));
+        Assert.Equal(JetMode.Coasting, drive.Mode);
+        Assert.False(drive.TakeLaunch());
+    }
+
+    [Fact]
+    public void FreshSpaceOnTouchdownCanStartChargingImmediately()
+    {
+        var drive = new BoostDrive();
+        drive.Step(0, true, true, false, true, true, false);
+        drive.Step(.4f, true, false, false, false, true, false);
+        Assert.True(drive.TakeLaunch());
+        drive.Step(.5f, true, false, false, false, false, false);
+        drive.Step(.6f, true, true, false, true, true, false);
+        Assert.Equal(JetMode.Tilting, drive.Mode);
+        drive.Step(1, true, false, false, false, true, false);
+        Assert.True(drive.TakeLaunch());
+    }
+
+    [Theory]
+    [InlineData(0, 2, .02f, 0, 0)]
+    [InlineData(-30, -1, .02f, 0, 0)]
+    [InlineData(24, 100, .02f, 0, 50)]
+    [InlineData(25, 90, .04f, 0, 90)]
+    [InlineData(60, 90, .02f, 35, 90)]
+    [InlineData(60, -120, .02f, 35, 0)]
+    [InlineData(95, 15, .02f, 70, 15)]
+    public void OnlyExcessNoseDownPitchAndSpinAreRemoved(float pitch, float speed, float step,
+        float correction, float trim)
+    {
+        const float rad = MathF.PI / 180;
+        var (angle, rate) = BoostDrive.NoseLimit(-MathF.Sin(pitch * rad), MathF.Cos(pitch * rad), speed * rad, step);
+        Assert.Equal(correction, angle / rad, 3);
+        Assert.Equal(trim, rate / rad, 3);
     }
 
     [Fact]

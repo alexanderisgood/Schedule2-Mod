@@ -22,14 +22,51 @@ namespace Schedule2.Core.Growing
             _bed == current._bed && _colony == current._colony &&
             _capacity == current._capacity;
 
-        // Even a small change may be another player's spray or a native
-        // moisture update. Don't round it away or overwrite it.
-        public bool StillDryAndUnchanged(MushroomBedReading current) =>
-            SameColony(current) && _moisture == current._moisture;
+        // The simulation can drain the bed while the employee is spraying.
+        // Compare consecutive readings so even a partial refill after a drain wins.
+        public bool StillDryWithoutGain(MushroomBedReading current) =>
+            SameColony(current) && current.NeedsMisting && current._moisture <= _moisture;
 
         public bool WasWatered(MushroomBedReading current) =>
             SameColony(current) && current._moisture > _moisture && current._moisture <= 1f;
 
         public float BotanistAmount(float roll) => _capacity * (.90f + .10f * roll);
+        public float Amount => _capacity * _moisture;
+        public int Percent => (int)System.Math.Round(_moisture * 100);
+    }
+
+    // One spray of one bed. The game can return to idle between samples, or
+    // stay in PerformingAction indefinitely without firing OnActionSuccess.
+    public sealed class MistingProgress
+    {
+        public const float Interval = .2f;
+        private readonly float _started, _duration;
+        private float _last;
+        public MushroomBedReading Reading { get; private set; }
+
+        public MistingProgress(MushroomBedReading start, float now, float duration, float workSpeed)
+        {
+            _started = _last = now;
+            Reading = start;
+            _duration = (duration > 0 && float.IsFinite(duration) ? duration : 10f) /
+                (workSpeed > 0 && float.IsFinite(workSpeed) ? workSpeed : 1f);
+        }
+
+        public bool Observe(MushroomBedReading current, float now)
+        {
+            if (!Reading.StillDryWithoutGain(current) || now < _last || now - _last > 1f) return false;
+            Reading = current;
+            _last = now;
+            return true;
+        }
+
+        public bool Due(float now, bool active)
+        {
+            // Allow for the initial sample lag when the action ends, but
+            // give a running action one more interval to complete normally.
+            return _last > _started && now - _last <= 1f &&
+                (active ? now - _started >= _duration + Interval :
+                    now - _started >= _duration - Interval && _last - _started >= _duration - 2 * Interval);
+        }
     }
 }

@@ -34,6 +34,7 @@ namespace Schedule2.Products
         {
             BuildEvents.OnBuildableItemInitialized += Attach;
             BuildEvents.OnGridItemCreated += Attach;
+            InstallWorkers();
         }
 
         internal static void Register()
@@ -56,6 +57,7 @@ namespace Schedule2.Products
                           "or a pill mix to repress the stack. Hold left mouse and release in green for a 45 min run."
                         : $"Load one Blotter Cartridge to print {LabRecipe.Lsd.Yield} LSD blotters. " +
                           $"Runs for {ClinicMemory.FormatRemaining(LabRecipe.Lsd.Minutes)}.";
+                    description += " Assign a Chemist in Phone → Dispatch → Crew.";
                     var item = FurnitureCreator.CreateBuilder()
                         .WithBasicInfo(station.Id, station.Name, description)
                         .WithModel(model).WithFootprint(3, 2).WithBuildSound(S1API.Items.Buildable.BuildSoundType.Metal)
@@ -112,6 +114,7 @@ namespace Schedule2.Products
                 int instanceId = target.GetInstanceID();
                 if (Stations.TryGetValue(instanceId, out var prior) && prior.Target != null &&
                     prior.Prompt is { IsRemoved: false }) return;
+                SilenceClock(target);
                 var installed = new InstalledStation(target, buildable, station);
                 var visual = GameBridge.IsHost ? null : GuestVisual(target, buildable, station);
                 // Never replace a native pickup prompt. Prefer an existing solid
@@ -129,6 +132,27 @@ namespace Schedule2.Products
                 Stations[instanceId] = installed;
             }
             catch (Exception error) { Logger.Warning($"Attaching {station.Name}: {error.GetBaseException().Message}"); }
+        }
+
+        // The donor can keep its time subscription after its mesh is hidden.
+        // Replace both serialized events on this placed object only. Disabling
+        // a MonoBehaviour alone won't cancel an existing minute callback.
+        private static void SilenceClock(GameObject target)
+        {
+            try
+            {
+                const string type = "ScheduleOne.GameTime.AnalogueClock";
+                if (GameBridge.GetGameType(type) == null) return;
+                foreach (var node in GameBridge.Hierarchy(target.transform))
+                {
+                    if (GameBridge.GetNativeComponent(node.gameObject, type) is not Behaviour clock || clock == null)
+                        continue;
+                    DispatchNative.SetMember(clock, "onNoon", new UnityEngine.Events.UnityEvent());
+                    DispatchNative.SetMember(clock, "onMidnight", new UnityEngine.Events.UnityEvent());
+                    clock.enabled = false;
+                }
+            }
+            catch (Exception error) { Logger.Warning($"Silencing lab clock: {error.GetBaseException().Message}"); }
         }
 
         private static void Refresh(InstalledStation installed)
@@ -341,6 +365,7 @@ namespace Schedule2.Products
             }
 
             internal GameObject Target { get; }
+            internal Component? Buildable => _buildable as Component;
             internal Station Station { get; }
             internal bool HasStationItem => GameBridge.GetMember(_buildable, "ItemInstance") is { } item &&
                 GameBridge.GetMember(item, "ID") as string == Station.Id;

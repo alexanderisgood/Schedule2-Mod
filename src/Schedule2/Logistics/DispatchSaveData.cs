@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using S1API.Internal.Abstraction;
 using S1API.Saveables;
+using Schedule2.Core.Logistics;
 
 namespace Schedule2.Logistics
 {
@@ -21,6 +22,7 @@ namespace Schedule2.Logistics
             public string Id { get; set; } = "";
             public string VehicleId { get; set; } = "";
             public Delivery? Job { get; set; }
+            public Delivery? LastDelivery { get; set; }
             public string LastUpdate { get; set; } = "";
         }
 
@@ -39,8 +41,23 @@ namespace Schedule2.Logistics
             public int Loaded { get; set; }
             public bool PickedUp { get; set; }
             public int CargoAtArrival { get; set; } = -1;
+            public bool PickupNotified { get; set; }
+            public bool DropNotified { get; set; }
 
+            // Observations of this tick only. No stale arrival or trunk
+            // reading when a save loads or a finished order is repeated.
+            internal bool AtBay, HandingOver;
+            internal int Aboard;
+            internal readonly DockWait PickupWait = new(), DropWait = new();
             internal int Remaining => RemainingQuantity ?? Quantity;
+
+            internal Delivery Order() => new()
+            {
+                PickupId = PickupId, DestinationId = DestinationId,
+                DealerDelivery = DealerDelivery, DockRun = DockRun,
+                ItemId = ItemId, ItemName = ItemName, Variant = Variant,
+                HasProductVariant = HasProductVariant, Quantity = Quantity
+            };
 
             internal void RestoreProgress()
             {

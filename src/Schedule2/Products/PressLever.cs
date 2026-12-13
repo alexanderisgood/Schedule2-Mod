@@ -37,6 +37,8 @@ namespace Schedule2.Products
         }
 
         internal static bool Active => _current != null;
+        private GameObject? _target;
+        internal static bool Using(GameObject station) => _current?._target == station;
 
         internal static bool Start(GameObject target, string productName, Func<bool> stillValid,
             Action<bool> onComplete, InteractionPrompt? prompt)
@@ -45,7 +47,7 @@ namespace Schedule2.Products
             try
             {
                 if (Player.Local is not { } player || !CanOperate(player) || !stillValid()) return false;
-                var lever = new PressLever(player.Position, stillValid, onComplete, prompt);
+                var lever = new PressLever(player.Position, stillValid, onComplete, prompt) { _target = target };
                 _current = lever;
                 lever.Build(productName);
                 lever.Draw();

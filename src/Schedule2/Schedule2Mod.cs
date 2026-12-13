@@ -13,7 +13,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.133", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.136", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -106,10 +106,12 @@ namespace Schedule2
             BunkerJoin.Tick();
             CoopLink.Tick();
             Boards.BoostBoard.Tick();
+            Growing.MushroomMisting.Tick();
             DrugScreenEffects.RestoreCamera();
             MarketMessages.UpdateNameInput();
             MixingJournalApp.Tick();
             CustomerPhoneApp.Tick();
+            Logistics.DispatchPhoneApp.Tick();
             ProductRecipePanel.Tick();
             RegionInfluence.Tick();
             CustomerAddictionUI.UpdateHover();

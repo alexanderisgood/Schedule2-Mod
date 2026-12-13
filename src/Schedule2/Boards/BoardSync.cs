@@ -64,7 +64,9 @@ namespace Schedule2.Boards
         internal static void Publish(Player player, Component board, BoostDrive drive)
         {
             int players = Player.All.Count;
-            if (players < 2 || _players == players && _last?.Mode == drive.Mode && Time.unscaledTime < _next) return;
+            if (players < 2) return;
+            bool refilled = _last is { Jump: true, Fuel: < 1 } && drive.JumpGauge && drive.Charge(Time.time) >= 1;
+            if (!refilled && _players == players && _last?.Mode == drive.Mode && Time.unscaledTime < _next) return;
             int id = Id(board), rider = RiderId(player);
             if (id < 0 || rider < 0) return;
             _players = players;

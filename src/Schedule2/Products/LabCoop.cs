@@ -37,6 +37,8 @@ namespace Schedule2.Products
             public string? Descriptor;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string? Equipment;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public bool Stroke;
             public int Count, ReadyAt;
             public bool Approved;
         }
@@ -162,6 +164,11 @@ namespace Schedule2.Products
                 return;
             }
             if (CoopLink.Read<Response>(body) is not { } reply) return;
+            if (reply.Stroke)
+            {
+                StrikePress(reply.Station);
+                return;
+            }
             if (reply.Equipment != null)
             {
                 RestoreClock(reply.Station, reply.Ticket, reply.Equipment);
@@ -321,6 +328,13 @@ namespace Schedule2.Products
             float now = Time.unscaledTime;
             if (_rescanAt > 0 && now >= _rescanAt) Reattach();
             CheckClocks(now);
+            try { TickWorkers(now); }
+            catch (Exception error)
+            {
+                ResetWorkers();
+                _nextWorkerTick = now + 5;
+                UI.ClinicUI.ReportFailure("Updating lab workers", error);
+            }
             if (Reservations.Count != 0)
             {
                 foreach (var entry in Reservations)
@@ -352,6 +366,7 @@ namespace Schedule2.Products
             InspectedAt.Clear();
             Completed.Clear();
             ResetClocks();
+            ResetWorkers();
             _rescanAt = 0;
         }
     }

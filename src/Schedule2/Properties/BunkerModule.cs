@@ -35,10 +35,10 @@ namespace Schedule2.Properties
     internal static class BunkerProperty
     {
         internal const string ExpansionId = "schedule2-bunker";
-        private const string Code = "schedule2_sublevel";
+        internal const string Code = "schedule2_sublevel";
         internal const string StateId = "interior";
         private const float WarehousePremium = 1.4f;
-        private const int EmployeeCapacity = 35;
+        internal const int EmployeeCapacity = 35;
         private const string NavigationSurface = "Unity.AI.Navigation.NavMeshSurface";
         private const float NavigationVoxelSize = .06f;
         private static readonly Log Logger = new Log("Schedule2.Bunker");

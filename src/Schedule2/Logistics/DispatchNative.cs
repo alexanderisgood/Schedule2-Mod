@@ -130,6 +130,21 @@ namespace Schedule2.Logistics
         internal static int ItemCount(object inventory) =>
             Members(inventory, "ItemSlots").Sum(slot => GameBridge.GetMember(slot, "Quantity") is int count ? count : 0);
 
+        internal static int? FreeSpace(object trunk, Stock sample)
+        {
+            long space = 0;
+            bool found = false;
+            foreach (var slot in Members(trunk, "ItemSlots"))
+            {
+                found = true;
+                if (GameBridge.GetMember(slot, "IsAddLocked") is true) continue;
+                if (Method(slot, "GetCapacityForItem", 2)?.Invoke(slot, new[] { sample.Item, (object)true })
+                    is not int free) return null;
+                space += Math.Max(free, 0);
+            }
+            return found ? (int)Math.Min(int.MaxValue, space) : null;
+        }
+
         internal static int? Move(Stock source, object target, int requested)
         {
             if (GameBridge.GetMember(source.Slot, "IsRemovalLocked") is true) return 0;
@@ -274,6 +289,41 @@ namespace Schedule2.Logistics
             internal bool IsMoving => GameBridge.GetMember(_movement, "IsMoving") is true;
             internal bool CanGetTo(Vector3 point) => _canGetTo(point, 1f);
 
+            internal Vector3? ApproachPoint(Vector3 point, Transform? target, int areaMask,
+                Vector3[]? accessPoints)
+            {
+                if (accessPoints is { Length: > 0 })
+                {
+                    Vector3 feet = FootPosition;
+                    foreach (Vector3 access in accessPoints.OrderBy(access => (access - feet).sqrMagnitude))
+                    {
+                        if (NavMesh.SamplePosition(access, out var space, .70f, areaMask) &&
+                            WithinReach(space.position, access, target, 1.15f) && CanGetTo(space.position))
+                            return space.position;
+                    }
+                }
+
+                if (NavMesh.SamplePosition(point, out var closest, 1.25f, areaMask) &&
+                    WithinReach(closest.position, point, target) && CanGetTo(closest.position))
+                    return closest.position;
+
+                // The closest polygon can be behind a shelf or on the far side of a wall.
+                for (int i = 0; i < 8; i++)
+                {
+                    var sample = point + Quaternion.Euler(0f, 45f * i, 0f) * Vector3.forward * 1.45f;
+                    if (NavMesh.SamplePosition(sample, out var side, .52f, areaMask) &&
+                        WithinReach(side.position, point, target) && CanGetTo(side.position))
+                        return side.position;
+                }
+                return null;
+            }
+
+            internal static bool WithinReach(Vector3 from, Vector3 to, Transform? target, float reach = 2.15f) =>
+                (from - to).sqrMagnitude <= reach * reach && Mathf.Abs(from.y - to.y) <= .75f &&
+                (!Physics.Linecast(from + Vector3.up, to + Vector3.up, out var hit,
+                     LayerMask.GetMask("Default", "Terrain"), QueryTriggerInteraction.Ignore) ||
+                 (target != null && hit.transform.IsChildOf(target)));
+
             internal void AllowPropertyNavigation()
             {
                 int interior = NavMesh.GetAreaFromName("PropertyInterior");
@@ -303,6 +353,7 @@ namespace Schedule2.Logistics
             internal string Id => Dock.GUID;
             internal string Name => $"{Property.PropertyName} · {BayName}";
             internal readonly string BayName;
+            internal readonly int BayNumber;
 
             internal Stop(LoadingDock dock, PropertyWrapper property, Component native, Component parking,
                 string lotId, ParkingAlignment alignment, object nativeSpot, Transform marker)
@@ -314,10 +365,9 @@ namespace Schedule2.Logistics
                 Parking = new ParkingData(lotId, 0, alignment);
                 _nativeSpot = nativeSpot;
                 Marker = marker;
-                const string garageBayPrefix = "garage-bay-";
                 string nativeName = native.gameObject.name;
-                BayName = BunkerProperty.IsBunker(property) && nativeName.StartsWith(garageBayPrefix, StringComparison.Ordinal)
-                    ? $"Garage Bay {nativeName.Substring(garageBayPrefix.Length)}" : dock.Name;
+                BayNumber = BunkerProperty.IsBunker(property) ? DispatchBoard.Number(nativeName) : 0;
+                BayName = BayNumber == 0 ? dock.Name : BunkerSigns.BayName(BayNumber);
             }
 
             internal Vector3 DeparturePoint

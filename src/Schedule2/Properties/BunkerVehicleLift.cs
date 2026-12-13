@@ -153,6 +153,14 @@ namespace Schedule2.Properties
         private float Lower => _site.Floor.y - _site.Surface.y;
         private float Height(int stop) => stop == 0 ? 0f : Lower;
         internal bool IsMoving => _motion == Motion.Moving;
+        internal string DispatchStatus => !_owned ? "Locked" : Time.unscaledTime < _blockedUntil ? "Blocked" :
+            _motion switch
+            {
+                Motion.Moving => _stop == 0 ? "Descending to B1" : "Going up to street",
+                Motion.Closing => "Doors closing",
+                Motion.Opening => "Doors opening",
+                _ => Reserved ? "In use" : _stop == 0 ? "At street level" : "At B1"
+            };
         internal bool Carries(Component car) => _cargoVehicle != null && _cargoVehicle == car;
         private bool Reserved => _reservation != null && (_motion != Motion.Idle || Time.unscaledTime < _reservedUntil);
 

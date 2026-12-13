@@ -2,15 +2,15 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.133 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.133/Schedule2-v0.1.133-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.133)
+**[Download Schedule 2 v0.1.136 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.136/Schedule2-v0.1.136-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.136)
 
-For co-op, update the host and every joining player to v0.1.133 and restart both games. Open **Phone → Customers** for addiction by drug. This update also covers Mk II packaging, mushroom misting, missing Meth entries and guest officer visuals. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
+For co-op, update the host and every joining player to v0.1.136 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Tap a Chemist in **Crew** to set up the Pill Press and Blotter Station. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
 
 ---
 
 ## Feature Overview
 
-- **Afterburner** is a $10,000 skateboard at Shred Shack. Its custom deck has a swivelling booster and illuminated charge rails. Press **Left Shift** on the ground or in mid-air for a 0.6-second boost. Hold it to repeat after a one-second cooldown. Tap **Space** for a normal jump or hold for 0.35 seconds to launch upwards. The jump recharges separately in three seconds. In co-op the held deck and mounted board use the custom model, with flames, tilt and trails while riding.
+- **Afterburner** is a $10,000 skateboard at Shred Shack. Its custom deck has a swivelling booster and illuminated charge rails. Press **Left Shift** on the ground or in mid-air for a 0.6-second boost. Hold it to repeat after a one-second cooldown. Tap **Space** for a normal jump or hold for 0.35 seconds to launch upwards. Touching down recharges the jump immediately, even on a brief bounce. Release and hold **Space** again to launch. Forward pitch is limited to 25° to keep the nose from digging in. In co-op the held deck and mounted board use the custom model, with flames, tilt and trails while riding.
 - **Street sales** pay a 5% bonus on successful walk-up offers, rounded to the nearest dollar with a $1 minimum. Contracts and dealer payouts keep their normal rates.
 - **City patrols** include two neutral cartel members who circulate between six districts while the cartel is active. They leave scripted encounters to the game. Police inventories get a daily check for missing equipment. One or two officers on foot carry a cosmetic patrol rifle, with assignments rotating each day.
 
@@ -47,7 +47,7 @@ For co-op, update the host and every joining player to v0.1.133 and restart both
 - **Customer tastes** affect repeat orders and feedback. The visiting hippies especially like LSD and Ecstasy.
 - **Phone → Customers** shows each unlocked customer's addiction by drug. Tap **All areas** to cycle through neighbourhoods, then pick a name for percentages, trends and the latest feedback. The same records appear under **View addiction by drug** during a handover. Guests can view them without joining the group chat.
 - **Phone → Products** checks for a missing base Meth entry when you open it. On the host, an existing stack in your inventory or owned storage, a listing or a favourite can restore a missing discovery. No product is automatically put up for sale.
-- **Mushroom beds** get a second moisture check after a botanist completes a misting job. If the same growing colony is still dry and the reading hasn't changed, the host applies the water and shares the update.
+- **Mushroom beds** track the botanist’s spray on the host. If the job runs its course and the bed stays dry, the host adds the missing water and syncs it to everyone. A player taking over or a change of colony cancels the recovery.
 - **Mixing Mania** has a host action under **Settings → Schedule 2 → Find Nelson’s call**. With the Uncle Nelson objective active, use it to locate a payphone. It can restore a missing call when the game identifies one clear match. It leaves other calls and quest progress alone.
 - **[Player effects](#player-effects)** include five subtle opioid effects, randomised trips for LSD and 2C-B, a rhythm game and a friendship meter.
 
@@ -138,6 +138,24 @@ Enter through Pump 03 on foot. If the service lift is away, call it at the landi
 
 Follow the stair signs between floors. When you reach B2 from B1, turn right at the red B3 arrow and cross the landing for the second flight. The host can rename rooms and bays. In the sign editor, clear the name or choose **Reset**, then **Save** to restore the original lettering.
 
+### Checking dispatch from the phone
+
+Both players can open **Phone → Dispatch**. The host sets driver routes on the clipboard and lab jobs on the phone.
+
+- **Drivers** shows the current step, truckload and destination. Select a driver to check the exact cargo, what is aboard, how much has been delivered and why the driver is waiting.
+- **Motor pool** shows the lift and all eight bunker bays. A strip above each bay sign shows its number and state. Renaming a bay also updates its name on the clipboard and phone.
+- **Crew** shows staff across your properties and how many of the 35 bunker jobs are filled. Tap **Needs help** to filter for unpaid staff and work issues. When a botanist sprays a mushroom bed, check its moisture here. An observed increase stays visible for 30 seconds after the spray.
+
+### Assigning a Chemist
+
+1. Place a **Pill Press** or **Blotter Station** and storage shelves at the Chemist’s property. Assign a locker and leave wages as usual.
+2. As host, open **Phone → Dispatch → Crew**, tap the Chemist and choose **Assign station**.
+3. Pick the station, supply shelf, recipe and output shelf. Check the details and tap **Assign Chemist**. Stock loose mixes on the supply shelf first so they appear in the recipe list.
+
+Each machine uses one of the Chemist’s station slots. You can assign both machines to the same Chemist. They fetch supplies, start a batch, do other work during processing and put the output away. The press takes one game hour and the blotter station takes two. A precise manual press still takes 45 minutes.
+
+Jobs repeat while stocked. Use **Needs help** to find missing supplies, blocked paths or full shelves. Check shelf filters if there is room but a batch remains in the machine. A Chemist leaves hand-loaded batches for you to collect. Select a job and tap **Stop job** to end it. Any paid batch stays in the machine for manual collection.
+
 ### Sending a delivery
 
 1. Assign the driver a locker and leave cash for wages. As host, select the driver on the clipboard and choose **Select vehicle**.
@@ -146,6 +164,10 @@ Follow the stair signs between floors. When you reach B2 from B1, turn right at 
 4. At a property, unload the van at the bay yourself or assign a Handler. Rack work is a separate job. At a dealer, the driver transfers the ordered stock directly and waits if the dealer runs out of space.
 
 The clipboard shows the current step and remaining quantity. **Cancel delivery** ends the assignment and leaves the remaining cargo in the van.
+
+After a completed run, select **Repeat last** on the same driver's clipboard to review the route and exact product variant. The order includes matching cargo already aboard and checks how much more the van can hold. Confirm the new quantity before dispatching.
+
+If loading or unloading stops for 15 seconds, the driver sends one message for that stop. Moving stock restarts the timer. If a dealer stalls at the meeting point, the driver can finish the walk to the dealer. The handoff still requires a clear path and room in the dealer's inventory.
 
 Keep the motor pool lift lane clear. A driver leaving a side bay pulls across the aisle and backs into line with the shutter. If a second van blocks the turn, move it clear of the lane. The driver will resume the job.
 
@@ -169,7 +191,7 @@ Guest clients can load the item definitions in shared storage. Purchases, action
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.133/Schedule2-v0.1.133-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.136/Schedule2-v0.1.136-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 using Schedule2.UI;
+using Schedule2.Core.Logistics;
 using S1API.Entities;
 using S1API.Logging;
 using UnityEngine;
@@ -330,8 +331,13 @@ namespace Schedule2.Logistics
             }
             if (job == null)
             {
-                Button(page, "Set delivery", .06f, .05f, .94f, .20f, () => Pickup(_driver), primary: true)
-                    .interactable = car != null;
+                var previous = _driver.LastDelivery;
+                Button(page, "Set delivery", .06f, .05f, previous == null ? .94f : .49f, .20f,
+                    () => Pickup(_driver), primary: true).interactable = car != null;
+                if (previous != null)
+                    Button(page, "Repeat last", .51f, .05f, .94f, .20f, () =>
+                        Review(_driver, previous.PickupId, previous.ItemId, previous.Variant, previous.DestinationId,
+                            previous.DealerDelivery, ShowDriver, previous.Quantity)).interactable = car != null;
                 return;
             }
             Button(page, "Cancel delivery", .06f, .05f, .94f, .20f, () =>
@@ -376,7 +382,7 @@ namespace Schedule2.Logistics
                     var item = group.First();
                     int total = group.Sum(entry => entry.Quantity);
                     string detail = item.VariantName.Length > 0 ? item.VariantName : "In stock";
-                    return new Row(item.ItemName, detail, page => Destination(driver, source, item, total,
+                    return new Row(item.ItemName, detail, page => Destination(driver, source, item,
                         () => Stock(driver, source, back, page)), $"×{total:N0}");
                 }).ToArray();
             ShowList("Cargo", source.Name, entries, back, pageIndex, step: 2,
@@ -384,18 +390,18 @@ namespace Schedule2.Logistics
         }
 
         private void Destination(DispatchSaveData.DeliveryDriver driver, DispatchNative.Stop source,
-            DispatchNative.Stock stock, int available, Action back, int pageIndex = 0)
+            DispatchNative.Stock stock, Action back, int pageIndex = 0)
         {
-            void ReturnTo(int page) => Destination(driver, source, stock, available, back, page);
+            void ReturnTo(int page) => Destination(driver, source, stock, back, page);
             var entries = StopRows(driver, DispatchNative.LoadingStops().Where(stop => stop.Id != source.Id),
-                (stop, page) => Quantity(driver, source, stock, available, stop.Id, stop.Name, false,
+                (stop, page) => Review(driver, source.Id, stock.Id, stock.Variant, stop.Id, false,
                     () => ReturnTo(page))).ToList();
             if (DispatchNative.IsProduct(stock))
             {
                 void Dealers(int page = 0)
                 {
                     var dealers = DispatchNative.Dealers().Select(dealer => new Row(dealer.FullName, "Dealer",
-                        index => Quantity(driver, source, stock, available, dealer.ID, dealer.FullName, true,
+                        index => Review(driver, source.Id, stock.Id, stock.Variant, dealer.ID, true,
                             () => Dealers(index)))).ToArray();
                     ShowList("Dealer", stock.Name, dealers, () => ReturnTo(0), page, step: 3,
                         empty: "No dealers are available.");
@@ -414,34 +420,86 @@ namespace Schedule2.Logistics
             stops.OrderBy(stop => stop.Name).Select(stop => new Row(stop.Property.PropertyName, stop.BayName,
                 page => select(stop, page), stop.IsBlocked(driver.VehicleId) ? "Occupied" : "", warning: true));
 
-        private void Quantity(DispatchSaveData.DeliveryDriver driver, DispatchNative.Stop source, DispatchNative.Stock stock,
-            int available, string destination, string name, bool dealer, Action back)
+        // Enter this page from either the picker or the last completed run.
+        // Resolve live objects again at confirmation. Stored orders contain IDs
+        // only and can outlive a vehicle, trade slot, dealer or whole property.
+        private void Review(DispatchSaveData.DeliveryDriver driver, string pickup, string itemId,
+            string variant, string destination, bool dealer, Action back, int requested = 1, bool confirm = false)
         {
-            int count = 1;
+            if (driver.Job != null || !GameBridge.IsHost) { ShowDriver(); return; }
+            void Wait(string message)
+            {
+                var empty = Begin("Check route", "", back);
+                Label(empty, message, 20, Ink, .07f, .33f, .93f, .76f, alignment: TextAnchor.MiddleCenter);
+                Button(empty, "Check again", .06f, .05f, .94f, .20f, () =>
+                    Review(driver, pickup, itemId, variant, destination, dealer, back, requested), primary: true);
+            }
+            var stops = DispatchNative.LoadingStops().ToArray();
+            var source = stops.FirstOrDefault(stop => stop.Id == pickup);
+            string? name = dealer ? DispatchNative.Dealers().FirstOrDefault(d => d.ID == destination)?.FullName :
+                stops.FirstOrDefault(stop => stop.Id == destination && stop.Id != pickup)?.Name;
+            if (source == null || string.IsNullOrEmpty(name))
+            {
+                Wait("This route is no longer available. Choose a new pickup or drop-off.");
+                return;
+            }
+            if (DispatchNative.Vehicles().FirstOrDefault(v => DispatchNative.ReadString(v, "GUID") ==
+                driver.VehicleId) is not { } vehicle || GameBridge.GetMember(vehicle, "Storage") is not { } trunk)
+            {
+                Wait("The assigned vehicle is unavailable. Select another vehicle.");
+                return;
+            }
+            bool Matches(DispatchNative.Stock row) => row.Id == itemId && row.Variant == variant;
+            var aboard = DispatchNative.Stocks(trunk).Where(Matches).ToArray();
+            var supply = DispatchNative.PropertyStock(source.Property).Where(Matches).ToArray();
+            var stock = aboard.FirstOrDefault() ?? supply.FirstOrDefault();
+            if (stock == null || dealer && !DispatchNative.IsProduct(stock))
+            {
+                Wait($"No matching cargo. Check the product, quality and packaging at {source.Name} or in the van.");
+                return;
+            }
+            int loaded = aboard.Sum(row => row.Quantity);
+            int total = loaded + supply.Sum(row => row.Quantity);
+            int available = LoadPlan.Limit(total, loaded, DispatchNative.FreeSpace(trunk, stock));
+            if (available < 1)
+            {
+                Wait($"No room for {stock.Name}. Clear space in the vehicle first.");
+                return;
+            }
+            if (confirm && requested > 0 && requested <= available)
+            {
+                driver.LastUpdate = DispatchModule.Schedule(driver, source, stock, destination, dealer, requested);
+                ShowDriver();
+                return;
+            }
+            int count = Mathf.Clamp(requested, 1, available);
             var page = Begin("Confirm run", $"{source.Name} → {name}", back, step: 4);
             bool hasVariant = stock.VariantName.Length > 0;
             Label(page, stock.ItemName, 21, Ink, .06f, hasVariant ? .673f : .61f, .94f, .78f, true);
             if (hasVariant)
                 Label(page, stock.VariantName, 17, Muted, .06f, .605f, .94f, .673f);
             var quantity = Label(page, "", 25, Ink, .26f, .47f, .74f, .60f, true, TextAnchor.MiddleCenter);
+            var hint = Label(page, "", 16, requested > available ? Warning : Muted, .06f, .19f, .94f, .32f);
             int halfCount = Math.Max(1, available / 2);
             Button? minus = null, plus = null, half = null, all = null;
             minus = Button(page, "−", .06f, .47f, .25f, .60f, () => SetCount(count - 1));
             plus = Button(page, "+", .75f, .47f, .94f, .60f, () => SetCount(count + 1));
             half = Button(page, "Half", .06f, .33f, .485f, .45f, () => SetCount(halfCount));
             all = Button(page, "All", .515f, .33f, .94f, .45f, () => SetCount(available));
-            Label(page, "Load the vehicle and close the trunk to leave.", 16, Muted, .06f, .19f, .94f, .32f);
             SetCount(count);
             Button(page, "Dispatch driver", .06f, .04f, .94f, .18f, () =>
-            {
-                driver.LastUpdate = DispatchModule.Schedule(driver, source, stock, destination, dealer, count);
-                ShowDriver();
-            }, primary: true);
+                Review(driver, pickup, itemId, variant, destination, dealer, back, count, confirm: true), primary: true);
 
             void SetCount(int value)
             {
                 count = Mathf.Clamp(value, 1, available);
                 DispatchNative.SetMember(quantity, "text", $"{count:N0} / {available:N0}");
+                string limit = requested > available ? $"Only {available:N0} of {requested:N0} available. " :
+                    available < total ? $"Van limit {available:N0}. " : "";
+                string detail = loaded >= count ? $"{loaded:N0} aboard. Close the trunk to leave." :
+                    loaded > 0 ? $"{loaded:N0} aboard. Load {count - loaded:N0} more, then close the trunk." :
+                    $"Load {count:N0} and close the trunk to leave.";
+                DispatchNative.SetMember(hint, "text", limit + detail);
                 if (minus != null) minus.interactable = count > 1;
                 if (plus != null) plus.interactable = count < available;
                 if (half != null) half.interactable = count != halfCount;
@@ -575,7 +633,8 @@ namespace Schedule2.Logistics
             button.colors = colors;
             ClinicUI.Stretch(rect, new Vector2(x, y), new Vector2(right, top));
             if (content.Length > 0)
-                Label(rect, content, primary ? 22 : 20, ink ?? (primary ? Color.white : Ink),
+                Label(rect, content, rect.rect.width < 155 && content.Length > 9 ? 17 : primary ? 22 : 20,
+                    ink ?? (primary ? Color.white : Ink),
                     .05f, 0f, .95f, 1f, primary, TextAnchor.MiddleCenter);
             GameBridge.OnButtonClick(button, () =>
             {

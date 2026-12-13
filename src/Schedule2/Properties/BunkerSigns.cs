@@ -6,6 +6,8 @@ using S1API.Internal.Abstraction;
 using S1API.Interaction;
 using S1API.Saveables;
 using Schedule2.UI;
+using Schedule2.Core.Logistics;
+using Schedule2.Logistics;
 using UnityEngine;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
@@ -40,6 +42,7 @@ namespace Schedule2.Properties
         private string? _lastEntry;
         private bool _wasFocused;
         private bool _owned;
+        private float _nextBays;
         private bool _nativeModal;
         private bool _previousTyping;
         private CursorLockMode _previousLock;
@@ -176,9 +179,36 @@ namespace Schedule2.Properties
                 }
             }
             var saved = BunkerSignSaveData.Text;
-            if (ReferenceEquals(_displayed, saved)) return;
-            _displayed = saved;
-            foreach (var sign in _signs) sign.Label.text = Lettering(Caption(sign));
+            if (!ReferenceEquals(_displayed, saved))
+            {
+                _displayed = saved;
+                foreach (var sign in _signs) sign.Label.text = Lettering(Caption(sign));
+            }
+            if (Time.unscaledTime < _nextBays) return;
+            _nextBays = Time.unscaledTime + .65f;
+            if (!owned || Player.Local is not { } player || BunkerProperty.Garage is not { } garage ||
+                (player.Position - garage.Site.Floor).sqrMagnitude > 23f * 23f) return;
+            try
+            {
+                var board = DispatchFeed.View();
+                foreach (var sign in _signs)
+                {
+                    if (sign.Bay == 0) continue;
+                    var bay = board == null ? null : Array.Find(board.Bays, entry => entry.Number == sign.Bay);
+                    sign.ShowBay(bay);
+                }
+            }
+            catch (Exception error) { ClinicUI.ReportFailure("Updating the motor pool signs", error); }
+        }
+
+        internal static string BayCaption(int number) =>
+            BunkerSignSaveData.Text?.TryGetValue($"garage-bay-{number:00}", out var name) == true
+                ? DispatchBoard.Clean(name, MaxLength) : "";
+
+        internal static string BayName(int number)
+        {
+            string label = BayCaption(number);
+            return label.Length == 0 ? $"Garage Bay {number:00}" : $"Bay {number:00} · {label}";
         }
 
         private static string Caption(Sign sign) => BunkerSignSaveData.Text?.TryGetValue(sign.Id, out var label) == true
@@ -354,9 +384,40 @@ namespace Schedule2.Properties
                 Id = id;
                 Default = caption;
                 Target = target;
-                PromptPoint = BunkerGarage.Child(target, "Edit prompt", new Vector3(0, size.y * .5f + .16f, -.04f));
+                Bay = DispatchBoard.Number(id);
+                PromptPoint = BunkerGarage.Child(target, "Edit prompt", new Vector3(0, size.y * (Bay == 0 ? .5f : 1f) + .16f, -.04f));
                 Label = label;
                 Size = size;
+                if (Bay == 0) return;
+                var strip = ClinicUI.Panel("Bay status", label.rectTransform.parent, new Color32(20, 35, 37, 255));
+                ClinicUI.Stretch(strip, new Vector2(.10f, 1.045f), new Vector2(.90f, 1.49f));
+                _status = ClinicUI.Label("Status", strip, "", 84, Receiving, TextAnchor.MiddleCenter);
+                _status.supportRichText = false;
+                _status.fontStyle = FontStyle.Bold;
+                ClinicUI.Fit(_status, 42);
+                ClinicUI.Stretch(_status.rectTransform, new Vector2(.03f, .02f), new Vector2(.97f, .98f));
+                strip.gameObject.SetActive(false);
+            }
+
+            internal readonly int Bay;
+            private readonly Text? _status;
+
+            internal void ShowBay(DispatchBoard.Bay? bay)
+            {
+                if (_status == null) return;
+                var strip = _status.transform.parent.gameObject;
+                if (strip.activeSelf != (bay != null)) strip.SetActive(bay != null);
+                if (bay == null) return;
+                if (!GameBridge.IsHost) Label.text = Lettering(bay.Name.Length == 0 ? Default : bay.Name);
+                _status.text = $"{Bay:00}   /   {bay.Caption().ToUpperInvariant()}";
+                _status.color = bay.State switch
+                {
+                    BayState.Free => Receiving,
+                    BayState.Parked => new Color32(191, 210, 218, 255),
+                    BayState.Blocked => Utilities,
+                    BayState.Inbound => new Color32(126, 194, 255, 255),
+                    _ => Labs
+                };
             }
 
             internal string Id { get; }

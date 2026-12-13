@@ -237,6 +237,7 @@ namespace Schedule2.Logistics
         private static void Tick(DispatchSaveData.DeliveryDriver driver)
         {
             if (driver.Job is not { } job) return;
+            job.AtBay = job.HandingOver = false;
             if (Employee(driver.Id) is not Component employee || employee == null)
             {
                 Cancel(driver);
@@ -246,10 +247,15 @@ namespace Schedule2.Logistics
             {
                 var pay = DispatchNative.Method(employee, "RemoveDailyWage", 0);
                 var markPaid = DispatchNative.Method(employee, "SetIsPaid", 0);
-                if (pay == null || markPaid == null || DispatchNative.Method(employee, "GetHome", 0)?.Invoke(employee, null) == null ||
+                if (DispatchNative.Method(employee, "GetHome", 0)?.Invoke(employee, null) == null)
+                {
+                    driver.LastUpdate = "Assign me a locker on the clipboard before I can collect my wages.";
+                    return;
+                }
+                if (pay == null || markPaid == null ||
                     DispatchNative.Method(employee, "IsPayAvailable", 0)?.Invoke(employee, null) is not true)
                 {
-                    driver.LastUpdate = "Waiting for wages. Assign a locker and leave cash in it.";
+                    driver.LastUpdate = "Waiting for wages. Leave today's pay in my locker.";
                     return;
                 }
                 pay.Invoke(employee, null);
@@ -270,9 +276,11 @@ namespace Schedule2.Logistics
             // A Handler can reserve a stack before lifting it out. At a property
             // only a physical decrease in stock counts towards unloading.
             bool countReserved = job.PickedUp && !job.DealerDelivery;
-            var cargo = DispatchNative.Stocks(trunk, job.HasProductVariant, includeReserved: countReserved).Where(item =>
-                item.Id == job.ItemId && item.Variant == job.Variant).ToArray();
+            var sameItem = DispatchNative.Stocks(trunk, job.HasProductVariant, includeReserved: countReserved)
+                .Where(item => item.Id == job.ItemId).ToArray();
+            var cargo = sameItem.Where(item => item.Variant == job.Variant).ToArray();
             int inTrunk = cargo.Sum(item => item.Quantity);
+            job.Aboard = inTrunk;
             if (job.Remaining <= 0)
             {
                 Complete(driver, leg, job);
@@ -287,9 +295,18 @@ namespace Schedule2.Logistics
                     return;
                 }
                 if (!leg.ReachLoadingSpot(pickup, driver)) return;
+                job.AtBay = true;
                 if (inTrunk < job.Quantity)
                 {
-                    driver.LastUpdate = $"At {pickup.Name}. Load {job.ItemName} ({inTrunk}/{job.Quantity}).";
+                    int needed = job.Quantity - inTrunk;
+                    driver.LastUpdate = sameItem.Length > cargo.Length
+                        ? $"Only {inTrunk}/{job.Quantity} match. Check quality and packaging for {job.ItemName}."
+                        : $"At {pickup.Name}. Load {needed} more × {job.ItemName}.";
+                    if (!job.PickupNotified && job.PickupWait.Due(Time.time, needed))
+                    {
+                        job.PickupNotified = true;
+                        SendUpdate(driver.Id, $"I'm at {pickup.Name}. Still need {needed} × {job.ItemName}. Close the trunk when it's ready.");
+                    }
                     return;
                 }
                 if (GameBridge.GetMember(trunk, "IsOpened") is true)
@@ -299,6 +316,7 @@ namespace Schedule2.Logistics
                 }
                 job.Loaded = job.Quantity;
                 job.PickedUp = true;
+                job.AtBay = false;
                 leg.ResetDestination();
                 driver.LastUpdate = $"Load ready. Leaving {pickup.Name}.";
                 Logger.Msg($"{Name(driver.Id)} received {job.Loaded} × {job.ItemName} at {pickup.Name}.");
@@ -314,6 +332,7 @@ namespace Schedule2.Logistics
                     return;
                 }
                 if (!leg.ReachLoadingSpot(dropOff, driver)) return;
+                job.AtBay = true;
                 if (job.CargoAtArrival < 0)
                 {
                     if (inTrunk < job.Loaded)
@@ -328,7 +347,15 @@ namespace Schedule2.Logistics
                 job.RemainingQuantity = job.Quantity - unloaded;
                 job.Loaded = job.Remaining;
                 if (job.Remaining == 0) Complete(driver, leg, job);
-                else driver.LastUpdate = $"At {dropOff.Name}. Unload {job.Remaining} × {job.ItemName}.";
+                else
+                {
+                    driver.LastUpdate = $"At {dropOff.Name}. Unload {job.Remaining} × {job.ItemName}.";
+                    if (!job.DropNotified && job.DropWait.Due(Time.time, job.Remaining))
+                    {
+                        job.DropNotified = true;
+                        SendUpdate(driver.Id, $"Parked at {dropOff.Name}. Can you or a Handler unload the last {job.Remaining} × {job.ItemName}?");
+                    }
+                }
                 return;
             }
 
@@ -341,6 +368,7 @@ namespace Schedule2.Logistics
                 return;
             }
             if (!leg.ReachDealer(dealer, driver)) return;
+            job.HandingOver = true;
             if (DispatchNative.DealerInventory(dealer) is not { } target)
             {
                 driver.LastUpdate = $"{dealer.FullName}'s inventory is unavailable. The cargo is still in the van.";
@@ -388,6 +416,7 @@ namespace Schedule2.Logistics
         {
             leg.Stop();
             Legs.Remove(driver.Id);
+            if (job.HasProductVariant) driver.LastDelivery = job.Order();
             driver.Job = null;
             driver.LastUpdate = $"Delivered {job.Quantity} × {job.ItemName}. Run complete.";
             SendUpdate(driver.Id, driver.LastUpdate);
@@ -1251,40 +1280,11 @@ namespace Schedule2.Logistics
                 return false;
             }
 
-            private Vector3? ApproachPoint(Vector3 point, Transform? target, int areaMask,
-                Vector3[]? accessPoints)
-            {
-                if (accessPoints is { Length: > 0 })
-                {
-                    Vector3 feet = _courier.FootPosition;
-                    foreach (Vector3 access in accessPoints.OrderBy(access => (access - feet).sqrMagnitude))
-                    {
-                        if (NavMesh.SamplePosition(access, out var space, .70f, areaMask) &&
-                            WithinReach(space.position, access, target, 1.15f) && _courier.CanGetTo(space.position))
-                            return space.position;
-                    }
-                }
-
-                if (NavMesh.SamplePosition(point, out var closest, 1.25f, areaMask) &&
-                    WithinReach(closest.position, point, target) && _courier.CanGetTo(closest.position))
-                    return closest.position;
-
-                // The closest polygon can be behind a shelf or on the far side of a wall.
-                for (int i = 0; i < 8; i++)
-                {
-                    var sample = point + Quaternion.Euler(0f, 45f * i, 0f) * Vector3.forward * 1.45f;
-                    if (NavMesh.SamplePosition(sample, out var side, .52f, areaMask) &&
-                        WithinReach(side.position, point, target) && _courier.CanGetTo(side.position))
-                        return side.position;
-                }
-                return null;
-            }
+            private Vector3? ApproachPoint(Vector3 point, Transform? target, int areaMask, Vector3[]? accessPoints) =>
+                _courier.ApproachPoint(point, target, areaMask, accessPoints);
 
             private static bool WithinReach(Vector3 from, Vector3 to, Transform? target, float reach = 2.15f) =>
-                (from - to).sqrMagnitude <= reach * reach && Mathf.Abs(from.y - to.y) <= .75f &&
-                (!Physics.Linecast(from + Vector3.up, to + Vector3.up, out var hit,
-                     LayerMask.GetMask("Default", "Terrain"), QueryTriggerInteraction.Ignore) ||
-                 (target != null && hit.transform.IsChildOf(target)));
+                DispatchNative.Courier.WithinReach(from, to, target, reach);
 
             internal void Stop()
             {

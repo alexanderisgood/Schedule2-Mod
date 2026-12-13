@@ -14,7 +14,10 @@ namespace Schedule2.Logistics
             {
                 internal readonly NPC Dealer;
                 internal readonly Vector3 DealerStop;
-                internal readonly Vector3 DriverStop;
+                internal Vector3 DriverStop;
+                internal bool WalkUp;
+                internal float WaitSince = -1f;
+                internal float Closest = float.PositiveInfinity;
                 internal float Expires;
                 internal float BestRemaining = float.PositiveInfinity;
                 internal Vector3? PreviousDestination;
@@ -26,7 +29,7 @@ namespace Schedule2.Logistics
                     DealerStop = dealerStop;
                     DriverStop = driverStop;
                     float walkTime = Vector3.Distance(driverPosition, driverStop) / .9f;
-                    Expires = Time.unscaledTime + Mathf.Clamp(walkTime + 12f, 28f, 90f);
+                    Expires = Time.time + Mathf.Clamp(walkTime + 12f, 28f, 90f);
                 }
             }
 
@@ -89,7 +92,7 @@ namespace Schedule2.Logistics
                     return true;
                 }
 
-                float now = Time.unscaledTime;
+                float now = Time.time;
                 Vector3 driverFeet = _courier.FootPosition;
                 // A short straight-line distance can require a long walk around a wall.
                 if (_dealerMeeting is { } active && _courier.IsMoving &&
@@ -100,11 +103,36 @@ namespace Schedule2.Logistics
                     active.BestRemaining = walking.remainingDistance;
                     active.Expires = Mathf.Max(active.Expires, now + 12f);
                 }
-                if (_dealerMeeting is { } meeting && now >= meeting.Expires)
+                if (_dealerMeeting is { } meeting)
                 {
-                    Logger.Msg($"Delivery meetup expired. Driver at {driverFeet:F1}, " +
-                        $"{dealer.FullName} at {dealerFeet:F1}, planned stop {meeting.DealerStop:F1}.");
-                    EndDealerMeeting();
+                    // A busy dealer's schedule can override our movement request.
+                    // Let the driver cover the final stretch instead of repeatedly
+                    // sending both pedestrians back to the same midpoint.
+                    bool arrived = (driverFeet - meeting.DriverStop).sqrMagnitude < 1.5f * 1.5f;
+                    float gap = Vector3.Distance(dealerFeet, meeting.DealerStop);
+                    if (!arrived || gap < meeting.Closest - .45f)
+                    {
+                        meeting.WaitSince = now;
+                        meeting.Closest = gap;
+                    }
+                    if (!meeting.WalkUp && (now >= meeting.Expires || arrived && now - meeting.WaitSince >= 5f) &&
+                        now >= _nextDealerMovementCheck &&
+                        WalkUpPoint(dealer, dealerFeet) is { } direct)
+                    {
+                        meeting.WalkUp = true;
+                        meeting.DriverStop = direct;
+                        meeting.BestRemaining = float.PositiveInfinity;
+                        meeting.Expires = now + Mathf.Clamp(Vector3.Distance(driverFeet, direct) / .9f + 12, 18, 90);
+                        Logger.Msg($"Driver walking directly to {dealer.FullName} after a stalled meetup.");
+                    }
+                    else if (now >= meeting.Expires || meeting.WalkUp &&
+                        (dealerFeet - meeting.DriverStop).sqrMagnitude > 6f * 6f)
+                    {
+                        EndDealerMeeting();
+                        _nextDealerMeetingCheck = now + 1f;
+                        driver.LastUpdate = $"Finding another way to {dealer.FullName}.";
+                        return false;
+                    }
                 }
 
                 if (_dealerMeeting == null)
@@ -138,7 +166,7 @@ namespace Schedule2.Logistics
 
                 if (now < _nextDealerMovementCheck) return false;
                 _nextDealerMovementCheck = now + .5f;
-                GuideDealerToMeeting(_dealerMeeting);
+                if (!_dealerMeeting.WalkUp) GuideDealerToMeeting(_dealerMeeting);
                 Vector3 driverStop = _dealerMeeting.DriverStop;
                 // Native pedestrian avoidance can stop a dealer short of the marker. Finish
                 // the last few steps on the same walkable side as the standing dealer.
@@ -149,7 +177,8 @@ namespace Schedule2.Logistics
                 if (OutsideStop(_courier.FootPosition, driverStop) &&
                     (!_courier.IsMoving || (_courier.CurrentDestination - driverStop).sqrMagnitude > .65f * .65f))
                     _courier.SetDestination(driverStop);
-                driver.LastUpdate = $"Meeting {dealer.FullName} on foot.";
+                driver.LastUpdate = _dealerMeeting.WalkUp ? $"Walking up to {dealer.FullName}." :
+                    $"Meeting {dealer.FullName} on foot.";
                 return false;
             }
 
@@ -174,8 +203,8 @@ namespace Schedule2.Logistics
                 if (!WalkTo(driver, access.position, door.transform, $"Walking to {dealer.FullName}'s door.",
                         $"Waiting for a path to {dealer.FullName}'s door.")) return;
                 driver.LastUpdate = $"At the door. Waiting for {dealer.FullName}.";
-                if (Time.unscaledTime < _nextDoorKnock) return;
-                _nextDoorKnock = Time.unscaledTime + 8f;
+                if (Time.time < _nextDoorKnock) return;
+                _nextDoorKnock = Time.time + 8f;
                 if (DispatchNative.Method(door, "CanKnockNow", 0)?.Invoke(door, null) is not true ||
                     DispatchNative.Method(door, "IsKnockValid", 1)?.Invoke(door, new object[] { "" }) is not true ||
                     GameBridge.GetMember(door, "Building") is not { } building) return;
@@ -217,8 +246,16 @@ namespace Schedule2.Logistics
                             return new DealerMeeting(dealer, spot.position, space.position, driverFeet);
                     }
                 }
-                return null;
+                // Walking to an already reachable dealer does not require a
+                // second valid NPC path or permission to redirect that dealer.
+                return WalkUpPoint(dealer, dealerFeet) is { } direct
+                    ? new DealerMeeting(dealer, dealerFeet, direct, driverFeet) { WalkUp = true } : null;
             }
+
+            private Vector3? WalkUpPoint(NPC dealer, Vector3 feet) =>
+                (feet - _parkedAt).sqrMagnitude <= MaxWalkFromParking * MaxWalkFromParking &&
+                _courier.Agent is { enabled: true, isOnNavMesh: true } agent
+                    ? ApproachPoint(feet, dealer.Transform, agent.areaMask, null) : null;
 
             private static bool DealerAvailable(NPC dealer) => dealer.IsVisible && dealer.IsConscious &&
                 !dealer.IsInBuilding && !dealer.IsInVehicle && !dealer.IsPanicking && !dealer.Dialogue.IsDialogueInProgress;

@@ -15,20 +15,20 @@ namespace Schedule2.Tests
         public void RepairsOnlyAnUnchangedDryBedAtNormalBotanistLevels(float moisture)
         {
             var before = Read(moisture);
-            Assert.True(before.StillDryAndUnchanged(Read(moisture)));
+            Assert.True(before.StillDryWithoutGain(Read(moisture)));
             Assert.Equal(3.6f, before.BotanistAmount(0f), 5);
             Assert.Equal(3.8f, before.BotanistAmount(.5f), 5);
             Assert.Equal(4f, before.BotanistAmount(1f), 5);
         }
 
         [Fact]
-        public void NativeOrPlayerChangesCancelRecoveryEvenIfDelayed()
+        public void NativeOrPlayerGainsCancelRecoveryEvenIfDelayed()
         {
             var before = Read();
-            Assert.True(before.StillDryAndUnchanged(Read()));
-            Assert.False(before.StillDryAndUnchanged(Read(.95f)));
-            Assert.False(before.StillDryAndUnchanged(Read(.150001f)));
-            Assert.False(before.StillDryAndUnchanged(Read(.14f)));
+            Assert.True(before.StillDryWithoutGain(Read()));
+            Assert.False(before.StillDryWithoutGain(Read(.95f)));
+            Assert.False(before.StillDryWithoutGain(Read(.150001f)));
+            Assert.True(before.StillDryWithoutGain(Read(.14f)));
         }
 
         [Fact]
@@ -47,10 +47,10 @@ namespace Schedule2.Tests
         public void NeverTransfersACompletedMistToAnotherBedOrColony()
         {
             var before = Read();
-            Assert.False(before.StillDryAndUnchanged(Read(bed: 9)));
-            Assert.False(before.StillDryAndUnchanged(Read(colony: 13)));
-            Assert.False(before.StillDryAndUnchanged(Read(capacity: 8f)));
-            Assert.False(before.StillDryAndUnchanged(default));
+            Assert.False(before.StillDryWithoutGain(Read(bed: 9)));
+            Assert.False(before.StillDryWithoutGain(Read(colony: 13)));
+            Assert.False(before.StillDryWithoutGain(Read(capacity: 8f)));
+            Assert.False(before.StillDryWithoutGain(default));
         }
 
         [Fact]
@@ -63,6 +63,51 @@ namespace Schedule2.Tests
             Assert.False(Read(capacity: 0f).NeedsMisting);
             Assert.False(Read(capacity: float.PositiveInfinity).NeedsMisting);
             Assert.False(Read(capacity: float.NaN).NeedsMisting);
+        }
+
+        [Fact]
+        public void DrainDuringSprayUpdatesTheRemainingAmountAndPartialRefillCancels()
+        {
+            var progress = new MistingProgress(Read(), 10, 10, 1);
+            Assert.True(progress.Observe(Read(.11f), 10.2f));
+            Assert.Equal(.44f, progress.Reading.Amount, 5);
+            Assert.False(progress.Observe(Read(.12f), 10.4f));
+        }
+
+        [Theory]
+        [InlineData(10, 1, 10)]
+        [InlineData(10, 2, 5)]
+        [InlineData(6, 1.5f, 4)]
+        [InlineData(0, 0, 10)]
+        [InlineData(float.NaN, float.PositiveInfinity, 10)]
+        public void WaitsForWorkSpeedAdjustedSprayOrRecoversStuckAction(float duration, float speed, int seconds)
+        {
+            var progress = new MistingProgress(Read(), 0, duration, speed);
+            for (int i = 1; i <= seconds * 4; ++i)
+            {
+                float now = i * .25f;
+                Assert.True(progress.Observe(Read(), now));
+                Assert.False(progress.Due(now, true));
+                if (now < seconds) Assert.False(progress.Due(now, false));
+            }
+            Assert.True(progress.Due(seconds, false));
+            Assert.True(progress.Observe(Read(), seconds + .25f));
+            Assert.True(progress.Due(seconds + .25f, true));
+        }
+
+        [Fact]
+        public void NoCreditForCancelledReassignedOrStaleJob()
+        {
+            var progress = new MistingProgress(Read(), 0, 10, 1);
+            Assert.False(progress.Due(10f, false));
+            Assert.True(progress.Observe(Read(), .5f));
+            Assert.False(progress.Due(.75f, false));
+            Assert.False(progress.Observe(Read(bed: 8), .75f));
+            Assert.False(progress.Observe(Read(colony: 25), .75f));
+            Assert.False(progress.Observe(default, .75f));
+            Assert.False(progress.Observe(Read(), 11f));
+            Assert.False(progress.Due(11f, false));
+            Assert.False(progress.Due(11f, true));
         }
     }
 }

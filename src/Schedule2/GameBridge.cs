@@ -26,7 +26,7 @@ namespace Schedule2
                 ?.GetMethod;
             return getter?.CreateDelegate(typeof(Func<bool>)) as Func<bool>;
         });
-        private static readonly Lazy<Func<Action, UnityAction>> ButtonListener = new Lazy<Func<Action, UnityAction>>(() =>
+        private static readonly Lazy<Func<Action, UnityAction>> UnityListener = new Lazy<Func<Action, UnityAction>>(() =>
         {
             Type actionType = typeof(UnityAction);
             if (typeof(Delegate).IsAssignableFrom(actionType))
@@ -230,7 +230,14 @@ namespace Schedule2
         }
 
         internal static void OnButtonClick(Button button, Action callback) =>
-            button.onClick.AddListener(ButtonListener.Value(callback));
+            button.onClick.AddListener(UnityListener.Value(callback));
+
+        internal static Action Listen(UnityEvent signal, Action callback)
+        {
+            var listener = UnityListener.Value(callback);
+            signal.AddListener(listener);
+            return () => signal.RemoveListener(listener);
+        }
 
         internal static Component? GetConsumeAnimation(ProductDefinition definition)
         {

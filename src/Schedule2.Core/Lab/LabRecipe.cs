@@ -78,6 +78,9 @@ namespace Schedule2.Core.Lab
     {
         public string StationId { get; set; } = "";
         public int ReadyAt { get; set; }
+        // Null for legacy and hand-loaded batches. Only the job that paid
+        // for a batch can automatically put it away.
+        public string? OperatorOrder { get; set; }
         public string? UnpressedId { get; set; }
         // Snapshot a paid-for, mixed input at load time. Don't resolve its
         // properties from a different inventory stack when collecting later.

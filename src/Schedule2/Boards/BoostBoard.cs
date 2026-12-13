@@ -18,6 +18,7 @@ namespace Schedule2.Boards
         private static Rigidbody? _body;
         private static BoardSkin? _skin;
         private static Component? _ride;
+        private static Action? _detachLanding;
         private static Component? _hand, _inspectedHand, _handBoard;
         private static readonly BoardMount Mount = new();
         private static bool _reportedHand, _reportedMount, _reportedWait, _reportedDrive, _reportedBoost;
@@ -194,6 +195,17 @@ namespace Schedule2.Boards
                     Mount.Clear();
                     _ride = board;
                     _skin = new BoardSkin(board.transform, true);
+                    // Some versions expose only the grounded flag. Keep
+                    // sampling it on render and physics ticks either way.
+                    try
+                    {
+                        if (GameBridge.GetMember(board, "OnLand") is UnityEngine.Events.UnityEvent landed)
+                            _detachLanding = GameBridge.Listen(landed, () =>
+                            {
+                                if (board != null && _ride == board) _drive.Landed();
+                            });
+                    }
+                    catch (Exception ex) { Logger.Warning($"Using grounded flag for landing. {ex.GetBaseException().Message}"); }
                 }
                 // The guest can get the replicated identity before the physics
                 // body. Advertise the model immediately and retry the body.
@@ -207,8 +219,7 @@ namespace Schedule2.Boards
                     _reportedDrive = true;
                 }
                 _forward = _enabled && Controls.MotionAxis.y > .1f;
-                bool grounded = GameBridge.GetMember(board, "isGrounded") is true ||
-                    GameBridge.GetMember(board, "IsGrounded") is true;
+                bool grounded = Grounded(board);
                 bool brake = _enabled && Controls.MotionAxis.y < -.1f;
                 _drive.Step(Time.time, _enabled, grounded, _enabled && Key(KeyCode.LeftShift, true),
                     _enabled && Key(KeyCode.Space, true), _enabled && Key(KeyCode.Space, false), brake,
@@ -220,6 +231,21 @@ namespace Schedule2.Boards
             catch (Exception ex) { Failed(ex); }
         }
 
+        private static bool Grounded(Component board) =>
+            (GameBridge.GetMember(board, "isGrounded") ?? GameBridge.GetMember(board, "IsGrounded")) is true;
+
+        internal static void LimitForwardLean(Rigidbody body)
+        {
+            var rotation = body.rotation;
+            var axle = rotation * Vector3.right;
+            var spin = body.angularVelocity;
+            var (excess, removeRate) = BoostDrive.NoseLimit((rotation * Vector3.forward).y,
+                (rotation * Vector3.up).y, Vector3.Dot(spin, axle), Time.fixedDeltaTime);
+            if (excess > 0)
+                body.rotation = rotation * Quaternion.AngleAxis(-excess * Mathf.Rad2Deg, Vector3.right);
+            if (removeRate > 0) body.angularVelocity = spin - axle * removeRate;
+        }
+
         internal static void PhysicsTick()
         {
             if (!Loaded || _skin == null || _body == null || _body.isKinematic) return;
@@ -229,6 +255,8 @@ namespace Schedule2.Boards
                 // Recheck ownership here because a dismount can occur between frames.
                 if (Player.Local is not { } player || Active(player) is not { } board || board == null ||
                     _ride != board || board.transform != _skin.Root || !OwnedByRider(player, board)) return;
+                if (_drive.Airborne) _drive.ObserveGround(Time.time, Grounded(board));
+                LimitForwardLean(_body);
                 Vector3 velocity = _body.velocity;
                 bool burn = _enabled && _drive.Mode == JetMode.Forward;
                 var flat = Vector3.ProjectOnPlane(velocity, Vector3.up);
@@ -265,6 +293,9 @@ namespace Schedule2.Boards
 
         private static void Dismount()
         {
+            try { _detachLanding?.Invoke(); }
+            catch (Exception ex) { Logger.Warning($"Removing landing listener. {ex.GetBaseException().Message}"); }
+            _detachLanding = null;
             _drive.Dismount();
             _skin?.Dispose();
             _skin = null;

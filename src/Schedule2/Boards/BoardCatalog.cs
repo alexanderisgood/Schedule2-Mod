@@ -129,7 +129,7 @@ namespace Schedule2.Boards
                 shelf = new BoardSkin(stored.transform, false);
                 icon = BoostArt.CreateIcon();
                 var item = ItemCreator.CloneFrom(source)
-                    .WithBasicInfo(Id, Name, "Left Shift boosts on the ground or in mid-air. Hold to repeat after 1 second. Hold Space to rocket jump every 3 seconds.", source.Category)
+                    .WithBasicInfo(Id, Name, "Left Shift boosts on the ground or in mid-air. Hold Space to rocket jump. Touch down to recharge the jump instantly.", source.Category)
                     .WithStackLimit(1).WithPricing(Price, .5f).WithRequiredRank(null)
                     .WithIcon(icon).WithStoredItem(stored).Build();
                 Set(Native(item), "Equippable", equip);

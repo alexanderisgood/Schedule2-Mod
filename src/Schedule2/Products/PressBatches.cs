@@ -60,7 +60,7 @@ namespace Schedule2.Products
         private static void RecordPress(LabBatch batch, string productId)
         {
             if (batch.MixedInputId is { } input)
-                ProductRecipes.Record(productId, input, "", batch.OutputCount(), true);
+                ProductRecipes.Record(productId, input, "", LabRecipe.Ecstasy.Yield, true);
         }
 
         private static bool ValidStack(object slot, string input, int count) =>
