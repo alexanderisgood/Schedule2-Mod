@@ -39,7 +39,7 @@ namespace Schedule2.Market
 
         private static readonly Dictionary<string, Route> Routes = new Dictionary<string, Route>();
 
-        private static string[] StopsIn(Region district) => district.ToString() switch
+        internal static string[] StopsIn(Region district) => district.ToString() switch
         {
             "Westville" => new[] { "Alleyway behind Top Tattoo", "Behind the western Gas Mart",
                 "Behind the construction site", "Next to the statue in the west park" },

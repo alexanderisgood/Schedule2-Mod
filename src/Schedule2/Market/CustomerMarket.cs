@@ -92,6 +92,7 @@ namespace Schedule2.Market
             CustomerAddictionUI.Reset();
             RivalMarket.Reset();
             MarketSaveData.Reset();
+            WeedCuts.Reset();
         }
 
         private static HarmonyMethod Patch(string name) => new HarmonyMethod(typeof(CustomerMarket), name);
@@ -302,6 +303,7 @@ namespace Schedule2.Market
                         MarketMessages.CheckApp();
                         DealerSync.Check();
                         BatchCatalog.Check();
+                        WeedCuts.CheckStock();
                     }
                     if (Ready && !WaitingForSleep())
                     {
@@ -449,11 +451,12 @@ namespace Schedule2.Market
                     CustomerSales.PackagedProduct(item) is not { } product) continue;
                 var total = AccessTools.Method(product.GetType(), "GetTotalAmount", Type.EmptyTypes);
                 if (total?.Invoke(product, null) is not int units || units <= 0) continue;
-                stock.TryGetValue(id, out int existing);
-                stock[id] = existing + units;
+                string listing = WeedCuts.Labels.Listing(id);
+                stock.TryGetValue(listing, out int existing);
+                stock[listing] = existing + units;
             }
 
-            foreach (var product in ProductManager.ListedProducts)
+            foreach (var product in ProductManager.ListedProducts.Where(p => !WeedCuts.Labels.Hidden(p.ID)))
                 yield return new MarketListing
                 {
                     ProductId = product.ID,

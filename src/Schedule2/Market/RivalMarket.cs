@@ -119,9 +119,9 @@ namespace Schedule2.Market
                 Report(market, rivals.Cartel, buyers, now / 1440, cartel);
         }
 
-        private static void SetVisible(NPC? npc, bool visible)
+        internal static void SetVisible(NPC? npc, bool visible, bool resend = false)
         {
-            if (npc == null || npc.IsVisible == visible || GameBridge.GetMember(npc, "S1NPC") is not { } native) return;
+            if (npc == null || (!resend && npc.IsVisible == visible) || GameBridge.GetMember(npc, "S1NPC") is not { } native) return;
             AccessTools.Method(native.GetType(), "SetVisible", new[] { typeof(bool), typeof(bool) })
                 ?.Invoke(native, new object[] { visible, true });
         }

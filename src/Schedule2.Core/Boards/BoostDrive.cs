@@ -1,0 +1,95 @@
+using System;
+
+namespace Schedule2.Core.Boards
+{
+    public enum JetMode { Coasting, Forward, Tilting, Lifting }
+
+    // Button edges are sampled on render frames. The jump impulse is consumed
+    // exactly once on a physics frame, even when several updates occur between them.
+    public sealed class BoostDrive
+    {
+        public const float Cruise = 48f / 3.6f, Limit = 82f / 3.6f;
+        public const float Burn = 1.15f, Hold = .35f, LiftTime = .42f, Recharge = 3f;
+        public const float LaunchSpeed = 16f, LandingSpeed = 7f;
+        private float _forwardUntil, _liftUntil, _readyAt;
+        private float? _pressedAt;
+        private bool _pending, _leftGround;
+
+        public bool Airborne { get; private set; }
+        public JetMode Mode { get; private set; }
+        public float Tilt { get; private set; }
+        public float Charge(float now) => Math.Clamp(1f - (_readyAt - now) / Recharge, 0f, 1f);
+
+        public void Step(float now, bool enabled, bool grounded, bool shiftDown, bool spaceDown,
+            bool spaceHeld, bool brake)
+        {
+            if (Airborne)
+            {
+                if (!grounded) _leftGround = true;
+                if (grounded && (_leftGround || now >= _liftUntil)) Airborne = false;
+            }
+            if (!enabled)
+            {
+                Cancel();
+                return;
+            }
+
+            if (brake) _forwardUntil = 0;
+            if (shiftDown && !brake && grounded && now >= _readyAt)
+            {
+                _forwardUntil = now + Burn;
+                _readyAt = now + Recharge;
+            }
+            // A running burst can be redirected. A new charge must start on
+            // the ground, but the stock jump may have left it by the time we fire.
+            if (spaceDown && grounded && !Airborne && (now >= _readyAt || now < _forwardUntil))
+                _pressedAt = now;
+            if (!spaceHeld) _pressedAt = null;
+            if (_pressedAt is float start && now >= start + Hold)
+            {
+                _pressedAt = null;
+                _forwardUntil = 0;
+                _liftUntil = now + LiftTime;
+                _readyAt = now + Recharge;
+                _pending = true;
+                _leftGround = !grounded;
+                Airborne = true;
+            }
+            Mode = now < _liftUntil ? JetMode.Lifting : _pressedAt.HasValue ? JetMode.Tilting :
+                now < _forwardUntil ? JetMode.Forward : JetMode.Coasting;
+            Tilt = _pressedAt.HasValue ? Math.Clamp((now - _pressedAt.Value) / Hold, 0, 1)
+                : Mode == JetMode.Lifting ? 1 : 0;
+        }
+
+        public bool TakeLaunch()
+        {
+            bool launch = _pending;
+            _pending = false;
+            return launch;
+        }
+
+        // Retain the recharge deadline across dismounts and menu transitions.
+        public void Cancel()
+        {
+            _pending = false;
+            _pressedAt = null;
+            _forwardUntil = _liftUntil = Tilt = 0;
+            Mode = JetMode.Coasting;
+        }
+
+        public void Dismount()
+        {
+            Cancel();
+            Airborne = false;
+        }
+
+        // Return only the additional speed along the deck. Keep the lateral
+        // component from steering and never add thrust past the planar limit.
+        public static float Thrust(float forward, float lateral, bool boost, float dt)
+        {
+            float cap = boost ? Limit : Cruise;
+            float room = MathF.Sqrt(Math.Max(0, cap * cap - lateral * lateral)) - forward;
+            return Math.Clamp(room, 0, Math.Clamp(dt, 0, .1f) * (boost ? 23f : 6f));
+        }
+    }
+}

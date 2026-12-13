@@ -6,22 +6,22 @@ namespace Schedule2.Products
 
         public void Initialize()
         {
-            LabProducts.Initialize();
             LabStations.Initialize();
+            LabProducts.Initialize();
         }
 
         public void OnPreLoad()
         {
+            LabStations.Register();
             LabProducts.Register();
             if (LabSaveData.Unpressed is { } entries) PillBatches.Restore(entries);
-            LabStations.Register();
             LabProducts.ApplyRanks();
         }
 
         public void OnLoadComplete()
         {
-            OnPreLoad();
-            LabStations.Reattach();
+            try { OnPreLoad(); }
+            finally { LabStations.Reattach(); }
             LabProducts.StockWarehouse();
             LabProducts.RegisterUnlocks();
         }

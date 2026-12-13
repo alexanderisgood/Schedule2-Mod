@@ -16,7 +16,7 @@ namespace Schedule2.Products
         // PlayerInventory exists only on its owning client. The host chooses
         // the recipe, reserves the station, and commits once on acknowledgement.
         private const char Channel = 'P';
-        private enum Action { Inspect, Load, Collect, Accept, Cancel }
+        private enum Action { Inspect, Load, Collect, Accept, Cancel, Identify }
         private sealed class Request
         {
             public string Station = "";
@@ -33,6 +33,8 @@ namespace Schedule2.Products
             public string Message = "";
             public string Product = "";
             public string? Descriptor;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public string? Equipment;
             public int Count, ReadyAt;
             public bool Approved;
         }
@@ -143,6 +145,11 @@ namespace Schedule2.Products
                 return;
             }
             if (CoopLink.Read<Response>(body) is not { } reply) return;
+            if (reply.Equipment != null)
+            {
+                RestoreClock(reply.Station, reply.Ticket, reply.Equipment);
+                return;
+            }
             if (reply.Descriptor != null)
             {
                 BatchProducts.RestoreFromHost(reply.Product, reply.Descriptor);
@@ -188,6 +195,11 @@ namespace Schedule2.Products
         private static void Respond(int peer, Request request)
         {
             string id = request.Station;
+            if (request.Operation == Action.Identify)
+            {
+                if (request.Ticket != Guid.Empty) Identify(peer, id, request.Ticket);
+                return;
+            }
             if (LabSaveData.Batches is not { } batches) return;
             var reply = new Response { Station = id, Ticket = request.Ticket };
             void Send(string message)
@@ -290,7 +302,8 @@ namespace Schedule2.Products
         internal static void Tick()
         {
             float now = Time.unscaledTime;
-            if (_rescanAt > 0 && now >= _rescanAt) { Reattach(); _rescanAt = 0; }
+            if (_rescanAt > 0 && now >= _rescanAt) Reattach();
+            CheckClocks(now);
             if (Reservations.Count != 0)
             {
                 foreach (var entry in Reservations)
@@ -320,6 +333,7 @@ namespace Schedule2.Products
             Reservations.Clear();
             InspectedAt.Clear();
             Completed.Clear();
+            ResetClocks();
             _rescanAt = 0;
         }
     }

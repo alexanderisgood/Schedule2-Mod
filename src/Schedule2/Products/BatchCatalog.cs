@@ -52,6 +52,7 @@ namespace Schedule2.Products
             if (page.Descriptor != null)
             {
                 if (BatchProducts.RestoreFromHost(page.Id, page.Descriptor) && BatchTransfer.IsBatchId(page.Id) &&
+                    !WeedCuts.Labels.Hidden(page.Id) &&
                     !ProductManager.DiscoveredProducts.Any(p => p.ID == page.Id))
                     CoopLink.Send(null, Channel, "+" + page.Id);
                 return;
@@ -65,7 +66,7 @@ namespace Schedule2.Products
                 {
                     if (ItemManager.GetDefinition(id) is not CustomProductDefinition ||
                         MarketSaveData.Compositions?.ContainsKey(id) != true) Requests.Enqueue("?" + id);
-                    else if (!visible.Contains(id)) Requests.Enqueue("+" + id);
+                    else if (!visible.Contains(id) && !WeedCuts.Labels.Hidden(id)) Requests.Enqueue("+" + id);
                 }
                 else if (id.StartsWith(PillBatches.Prefix, StringComparison.Ordinal) &&
                     (ItemManager.GetDefinition(id) == null || LabSaveData.Unpressed?.ContainsKey(id) != true))
@@ -82,6 +83,7 @@ namespace Schedule2.Products
                 if (LastPoll.TryGetValue(peer, out float last) && Time.unscaledTime - last < 5) return;
                 LastPoll[peer] = Time.unscaledTime;
                 var ids = ProductManager.DiscoveredProducts.Select(p => p.ID).Where(BatchTransfer.IsBatchId)
+                    .Concat(MarketSaveData.Compositions?.Keys.Where(WeedCuts.Labels.Hidden) ?? Enumerable.Empty<string>())
                     .Concat(LabSaveData.Unpressed?.Keys.AsEnumerable() ?? Enumerable.Empty<string>()).Distinct().ToArray();
                 for (int i = 0; i < ids.Length; i += 48)
                     CoopLink.Send(peer, Channel, new Page { Ids = ids.Skip(i).Take(48).ToArray() });
@@ -95,9 +97,13 @@ namespace Schedule2.Products
                     CoopLink.Send(peer, Channel, new Page { Id = id, Descriptor = JsonConvert.SerializeObject(powder, Formatting.None) });
                 return;
             }
-            // A guest can only recover an already discovered batch. No upload,
-            // new discovery, forced listing, or grant of inventory is accepted.
-            if (!ProductManager.DiscoveredProducts.Any(p => p.ID == id)) return;
+            // Cut stock is synced for the inventory only. It must never be
+            // discoverable as a second product, even at a peer's request.
+            if (WeedCuts.Labels.Hidden(id))
+            {
+                if (request[0] != '?' || MarketSaveData.Compositions?.ContainsKey(id) != true) return;
+            }
+            else if (!ProductManager.DiscoveredProducts.Any(p => p.ID == id)) return;
             if (request[0] == '?' && BatchJoin.Descriptor(id) is { } descriptor)
                 CoopLink.Send(peer, Channel, new Page { Id = id, Descriptor = descriptor });
             else if (request[0] == '+' && GameBridge.NativeSingleton("ScheduleOne.Product.ProductManager") is { } manager &&

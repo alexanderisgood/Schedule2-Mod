@@ -6,6 +6,7 @@ namespace Schedule2.Products
 
         public void Initialize()
         {
+            GuestConsumption.Install();
             OpioidRegistry.Initialize();
             HotBatchSystem.Register();
             MixingStations.Install();

@@ -124,10 +124,23 @@ namespace Schedule2.Products
             string template = source is CustomProductDefinition
                 ? primary.Primary switch { "weed" => "ogkush", "cocaine" => "cocaine", _ => "meth" }
                 : source.ID;
+            string? strain = null;
+            if (cut && StrainLabels.IsPlainCut(composition))
+            {
+                if (WeedCuts.Labels.Hidden(source.ID)) strain = WeedCuts.Labels.Listing(source.ID);
+                else if (source is not CustomProductDefinition && source.PrimaryDrugType == DrugType.Marijuana)
+                    strain = source.ID;
+                if (strain != null)
+                {
+                    template = strain;
+                    name = $"Cut {ItemManager.GetDefinition(strain)?.Name ?? strain} ({composition.Share("weed"):0.##%})";
+                }
+            }
             var data = new BatchDescriptor
             {
-                Composition = composition, Effects = effects, Template = template, Name = name,
-                Price = Math.Clamp(value, 1f, 999f), Quality = cut ? (Quality)Math.Max(0, (int)quality - 1) : quality
+                Composition = composition, Effects = effects, Template = template, Name = name, Strain = strain,
+                Price = Math.Clamp(value, 1f, 999f), Quality = cut
+                    ? (Quality)StrainLabels.OutputGrade((int)quality, strain != null, composition.Cuts) : quality
             };
             return new Recipe(blend?.Yield ?? 1, data, unpressed);
         }
@@ -160,7 +173,7 @@ namespace Schedule2.Products
             var product = ItemManager.GetDefinition(id) as CustomProductDefinition;
             if (product == null) product = Build(id, data, json)?.Build();
             // S1API can restore the definition before this save has the same recipe.
-            else if (MarketSaveData.Compositions?.ContainsKey(id) == false) Remember(id, data.Composition);
+            else Remember(id, data);
             if (product == null || product.ID != id) return null;
             ItemManager.EnsureItemRegistered(product);
             if (OpioidCatalog.TryGetBatch(data.Composition.Primary, out var opioid, out _))
@@ -188,7 +201,7 @@ namespace Schedule2.Products
             if (unpressed) return PillBatches.RestoreFromHost(id, data);
             if (ItemManager.GetDefinition(id) is CustomProductDefinition)
             {
-                Remember(id, data.Composition);
+                Remember(id, data);
                 return true;
             }
             var product = Build(id, data, json)?.Build();
@@ -201,7 +214,7 @@ namespace Schedule2.Products
         {
             if (_kind == null || (ItemManager.GetDefinition(data.Template) as ProductDefinition ??
                                   ItemManager.GetDefinition("meth") as ProductDefinition) is not { } template) return null;
-            Remember(id, data.Composition);
+            Remember(id, data);
             var builder = new CustomProductDefinitionBuilder(id, _kind).WithRepresentationsFrom(template);
             string description = Describe(data.Composition);
             if (EffectPlan.FromBatch(data.Composition) is { } effect)
@@ -226,6 +239,12 @@ namespace Schedule2.Products
                 Math.Clamp(output.CalculateNativeValue(output.SourcePrice), 1f, 999f));
         }
 
+        private static void Remember(string id, BatchDescriptor data)
+        {
+            Remember(id, data.Composition);
+            WeedCuts.Register(id, data);
+        }
+
         private static void Remember(string id, BatchComposition composition)
         {
             if (MarketSaveData.Compositions is { } entries) entries[id] = composition;
@@ -242,6 +261,9 @@ namespace Schedule2.Products
             foreach (var pair in entries.ToArray())
             {
                 Remember(pair.Key, pair.Value);
+                if (StrainLabels.IsPlainCut(pair.Value) && !WeedCuts.Labels.Hidden(pair.Key) &&
+                    BatchJoin.Descriptor(pair.Key) is { } json && CoopLink.Read<BatchDescriptor>(json) is { } data)
+                    WeedCuts.Register(pair.Key, data);
                 if (ItemManager.GetDefinition(pair.Key) is CustomProductDefinition product &&
                     OpioidCatalog.TryGetBatch(pair.Value.Primary, out var opioid, out _))
                     OpioidEquipPresentation.ConfigurePrefab(product, opioid.Tier);
@@ -270,6 +292,9 @@ namespace Schedule2.Products
             public string Name { get; set; } = "";
             public float Price { get; set; }
             public Quality Quality { get; set; }
+            // Older saved recipes hash their complete JSON, including field order.
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public string? Strain { get; set; }
         }
 
         private sealed class SaveProvider : ICustomProductSaveProvider

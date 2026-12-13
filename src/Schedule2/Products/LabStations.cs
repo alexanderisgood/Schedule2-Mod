@@ -40,14 +40,13 @@ namespace Schedule2.Products
         {
             foreach (Station station in Definitions)
             {
-                if (ItemManager.GetDefinition(station.Id) is ItemDefinition existing)
-                {
-                    ItemManager.PreserveRuntimeItem(existing);
-                    continue;
-                }
-
                 try
                 {
+                    if (ItemManager.GetDefinition(station.Id) is ItemDefinition existing)
+                    {
+                        ItemManager.PreserveRuntimeItem(existing);
+                        continue;
+                    }
                     var model = BundleLoader.LoadAuthoredPrefab(station.Asset);
                     var icon = SupplyPresentation.LoadIcon(station.Asset);
                     if (model == null || icon == null)
@@ -73,12 +72,14 @@ namespace Schedule2.Products
 
         private static void Attach(BuildEventArgs args)
         {
-            Station? station = Definitions.FirstOrDefault(candidate => candidate.Id == args.ItemId);
+            string? id = args.ItemId;
+            var station = Definitions.FirstOrDefault(candidate => candidate.Id == id);
             GameObject target = args.GameObject;
-            if (station == null || target == null) return;
-            var buildable = GameBridge.GetNativeComponent(target, "ScheduleOne.EntityFramework.BuildableItem");
-            if (buildable == null) return;
-            Attach(target, buildable, station);
+            if (target == null || (station == null && id != ClockId) ||
+                GameBridge.GetNativeComponent(target, "ScheduleOne.EntityFramework.BuildableItem")
+                    is not Component buildable || buildable == null) return;
+            if (station == null) ObserveClock(buildable);
+            else Attach(target, buildable, station);
         }
 
         // Restored furniture and late-joining observers can miss the placement
@@ -92,26 +93,30 @@ namespace Schedule2.Products
                              "BuildableItems").OfType<Component>())
                 {
                     if (item == null || GameBridge.GetMember(item, "ItemInstance") is not { } instance ||
-                        GameBridge.GetMember(instance, "ID") is not string id ||
-                        Definitions.FirstOrDefault(candidate => candidate.Id == id) is not { } station) continue;
-                    Attach(item.gameObject, item, station);
+                        GameBridge.GetMember(instance, "ID") is not string id) continue;
+                    if (id == ClockId) ObserveClock(item);
+                    else if (Definitions.FirstOrDefault(candidate => candidate.Id == id) is { } station)
+                        Attach(item.gameObject, item, station);
                 }
             }
             catch (Exception error) { Logger.Warning($"Restoring lab prompts: {error.GetBaseException().Message}"); }
-            _rescanAt = Time.unscaledTime + 4;
+            // A property can stream in well after the initial load on a guest.
+            if (_rescanAt == 0) _rescanAt = Time.unscaledTime + 4;
+            else _rescanAt = GameBridge.IsHost ? 0 : Time.unscaledTime + 15;
         }
 
         private static void Attach(GameObject target, object buildable, Station station)
         {
-            int instanceId = target.GetInstanceID();
-            if (Stations.TryGetValue(instanceId, out var prior) && prior.Target != null &&
-                prior.Prompt is { IsRemoved: false }) return;
-            var installed = new InstalledStation(target, buildable, station);
             try
             {
+                int instanceId = target.GetInstanceID();
+                if (Stations.TryGetValue(instanceId, out var prior) && prior.Target != null &&
+                    prior.Prompt is { IsRemoved: false }) return;
+                var installed = new InstalledStation(target, buildable, station);
+                var visual = GameBridge.IsHost ? null : GuestVisual(target, buildable, station);
                 // Never replace a native pickup prompt. Prefer an existing solid
                 // child collider if the root already has an interaction.
-                var collider = GameBridge.ComponentsInHierarchy<Collider>(target.transform)
+                var collider = visual != null ? visual : GameBridge.ComponentsInHierarchy<Collider>(target.transform)
                     .Where(c => c.enabled && !c.isTrigger && c.gameObject.activeInHierarchy)
                     .OrderByDescending(c => c.bounds.size.sqrMagnitude).FirstOrDefault();
                 var hit = collider != null && GameBridge.GetNativeComponent(target,
@@ -326,6 +331,8 @@ namespace Schedule2.Products
 
             internal GameObject Target { get; }
             internal Station Station { get; }
+            internal bool HasStationItem => GameBridge.GetMember(_buildable, "ItemInstance") is { } item &&
+                GameBridge.GetMember(item, "ID") as string == Station.Id;
             internal InteractionPrompt? Prompt { get; set; }
             internal float MessageUntil { get; set; }
             internal float NextRefresh { get; set; }

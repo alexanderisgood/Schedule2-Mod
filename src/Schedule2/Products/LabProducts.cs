@@ -60,6 +60,7 @@ namespace Schedule2.Products
             CustomProductSaveProviderRegistry.Register(new LabSaveProvider());
             TimeManager.OnTick += DiscoverCarriedProduct;
             PatchLegacyMdma();
+            ProductPackaging.Install();
         }
 
         private static void PatchLegacyMdma()
@@ -168,11 +169,12 @@ namespace Schedule2.Products
 
             foreach (var spec in Products)
             {
-                if (ItemManager.GetDefinition(spec.Id) is CustomProductDefinition) continue;
                 try
                 {
+                    // Joining can restore the definition before our local profiles.
                     RegisterPresentation(spec);
-                    ItemManager.EnsureItemRegistered(BuilderFor(spec).Build());
+                    if (ItemManager.GetDefinition(spec.Id) is not CustomProductDefinition)
+                        ItemManager.EnsureItemRegistered(BuilderFor(spec).Build());
                 }
                 catch (Exception error)
                 {
@@ -253,6 +255,7 @@ namespace Schedule2.Products
                 .WithStationVisual(() => model).WithFunctionalProductVisual(() => model)
                 .WithIcon(() => icon).WithConsumptionPrefab(() => Gesture(spec, model)).Build();
             ProductPresentationProfileRegistry.RegisterForProduct("schedule2", id, profile);
+            ProductPackaging.RegisterLab(id, spec.Id, model);
 
             var consumption = new ProductConsumptionProfileBuilder()
                 .WithProviderCompatibility("schedule2:psychedelic_effect", 1)
@@ -261,7 +264,8 @@ namespace Schedule2.Products
                     if (!context.IsLocalPlayer) return;
                     if (useBatchStrength && BatchProducts.Composition(context.ProductId) is { } batch)
                         DrugScreenEffects.PlayBatch(context.ProductId, batch);
-                    else DrugScreenEffects.Play(context.ProductId, new EffectPlan(spec.Effect));
+                    else if (!useBatchStrength || GameBridge.IsHost)
+                        DrugScreenEffects.Play(context.ProductId, new EffectPlan(spec.Effect));
                 })
                 .OnPlayerClear(context =>
                 {

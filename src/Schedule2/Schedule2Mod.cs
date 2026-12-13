@@ -13,7 +13,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.126", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.127", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -65,6 +65,7 @@ namespace Schedule2
         // assets. Release the bundle while Unity is still handling the quit event.
         public override void OnApplicationQuit()
         {
+            Boards.BoostBoard.Stop();
             DrugScreenEffects.Reset();
             ArcadeModule.Stop();
             BundleLoader.Unload(false);
@@ -73,6 +74,9 @@ namespace Schedule2
         public override void OnDeinitializeMelon()
         {
             UnsubscribeLifecycleEvents();
+            CartelPresence.Stop();
+            PatrolShift.Stop();
+            Boards.BoostBoard.Stop();
             MarketMessages.Reset();
             CoopLink.Reset();
             NelsonCall.Reset();
@@ -88,6 +92,7 @@ namespace Schedule2
 
         public override void OnUpdate()
         {
+            Boards.BoostBoard.Tick();
             DrugScreenEffects.RestoreCamera();
             MarketMessages.UpdateNameInput();
             RegionInfluence.Tick();
@@ -97,6 +102,8 @@ namespace Schedule2
             NelsonCall.Tick();
             ArcadeModule.Tick();
         }
+
+        public override void OnFixedUpdate() => Boards.BoostBoard.PhysicsTick();
 
         public override void OnLateUpdate()
         {

@@ -51,7 +51,7 @@ namespace Schedule2
                 return;
             }
             if (!ClinicModule.Ready || text.Length is < 2 or > MaxLength ||
-                text[0] is not ('C' or 'D' or 'G' or 'M' or 'L' or 'P' or 'B') || Inbox.Count >= 96) return;
+                text[0] is not ('C' or 'D' or 'G' or 'M' or 'L' or 'P' or 'B' or 'K' or 'W') || Inbox.Count >= 96) return;
             Inbox.Enqueue((peer, text));
         }
 
@@ -99,6 +99,8 @@ namespace Schedule2
                     if (GameBridge.IsHost != peer.HasValue) continue;
                     string body = text.Substring(1);
                     if (text[0] == 'C') ClinicCoop.Receive(peer, body);
+                    else if (text[0] == 'K') Boards.BoostBoard.Receive(peer, body);
+                    else if (text[0] == 'W') WalkUpSales.Receive(peer, body);
                     else if (text[0] == 'B') BatchCatalog.Receive(peer, body);
                     else if (text[0] == 'G') GroupSync.Receive(peer, body);
                     else if (text[0] == 'M') MixingStations.Receive(peer, body);
@@ -121,6 +123,7 @@ namespace Schedule2
             Inbox.Clear();
             BatchJoin.Reset();
             BatchCatalog.Reset();
+            WalkUpSales.Reset();
             ClinicCoop.Reset();
             DependenceSync.Reset();
             GroupSync.Reset();

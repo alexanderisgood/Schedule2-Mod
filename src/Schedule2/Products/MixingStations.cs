@@ -69,7 +69,7 @@ namespace Schedule2.Products
             return false;
         }
 
-        private static bool SameSlot(object a, object b) => ReferenceEquals(a, b) || a.Equals(b) ||
+        internal static bool SameSlot(object a, object b) => ReferenceEquals(a, b) || a.Equals(b) ||
             GameBridge.GetMember(a, "Pointer") is IntPtr address && address != IntPtr.Zero &&
             GameBridge.GetMember(b, "Pointer") is IntPtr other && other == address;
 
@@ -294,7 +294,8 @@ namespace Schedule2.Products
                 }
                 jobs.Remove(key);
                 NotifyGuests(key, null);
-                if (output is CustomProductDefinition custom && !ProductManager.DiscoveredProducts.Any(item => item.ID == output.ID))
+                if (output is CustomProductDefinition custom && !WeedCuts.Labels.Hidden(output.ID) &&
+                    !ProductManager.DiscoveredProducts.Any(item => item.ID == output.ID))
                     custom.Discover();
                 if (ui != null)
                     AccessTools.Method(ui.GetType(), "StationContentsChanged")?.Invoke(ui, null);

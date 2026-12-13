@@ -29,7 +29,7 @@ namespace Schedule2.Products
             // Only submitted deals reach these methods. Slot previews, samples, and
             // cancellation do not trigger a roll. Each path owns its own inventory.
             Install(Screen + "ContractMode", "Submit", nameof(SubmitPlayer));
-            Install(Screen + "OfferMode", "Submit", nameof(SubmitPlayer));
+            Install(Screen + "OfferMode", "Submit", nameof(SubmitWalkUp));
             Install("ScheduleOne.NPCs.Behaviour.DealerAttendDealBehaviour", "BeginHandover", nameof(SubmitDealer));
             Install("ScheduleOne.Economy.Customer", "ProcessHandoverServerSide", nameof(Complete), true);
             try
@@ -64,6 +64,23 @@ namespace Schedule2.Products
                     Logger.Warning($"Could not attach to {typeName}.{name}: {exception.GetBaseException().Message}");
                 }
             }
+        }
+
+        private static bool SubmitWalkUp(object __instance)
+        {
+            WalkUpSales.Reset();
+            if (!SubmitPlayer(__instance)) return false;
+            try
+            {
+                if (ClinicModule.Ready && GameBridge.GetMember(__instance, "_customer") is { } customer &&
+                    Buyer(customer) is { } buyer && GameBridge.GetMember(__instance, "_priceSelector") is { } selector &&
+                    GameBridge.GetMember(selector, "SelectedAmount") is { } total &&
+                    GameBridge.NativeSingleton(Screen) is { } screen && GameBridge.GetMember(screen, "IsOpen") is true &&
+                    Invoke(screen, "GetHandoverItems") is { } items)
+                    WalkUpSales.Submitted(buyer.ID, Convert.ToSingle(total), ReadItems(items));
+            }
+            catch (Exception error) { Logger.Warning($"Could not read a walk-up offer: {error.GetBaseException().Message}"); }
+            return true;
         }
 
         private static bool SubmitPlayer(object __instance)
@@ -141,13 +158,15 @@ namespace Schedule2.Products
 
         private static void MatchAlternative(object __instance, object __0, ref bool __result)
         {
-            if (__result || !ClinicModule.Ready || !GameBridge.IsHost) return;
+            if (__result || !ClinicModule.Ready) return;
             try
             {
                 if (ReadOrder(__instance) is not { } order ||
-                    Alternative(order, ReadItems(__0)) == null ||
                     GameBridge.GetMember(__instance, "ProductList") is not { } list ||
                     GameBridge.GetMember(list, "entries") is not { } entries) return;
+                var actualContents = ReadItems(__0);
+                if (!WeedCuts.Labels.Fills(order.Units, actualContents.Units) &&
+                    (!GameBridge.IsHost || Alternative(order, actualContents) == null)) return;
                 var qualities = Entries(entries).Select(entry => GameBridge.GetMember(entry, "Quality")).ToArray();
                 if (qualities.Length == 0 || qualities.Any(quality => quality == null)) return;
                 int minimum = qualities.Max(quality => Convert.ToInt32(quality));
@@ -173,6 +192,10 @@ namespace Schedule2.Products
                 BatchProducts.Composition(requested.Key) is not { } promised ||
                 BatchProducts.Composition(delivered.Key) is not { } replacement ||
                 promised.Primary != replacement.Primary || promised.Matches(replacement)) return null;
+            // A plain strain cut uses the normal cut risk. A different strain
+            // cannot satisfy this order just because both are cannabis.
+            if (promised.Primary == "weed" &&
+                (StrainLabels.IsPlainCut(replacement) || StrainLabels.IsPlainCut(promised))) return null;
             return (requested.Key, promised, replacement);
         }
 
@@ -206,8 +229,9 @@ namespace Schedule2.Products
                     ? GameBridge.GetMember(selector, "SelectedAmount") : null;
             var data = GameBridge.GetMember(customer, "CustomerData");
             var standards = data != null ? GameBridge.GetMember(data, "Standards") : null;
-            return contents.RefusalChance(Convert.ToDouble(total),
+            double risk = contents.RefusalChance(Convert.ToDouble(total),
                 standards == null ? 2 : Convert.ToInt32(standards));
+            return WeedCuts.Labels.RefusalRisk(contents.Units, risk);
         }
 
         private static void Reject(NPC buyer, IEntity seller, object? contract, bool substituted)
@@ -237,6 +261,7 @@ namespace Schedule2.Products
                 if (Buyer(__instance) is not { } buyer) return;
                 var contents = ReadItems(__0);
                 if (contents.Units.Count == 0) return;
+                Attempt("settle a walk-up bonus", () => WalkUpSales.Confirm(buyer.ID, __2, contents));
                 // This postfix runs on the server's completed handoff only.
                 // Keep it outside the product loop and independent of group membership.
                 Attempt("lower regional cartel influence", () =>
@@ -252,14 +277,16 @@ namespace Schedule2.Products
                 var history = CustomerMarket.Dependence(buyer.ID, true);
                 foreach (var line in contents.Units)
                 {
-                    string promisedId = replacement?.PromisedId ?? line.Key;
+                    string promisedId = replacement?.PromisedId ?? WeedCuts.Labels.Listing(line.Key);
                     if (history != null && BatchProducts.Composition(line.Key) is { } actual)
                     {
-                        var expected = CustomerMarket.PromisedBatch(buyer.ID, promisedId) ?? replacement?.Promised ?? actual;
+                        var expected = CustomerMarket.PromisedBatch(buyer.ID, promisedId) ?? replacement?.Promised ??
+                            (promisedId != line.Key ? BatchProducts.Composition(promisedId) : null) ?? actual;
                         history.RecordPurchase(expected, actual, ClinicModule.Now / 1440, "player", BatchProducts.HabitStrength);
                     }
-                    CustomerMarket.RecordDelivery(buyer.ID, promisedId, line.Value);
                 }
+                foreach (var group in contents.Units.GroupBy(p => replacement?.PromisedId ?? WeedCuts.Labels.Listing(p.Key)))
+                    CustomerMarket.RecordDelivery(buyer.ID, group.Key, group.Sum(p => p.Value));
                 if (contents.Cuts == 0 && replacement == null)
                 {
                     CustomerMarket.RecordCleanSale(buyer.ID);

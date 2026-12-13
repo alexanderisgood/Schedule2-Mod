@@ -2,13 +2,17 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.126 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.126/Schedule2-v0.1.126-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.126)
+**[Download Schedule 2 v0.1.127 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.127/Schedule2-v0.1.127-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.127)
 
-For co-op, update the host and every joining player to v0.1.126 and restart both games. This version adds shared station jobs and customer group views. Back up your save before updating. The co-op checks used simulated players. Live verification is still pending.
+For co-op, update the host and every joining player to v0.1.127 and restart both games. This version adds the Afterburner and changes cut stock, packaging and guest station models. Back up your save before updating. The co-op checks used simulated players. Live verification is still pending.
 
 ---
 
 ## Feature Overview
+
+- **Afterburner** is a $10,000 skateboard at Shred Shack. Its custom deck has a swivelling booster and illuminated charge rails. Press **Left Shift** for a burst, tap **Space** for a normal jump or hold **Space** for 0.35 seconds to launch upwards. You can redirect a burst into a jump. The booster recharges in three seconds. The rider controls movement and other players receive the flames, tilt and trails.
+- **Street sales** pay a 5% bonus on successful walk-up offers, rounded to the nearest dollar with a $1 minimum. Contracts and dealer payouts keep their normal rates.
+- **City patrols** include two neutral cartel members who circulate between six districts while the cartel is active. They leave scripted encounters to the game. Police inventories get a daily check for missing equipment. One or two officers on foot carry a cosmetic patrol rifle, with assignments rotating each day.
 
 - **Five-Tier Opioid Progression (`Codeine` -> `Percs` -> `Morphine` -> `Heroin` -> `Fentanyl`):**
   - Every opioid features high addictiveness (`0.62` to `0.98`) with monotonic street value and rank progression (`Hoodlum I` through `Block Boss I`).
@@ -59,6 +63,10 @@ Place an unpackaged product in the first slot and a second loose product in the 
 Both orders give the same blend name for an even, uncut pair. A blend keeps up to eight properties, with the bonus added if there’s room. If the first product is a tablet, collect the unpressed mix and finish the stack at the Pill Press. Repressing preserves the number of units.
 
 **Pharmaceutical Cut** makes two units at half strength per pair. The preview identifies a cut before you start.
+
+Plain cut weed shares its original strain’s Products listing. For example, if Granddaddy Purple is for sale, you can fill an order with clean and cut Granddaddy Purple together. The packaging, quantity and minimum quality still have to match. A standard first cut stays standard and the risk of a refusal drops by 20% relative to the usual cut risk.
+
+Recruited dealers book sealed cut stock under the listed strain. This preserves the package, grade and quantity. If you take it back, it carries the strain label. Loose stock and distinct blends keep their own identities. Old repeated cuts with an unknown parent stay separate.
 
 ## Player effects
 
@@ -138,7 +146,7 @@ Guest clients can load the item definitions in shared storage. Purchases, action
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.126/Schedule2-v0.1.126-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.127/Schedule2-v0.1.127-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

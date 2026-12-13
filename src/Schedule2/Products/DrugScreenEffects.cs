@@ -12,13 +12,14 @@ using Object = UnityEngine.Object;
 
 namespace Schedule2.Products
 {
-    // Only the local S1API consumption callbacks enter this adapter. Keep one owner so
+    // Only local consumption enters this adapter. Keep one owner so
     // an earlier product expiring cannot remove a later product's camera or scene.
     internal static class DrugScreenEffects
     {
         private static readonly Log Logger = new("Schedule2.Effects");
         private static readonly TripSelector Trips = new(new System.Random());
         private static string? _product;
+        private static bool? _firstWasFallback;
         private static LeanPose? _pose;
         private static EffectPlan _plan;
         private static Transform? _owner, _friend;
@@ -33,20 +34,25 @@ namespace Schedule2.Products
         private static float _originalFov, _effectFov;
         private static bool _rotated, _zoomed;
 
-        internal static void PlayBatch(string productId, BatchComposition batch)
+        internal static void PlayBatch(string productId, BatchComposition batch, bool guestFallback = false)
         {
             if (EffectPlan.FromBatch(batch) is { } plan)
-                Play(productId, plan, OpioidCatalog.TryGetBatch(batch.Primary, out _, out _) ? batch.Cuts : 0);
+                Play(productId, plan, OpioidCatalog.TryGetBatch(batch.Primary, out _, out _) ? batch.Cuts : 0, guestFallback);
         }
 
-        internal static void Play(string productId, EffectPlan plan, int cuts = 0)
+        internal static void Play(string productId, EffectPlan plan, int cuts = 0, bool guestFallback = false)
         {
-            Reset();
             try
             {
+                // A local ConsumeProduct and S1API's replicated effect callback can
+                // arrive in either order. Don't roll a second trip or restart its timer.
+                if (_stage != null && _owner != null && Player.Local?.Transform == _owner &&
+                    EffectUse.TryPair(_product, ref _firstWasFallback, productId, guestFallback)) return;
+                Reset();
                 if (plan.Strength <= 0 || Player.Local is not { } player || player.IsDead || player.IsUnconscious) return;
                 _owner = player.Transform;
                 _product = productId;
+                _firstWasFallback = guestFallback;
                 plan = Trips.Draw(plan);
                 _plan = plan;
                 if (plan.Activity.Kind == EffectKind.FentLean) _pose = LeanPose.ForPlayer(player);
@@ -74,6 +80,7 @@ namespace Schedule2.Products
         {
             RestoreCamera();
             _product = null;
+            _firstWasFallback = null;
             _pose = null;
             _owner = _friend = null;
             _controller = null;

@@ -26,6 +26,9 @@ namespace Schedule2.Market
         [SaveableField("MixerJobs")]
         private Dictionary<string, MixingStations.Job> _mixerJobs = new();
 
+        [SaveableField("PatrolShift")]
+        private Dictionary<string, int> _patrolShift = new();
+
         private static MarketSaveData? _current;
         // Joining players receive product definitions before a local save exists.
         private static readonly Dictionary<string, BatchComposition> Received = new();
@@ -36,6 +39,7 @@ namespace Schedule2.Market
         internal static Dictionary<string, BatchComposition>? Compositions =>
             GameBridge.IsHost ? _current?._compositions : Received;
         internal static Dictionary<string, MixingStations.Job>? MixerJobs => _current?._mixerJobs;
+        internal static Dictionary<string, int>? PatrolShift => _current?._patrolShift;
         internal static bool Invited => _current?._invited == true;
 
         public override SaveableLoadOrder LoadOrder => SaveableLoadOrder.BeforeBaseGame;
