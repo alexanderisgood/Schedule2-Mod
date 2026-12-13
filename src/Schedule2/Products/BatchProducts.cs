@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using Newtonsoft.Json;
 using S1API.Items;
 using S1API.Products;
@@ -81,19 +83,28 @@ namespace Schedule2.Products
                 LabProducts.Lsd => .12, LabProducts.TwoCb => .18, LabProducts.Ecstasy or LabProducts.Mdma => .28, _ => .34
             };
 
-        internal static Recipe? Preview(ProductDefinition source, string addonId, Quality quality)
+        internal static Recipe? Preview(ItemDefinition input, string addonId, Quality quality)
         {
-            BatchComposition? primary = Composition(source.ID);
+            var packet = PillBatches.Remixable(input.ID);
+            var primary = packet?.Composition ?? Composition(input.ID);
             if (primary == null) return null;
+            // Reuse the same native mixer map that Build would give a pressed
+            // batch. Never create a sellable definition to preview a packet.
+            var source = packet == null ? input as ProductDefinition :
+                ItemManager.GetDefinition(BatchIdentity.Template(primary.Primary)) as ProductDefinition;
+            if (source == null) return null;
             bool cut = addonId == OpioidCatalog.CuttingAgentId;
             var secondary = cut ? null : ItemManager.GetDefinition(addonId) as ProductDefinition;
+            if (packet != null && secondary != null) return null;
             var secondaryComposition = secondary == null ? null : Composition(secondary.ID);
             // Product pairs always make a finished hybrid in either slot order.
-            // Additives and plain cuts on tablets still require the Pill Press.
+            // Additives and plain cuts on tablets stay unpressed until finishing.
             string? unpressed = secondary == null && primary.Substances.Count == 1
                 ? PillBatches.UnpressedName(primary.Primary) : null;
 
-            float value = FairInput(source, primary);
+            if (packet != null) quality = packet.Quality;
+            float value = packet == null ? FairInput(source, primary) :
+                ProductEconomy.Restore(primary, packet.Price, packet.InputValue.HasValue);
             float? inputValue = primary.Cuts > 0 ? value : null;
             BatchComposition composition;
             string[] effects;
@@ -103,7 +114,7 @@ namespace Schedule2.Products
             if (blend != null)
             {
                 composition = blend.Composition;
-                var existing = source.Properties.Concat(secondary?.Properties ?? Array.Empty<PropertyBase>())
+                var existing = packet?.Effects ?? source.Properties.Concat(secondary?.Properties ?? Array.Empty<PropertyBase>())
                     .Select(effect => effect.ID);
                 effects = blend.Properties(cut ? existing : existing.OrderBy(id => id, StringComparer.Ordinal));
                 float second = secondary == null ? 0 : FairInput(secondary, secondaryComposition!);
@@ -116,10 +127,13 @@ namespace Schedule2.Products
             {
                 if (unpressed == null && primary.Primary != LabProducts.Mdma ||
                     ItemManager.GetDefinition(addonId) is not { } ingredient ||
-                    NativeMixerProperties(source, ingredient) is not { } mixed) return null;
+                    NativeMixerProperties(source, ingredient, packet) is not { } mixed) return null;
                 composition = primary;
                 effects = DispatchNative.Items(mixed).Select(effect => DispatchNative.ReadString(effect, "ID"))
-                    .Where(id => id.Length != 0).ToArray();
+                    .ToArray();
+                if (packet != null && (effects.Length is 0 or > 8 || effects.Any(string.IsNullOrEmpty) ||
+                    effects.SequenceEqual(packet.Effects, StringComparer.OrdinalIgnoreCase))) return null;
+                if (packet == null) effects = effects.Where(id => id.Length != 0).ToArray();
                 // Calculate the whole effect set against its original basis. Using
                 // the last output price here charged for every property twice.
                 var band = ProductEconomy.ForBatch(composition);
@@ -129,7 +143,7 @@ namespace Schedule2.Products
                     value = band.WithEffects(mixedValue);
                 name = $"{Name(primary.Primary)} · {ingredient.Name}";
             }
-            string template = source is CustomProductDefinition || secondary != null
+            string template = packet != null || source is CustomProductDefinition || secondary != null
                 ? BatchIdentity.Template(composition.Primary) : source.ID;
             string? strain = null;
             if (cut && StrainLabels.IsPlainCut(composition))
@@ -160,7 +174,7 @@ namespace Schedule2.Products
             return ProductEconomy.Bound(composition, price);
         }
 
-        private static object? NativeMixerProperties(ProductDefinition source, ItemDefinition ingredient)
+        private static object? NativeMixerProperties(ProductDefinition source, ItemDefinition ingredient, BatchDescriptor? packet)
         {
             if (GameBridge.NativeProduct(source) is not { } product ||
                 GameBridge.GetMember(ingredient, "S1ItemDefinition") is not { } item ||
@@ -172,9 +186,38 @@ namespace Schedule2.Products
                 GameBridge.GetGameType("ScheduleOne.Effects.EffectMixCalculator") is not { } calculator)
                 return null;
 
-            return calculator.GetMethods().FirstOrDefault(method => method.IsStatic && method.Name == "MixProperties" &&
-                method.GetParameters().Length == 3 && method.GetParameters()[1].ParameterType.IsInstanceOfType(effect))
-                ?.Invoke(null, new[] { properties, effect, drugType });
+            var mix = calculator.GetMethods().FirstOrDefault(method => method.IsStatic && method.Name == "MixProperties" &&
+                method.GetParameters().Length == 3 && method.GetParameters()[1].ParameterType.IsInstanceOfType(effect));
+            if (mix == null) return null;
+            if (packet != null)
+            {
+                if (PacketProperties(packet, mix.GetParameters()[0].ParameterType) is not { } saved) return null;
+                properties = saved;
+            }
+            return mix.Invoke(null, new[] { properties, effect, drugType });
+        }
+
+        // Use S1API's save resolver, including custom properties. It returns a
+        // managed list even on IL2CPP, where MixProperties needs a native list.
+        private static readonly ConditionalWeakTable<BatchDescriptor, object[]> PacketEffects = new();
+
+        private static object? PacketProperties(BatchDescriptor packet, Type listType)
+        {
+            if (!PacketEffects.TryGetValue(packet, out var effects))
+            {
+                var resolver = typeof(ProductDefinition).Assembly.GetType("S1API.Internal.Properties.PropertyResolver")
+                    ?.GetMethod("ResolveToGamePropertiesById", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                if (resolver?.Invoke(null, new object[] { packet.Effects }) is not { } resolved) return null;
+                effects = DispatchNative.Items(resolved).ToArray();
+                if (!effects.Select(e => DispatchNative.ReadString(e, "ID"))
+                    .SequenceEqual(packet.Effects, StringComparer.OrdinalIgnoreCase)) return null;
+                PacketEffects.Add(packet, effects);
+            }
+            // Give every preview its own list. Never mutate the donor product.
+            if (Activator.CreateInstance(listType) is not { } properties ||
+                DispatchNative.Method(properties, "Add", 1) is not { } add) return null;
+            foreach (var effect in effects) add.Invoke(properties, new[] { effect });
+            return properties;
         }
 
         internal static string Describe(BatchComposition composition) => BatchIdentity.Describe(composition);

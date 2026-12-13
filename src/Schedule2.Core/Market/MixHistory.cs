@@ -34,6 +34,17 @@ namespace Schedule2.Core.Market
             return true;
         }
 
+        // The mixer has always recorded the *finished* ID, including for
+        // unpressed packets still in storage. Both IDs share the exact digest.
+        // Follow that route without inventing a press between powder passes.
+        public static MixStep? PacketStep(IReadOnlyDictionary<string, MixStep> book, string packet)
+        {
+            if (BatchTransfer.PressedId(packet) is not { } finished || !book.TryGetValue(finished, out var step) ||
+                step is not { Press: true, Ingredient.Length: > 0 } || !step.Valid(finished)) return null;
+            var mix = new MixStep { Source = step.Source, Ingredient = step.Ingredient, Yield = step.Yield };
+            return mix.Valid(packet) ? mix : null;
+        }
+
         // Traverse both branches before showing the final step. A saved mix's
         // property list cannot tell us which ingredient the player added first.
         public static IReadOnlyList<string> Describe(string output, Func<string, MixStep?> find,
@@ -75,7 +86,11 @@ namespace Schedule2.Core.Market
                         if (product(step.Ingredient)) Visit(step.Ingredient, depth + 1);
                         string result = step.Press ? "unpressed mix" : label;
                         Add($"Mixing Station · {name(step.Source)} + {name(step.Ingredient)} → {step.Yield} × {result}");
-                        if (step.Press) Add($"Pill Press · {step.Yield} × unpressed mix → {step.Yield} × {label}");
+                        if (step.Press)
+                        {
+                            Add($"Pill Press · {step.Yield} × unpressed mix → {step.Yield} × {label}");
+                            Add("For a full brick, put the unpressed mix straight into the Brick Press instead.");
+                        }
                     }
                 }
                 else if (id == ProductEffect.Mdma)

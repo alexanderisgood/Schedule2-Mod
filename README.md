@@ -2,9 +2,9 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.136 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.136/Schedule2-v0.1.136-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.136)
+**[Download Schedule 2 v0.1.139 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.139/Schedule2-v0.1.139-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.139)
 
-For co-op, update the host and every joining player to v0.1.136 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Tap a Chemist in **Crew** to set up the Pill Press and Blotter Station. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
+For co-op, update the host and every joining player to v0.1.139 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Select a Chemist on the clipboard and choose **Lab jobs** to manage a Pill Press or Blotter Station. The same jobs are available under **Crew**. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
 
 ---
 
@@ -34,10 +34,12 @@ For co-op, update the host and every joining player to v0.1.136 and restart both
 - **Delivery Drivers** can take a vehicle you own to a property loading bay or a recruited dealer. Hire a driver through Manny and manage the run on the employee clipboard.
 - **Oscar’s arcade equipment** adds the Uzi and RPG with original models, shop icons, animated charge strips, sound effects and vehicle fires.
 - **Lab equipment and products** include the Blotter Station and Pill Press. Oscar carries the equipment and supplies. Both players can load or collect a batch. The host keeps the timer and the player interacting with the machine uses their own inventory.
-  - **Unpressed MDMA** is the amber rock. Mix it, package it at either Packaging Station or take it to the Pill Press. The pouch marked **Unpressed MDMA Mix** is a press-only batch.
+  - **Unpressed MDMA** is the amber rock. Mix it, package it at either Packaging Station or take it to the Pill Press. The pouch marked **Unpressed MDMA Mix** can go to either press.
   - **Ecstasy** takes one loose Unpressed MDMA or one selected loose MDMA mix for four tablets. Mixed tablets keep the properties, other ingredients and dilution of the input. Repressing a packet preserves its unit count. Existing jobs keep their original quantities.
   - **Pill Press** uses a physical lever. Select the loose input and interact once (**E** by default). Hold the **left mouse button** to pull, or hold **Confirm** on a controller. Drag down to speed up or up to ease off. Release in green for a 45-minute batch. Other pulls take an hour. **Esc** cancels before the stroke finishes and keeps the input.
   - **Hustler I** unlocks 2C-B at the Pill Press. Select one Pulse Base for two tablets. Package loose 2C-B in baggies or jars at either Packaging Station. Oscar no longer sells finished tablets.
+  - **Unpressed 2C-B Mix** goes back into the first slot of the Mixing Station. Add the next ingredient or Pharmaceutical Cut in the second slot. Repeat with the new packet, then use the Pill Press once to finish the stack. Ordinary ingredients keep the count. A cut doubles the units and halves their strength. Use finished tablets for blends with another product.
+  - **Brick Press** can finish a full brick of the same Unpressed 2C-B, MDMA or Hyland Percs Mix directly. Fill one or both input slots, clear the output slot and complete the usual press task. A full brick keeps the batch’s effects, strength and quality. Any extra powder stays in the press. Use the Pill Press for loose tablets or smaller amounts.
   - **Bagman I** unlocks the LSD equipment. Load one Blotter Cartridge at the Blotter Station for three blotters in two game hours.
 - **Cartel influence** appears at the bottom of the Contacts map. Each paid customer deal takes one percentage point off influence in the buyer’s home region, down to zero. A bulk handover counts once.
 - **Customer groups** appear in Messages for guests too. Everyone can read reviews and check the daily stock list. The host controls posting and price visibility.
@@ -55,6 +57,8 @@ For co-op, update the host and every joining player to v0.1.136 and restart both
 
 ## Mixing
 
+Native mixes keep their original product family. For example, discovering 2C-B with Banana no longer lets it stand in for Meth with Banana. The station ignores mismatched saved recipes during lookup. Existing inventory stays unchanged.
+
 Place an unpackaged product in the first slot and a second loose product in the mixer slot. Each pair makes **two units of a new product**. Mix up to three different active ingredients. Identical compositions cannot be mixed together. The preview shows how much you’ll get. Clear the output slot if it contains another product. Package the finished blend and select it in Products to list it for sale.
 
 | First product | Second product | Blend | Bonus property |
@@ -67,7 +71,7 @@ Place an unpackaged product in the first slot and a second loose product in the 
 | LSD | 2C-B | Kaleidoscope | Electrifying |
 | Unpressed MDMA | Ecstasy | Heartbeat | Refreshing |
 
-Either slot order works. Each blend keeps up to eight properties, including its signature bonus. Mixing two products makes a finished blend. Adding a normal ingredient or Pharmaceutical Cut to tablets makes a packet for the Pill Press.
+Either slot order works for two loose products. Each blend keeps up to eight properties, including its signature bonus. Adding a normal ingredient or Pharmaceutical Cut to tablets makes an unpressed packet. Put Unpressed 2C-B Mix back into the first slot for another pass. Finish packets at the Pill Press for loose tablets or at the Brick Press for a full brick.
 
 The value of a fresh blend starts at the average of both inputs. Poor matches lose 15%, neutral pairs stay level and compatible recipes gain 10%, 20% or 30%. Reusing an active ingredient does not earn another compatibility bonus.
 
@@ -140,7 +144,7 @@ Follow the stair signs between floors. When you reach B2 from B1, turn right at 
 
 ### Checking dispatch from the phone
 
-Both players can open **Phone → Dispatch**. The host sets driver routes on the clipboard and lab jobs on the phone.
+Both players can open **Phone → Dispatch**. The host sets driver routes on the clipboard and lab jobs on either the clipboard or the phone.
 
 - **Drivers** shows the current step, truckload and destination. Select a driver to check the exact cargo, what is aboard, how much has been delivered and why the driver is waiting.
 - **Motor pool** shows the lift and all eight bunker bays. A strip above each bay sign shows its number and state. Renaming a bay also updates its name on the clipboard and phone.
@@ -149,7 +153,7 @@ Both players can open **Phone → Dispatch**. The host sets driver routes on the
 ### Assigning a Chemist
 
 1. Place a **Pill Press** or **Blotter Station** and storage shelves at the Chemist’s property. Assign a locker and leave wages as usual.
-2. As host, open **Phone → Dispatch → Crew**, tap the Chemist and choose **Assign station**.
+2. As host, select one Chemist on the management clipboard and choose **Lab jobs → Assign station**. The regular **Stations** list stays available for base-game equipment. You can also use **Phone → Dispatch → Crew → tap the Chemist → Assign station**. Both menus manage the same jobs.
 3. Pick the station, supply shelf, recipe and output shelf. Check the details and tap **Assign Chemist**. Stock loose mixes on the supply shelf first so they appear in the recipe list.
 
 Each machine uses one of the Chemist’s station slots. You can assign both machines to the same Chemist. They fetch supplies, start a batch, do other work during processing and put the output away. The press takes one game hour and the blotter station takes two. A precise manual press still takes 45 minutes.
@@ -191,7 +195,7 @@ Guest clients can load the item definitions in shared storage. Purchases, action
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.136/Schedule2-v0.1.136-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.139/Schedule2-v0.1.139-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

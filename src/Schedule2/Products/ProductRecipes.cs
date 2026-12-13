@@ -46,6 +46,7 @@ namespace Schedule2.Products
         private static MixStep? Find(string id)
         {
             if (Book.TryGetValue(id, out var step) && step?.Valid(id) == true) return step;
+            if (id.StartsWith(PillBatches.Prefix, StringComparison.Ordinal)) return MixHistory.PacketStep(Book, id);
             // Never infer historical order from the list of final effects.
             if (!BatchTransfer.IsBatchId(id) && NativeMixRecipes.TryInputs(id, out var source, out var ingredient))
             {
@@ -66,7 +67,8 @@ namespace Schedule2.Products
             var lines = MixHistory.Describe(id, Find, Label,
                 input => ItemManager.GetDefinition(input) is ProductDefinition ||
                          MarketSaveData.Compositions?.ContainsKey(input) == true,
-                input => BatchTransfer.IsBatchId(input) || input.StartsWith("schedule2:mix/", StringComparison.Ordinal))
+                input => BatchTransfer.IsBatchId(input) || input.StartsWith(PillBatches.Prefix, StringComparison.Ordinal) ||
+                         input.StartsWith("schedule2:mix/", StringComparison.Ordinal))
                 .ToList();
             if (BatchProducts.Composition(id) is { } composition)
                 lines.Add("Contents · " + BatchProducts.Describe(composition));

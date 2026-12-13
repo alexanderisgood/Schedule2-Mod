@@ -4,6 +4,7 @@ using Newtonsoft.Json;
 using S1API.Items;
 using S1API.Logging;
 using Schedule2.Assets;
+using Schedule2.Core.Lab;
 using Schedule2.Core.Market;
 using Schedule2.Core.Opioids;
 using UnityEngine;
@@ -14,9 +15,9 @@ namespace Schedule2.Products
 {
     internal static class PillBatches
     {
-        internal const int StackLimit = 20;
+        internal const int StackLimit = PowderBrick.StackLimit;
         internal const string PowderBag = "baggie";
-        internal const string Prefix = "schedule2:unpressed_";
+        internal const string Prefix = BatchTransfer.UnpressedPrefix;
         private static readonly Log Logger = new Log("Schedule2.PillPress");
         private static GameObject? _mdmaPouch;
         private static Sprite? _mdmaIcon;
@@ -27,6 +28,17 @@ namespace Schedule2.Products
             LabProducts.TwoCb => "Unpressed 2C-B",
             _ => substance == OpioidCatalog.Percs.ProductId ? "Unpressed Hyland Percs" : null
         };
+
+        // Only the saved packet is a valid source. An empty bag, an unknown
+        // packet or a different tablet's powder must never become a product.
+        internal static BatchProducts.BatchDescriptor? Packet(string id) =>
+            BatchTransfer.PressedId(id) != null &&
+            LabSaveData.Unpressed?.TryGetValue(id, out var data) == true &&
+            data?.Composition is { Substances.Count: 1, Cuts: >= 0 } mix && UnpressedName(mix.Primary) != null &&
+            mix.Share(mix.Primary) > 0 && data.Effects is { Length: <= 8 } ? data : null;
+
+        internal static BatchProducts.BatchDescriptor? Remixable(string id) =>
+            Packet(id) is { Composition.Primary: LabProducts.TwoCb } data ? data : null;
 
         internal static ItemDefinition? CreateUnpressed(BatchProducts.Recipe recipe)
         {
@@ -78,8 +90,10 @@ namespace Schedule2.Products
                 icon = _mdmaIcon != null ? _mdmaIcon : icon;
             }
 
+            string action = data.Composition.Primary == LabProducts.TwoCb
+                ? "Mix again in the first slot or press into" : "Press into";
             var builder = ItemCreator.CreateBuilder()
-                .WithBasicInfo(id, $"{label} Mix", $"Press into {data.Name}. {BatchProducts.Describe(data.Composition)}",
+                .WithBasicInfo(id, $"{label} Mix", $"{action} {data.Name}. {BatchProducts.Describe(data.Composition)}. A full batch can go straight into the Brick Press.",
                     ItemCategory.Ingredient)
                 .WithStackLimit(StackLimit).WithPricing(0f, 0f).WithLegalStatus(LegalStatus.Illegal);
             if (icon != null) builder.WithIcon(icon);

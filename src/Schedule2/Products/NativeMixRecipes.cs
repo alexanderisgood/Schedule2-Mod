@@ -9,7 +9,7 @@ using Schedule2.Logistics;
 
 namespace Schedule2.Products
 {
-    internal static class NativeMixRecipes
+    internal static partial class NativeMixRecipes
     {
         private const string Manager = "ScheduleOne.Product.ProductManager";
         private const string Finish = "RpcLogic___FinishAndNameMix_4237212381";
@@ -18,6 +18,7 @@ namespace Schedule2.Products
 
         internal static void Install()
         {
+            InstallLookupGuards();
             try
             {
                 var manager = GameBridge.GetGameType(Manager) ?? throw new TypeLoadException(Manager);
@@ -59,14 +60,18 @@ namespace Schedule2.Products
                     return true;
 
                 if (GameBridge.NativeSingleton(Manager) is not { } manager) return false;
-                const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
-                var recipes = GameBridge.GetMember(manager, "MixRecipes") ??
-                    manager.GetType().GetProperty("MixRecipes", flags)?.GetValue(null) ??
-                    manager.GetType().GetField("MixRecipes", flags)?.GetValue(null);
-                return Find(recipes, 2048, product.ID, out sourceId, out additiveId);
+                return Find(Recipes(manager), 2048, product.ID, out sourceId, out additiveId);
             }
             catch (Exception error) { Warn(error); }
             return false;
+        }
+
+        private static object? Recipes(object manager)
+        {
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+            return GameBridge.GetMember(manager, "MixRecipes") ?? GameBridge.GetMember(manager, "mixRecipes") ??
+                manager.GetType().GetProperty("MixRecipes", flags)?.GetValue(null) ??
+                manager.GetType().GetField("MixRecipes", flags)?.GetValue(null);
         }
 
         private static bool Find(object? recipes, int limit, string output, out string source, out string mixer)
@@ -113,7 +118,8 @@ namespace Schedule2.Products
         private static bool Resolve(string output, string? product, string? ingredient, out string source, out string mixer)
         {
             source = mixer = "";
-            if (Definition(product) is not ProductDefinition input || Definition(ingredient) is not { } additive ||
+            if (!Core.Products.MixIdentity.CanReuse(product, output) ||
+                Definition(product) is not ProductDefinition input || Definition(ingredient) is not { } additive ||
                 Same(output, input.ID) || Same(output, additive.ID) || Same(input.ID, additive.ID) ||
                 GameBridge.GetGameType("ScheduleOne.Product.PropertyItemDefinition") is not { } type ||
                 GameBridge.GetMember(additive, "S1ItemDefinition") is not { } item ||

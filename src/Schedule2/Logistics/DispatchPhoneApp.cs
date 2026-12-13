@@ -6,19 +6,14 @@ using Schedule2.UI;
 using Schedule2.Properties;
 using UnityEngine;
 using UnityEngine.UI;
+using static Schedule2.Logistics.DispatchUI;
 
 namespace Schedule2.Logistics
 {
-    public sealed partial class DispatchPhoneApp : PhoneApp
+    public sealed class DispatchPhoneApp : PhoneApp
     {
         private const int Rows = 5, CrewRows = 4;
         private enum Screen { Drivers, Pool, Crew }
-        private static readonly Color Ink = new Color32(28, 50, 54, 255);
-        private static readonly Color Teal = new Color32(18, 106, 109, 255);
-        private static readonly Color Yellow = new Color32(255, 196, 76, 255);
-        private static readonly Color Mist = new Color32(231, 239, 238, 255);
-        private static readonly Color Muted = new Color32(73, 97, 99, 255);
-        private static readonly Color Red = new Color32(167, 56, 38, 255);
         private static DispatchPhoneApp? _instance;
         private static Sprite? _icon;
         protected override string AppName => "Schedule2Dispatch";
@@ -46,6 +41,7 @@ namespace Schedule2.Logistics
         private Text _capacity = null!, _filter = null!, _staffPages = null!;
         private int _page;
         private float _refresh;
+        private LabJobEditor? _lab;
 
         protected override void OnCreatedUI(GameObject container)
         {
@@ -89,10 +85,28 @@ namespace Schedule2.Logistics
             var filter = ClinicUI.ClinicButton("Filter crew", _crew, "Needs help", 20,
                 () => { _issues = !_issues; _crewPage = 0; Draw(); }, out _filter, Teal, Color.white);
             Place(filter.GetComponent<RectTransform>(), .56f, .9f, 1, .982f);
-            for (int i = 0; i < CrewRows; i++) _staff[i] = new StaffRow(_crew, i, id => OpenLab(id));
+            for (int i = 0; i < CrewRows; i++) _staff[i] = new StaffRow(_crew, i, OpenLab);
             _before = Control(_crew, "Previous", () => { _crewPage--; Draw(); }, 0, 0, .35f, .091f, Teal);
             _after = Control(_crew, "Next", () => { _crewPage++; Draw(); }, .65f, 0, 1, .091f, Teal);
             _staffPages = Label(_crew, "", 22, Ink, .36f, 0, .64f, .091f, true, TextAnchor.MiddleCenter);
+        }
+
+        private void OpenLab(string id)
+        {
+            bool Selected() => ReferenceEquals(_instance, this) && _view == Screen.Crew && IsOpen();
+            if (!GameBridge.IsHost || !Selected()) return;
+            CloseLab();
+            _crew.gameObject.SetActive(false);
+            _empty.text = "";
+            _summary.text = "Lab jobs";
+            _lab = new LabJobEditor(_root, id, Selected, () => Tab(Screen.Crew));
+            _lab.ShowJobs();
+        }
+
+        private void CloseLab()
+        {
+            _lab?.Close();
+            _lab = null;
         }
 
         private void DrawCrew(DispatchBoard board)
@@ -176,6 +190,7 @@ namespace Schedule2.Logistics
 
         protected override void OnDestroyed()
         {
+            CloseLab();
             if (ReferenceEquals(_instance, this)) _instance = null;
             base.OnDestroyed();
         }
@@ -224,7 +239,7 @@ namespace Schedule2.Logistics
         {
             if (_lab != null && GameBridge.IsHost && _view == Screen.Crew)
             {
-                if (_viewed != null && _labStatus != null) _labStatus.text = Products.LabStations.JobNote(_viewed);
+                _lab.Refresh();
                 return;
             }
             CloseLab();
@@ -353,34 +368,6 @@ namespace Schedule2.Logistics
                 _detail.text = bay.Driver.Length > 0 ? bay.Driver : bay.Vehicle.Length > 0 ? bay.Vehicle :
                     bay.State == BayState.Free ? "Available" : "Occupied";
             }
-        }
-
-        private static void Place(RectTransform r, float x, float y, float right, float top) =>
-            ClinicUI.Stretch(r, new Vector2(x, y), new Vector2(right, top));
-
-        private static RectTransform Box(Transform parent, string name, Color color, float x, float y, float right, float top)
-        {
-            var r = ClinicUI.Panel(name, parent, color);
-            Place(r, x, y, right, top);
-            return r;
-        }
-
-        private static Text Label(Transform parent, string text, int size, Color color,
-            float x, float y, float right, float top, bool bold = false, TextAnchor align = TextAnchor.MiddleLeft)
-        {
-            var t = ClinicUI.Label("Dispatch text", parent, text, size, color, align);
-            t.supportRichText = false;
-            if (bold) t.fontStyle = FontStyle.Bold;
-            ClinicUI.Fit(t, 13);
-            Place(t.rectTransform, x, y, right, top);
-            return t;
-        }
-
-        private static Button Control(Transform parent, string text, Action click, float x, float y, float right, float top, Color color)
-        {
-            var btn = ClinicUI.ClinicButton(text, parent, text, 22, click, out _, color, Color.white);
-            Place(btn.GetComponent<RectTransform>(), x, y, right, top);
-            return btn;
         }
 
         private static Sprite MakeIcon()

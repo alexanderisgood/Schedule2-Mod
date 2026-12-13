@@ -33,6 +33,7 @@ namespace Schedule2.Logistics
         private static Component? _management;
         private static Component? _handlerPanel;
         private static Component? _lastPanel;
+        private static LabClipboard? _lab;
         private readonly RectTransform _root;
         private readonly DispatchSaveData.DeliveryDriver _driver;
         private readonly Button? _buttonStyle;
@@ -144,12 +145,18 @@ namespace Schedule2.Logistics
             if (configurable == null || DispatchSaveData.Drivers is not { Count: > 0 } drivers)
                 return null;
 
-            object? employee = GameBridge.GetGameType(Employee) is { } type ? DispatchNative.Cast(configurable, type) : null;
+            var id = EmployeeId(configurable, Employee);
+            return id == null ? null : drivers.Find(driver => driver.Id == id);
+        }
+
+        internal static string? EmployeeId(object configurable, string employeeType)
+        {
+            object? employee = GameBridge.GetGameType(employeeType) is { } type ? DispatchNative.Cast(configurable, type) : null;
             if (employee == null && GameBridge.GetMember(configurable, "Transform") is Transform owner && owner != null)
-                employee = GameBridge.GetNativeComponent(owner.gameObject, Employee);
-            if (employee == null) return null;
+                employee = GameBridge.GetNativeComponent(owner.gameObject, employeeType);
+            if (employee is not Component npc || npc == null) return null;
             string id = DispatchNative.ReadString(employee, "ID");
-            return drivers.Find(driver => driver.Id == id);
+            return string.IsNullOrEmpty(id) ? null : id;
         }
 
         private static void UpdateHeading(object __instance)
@@ -222,6 +229,8 @@ namespace Schedule2.Logistics
 
         internal static void Clear()
         {
+            _lab?.Clear();
+            _lab = null;
             _handlerPanel = null;
             _lastPanel = null;
             Unbind();
@@ -244,7 +253,7 @@ namespace Schedule2.Logistics
         {
             try
             {
-                if (DispatchSaveData.Drivers is not { Count: > 0 } ||
+                if (!DispatchModule.Ready ||
                     DispatchNative.Manager(Management, ref _management) is not Component management || management == null ||
                     GameBridge.GetMember(management, "loadedPanel") is not Component loaded || loaded == null ||
                     !loaded.gameObject.activeInHierarchy)
@@ -257,8 +266,14 @@ namespace Schedule2.Logistics
                     Clear();
                     _lastPanel = loaded;
                     _handlerPanel = GameBridge.GetNativeComponent(loaded.gameObject, HandlerPanel) as Component;
+                    if (_handlerPanel == null) _lab = LabClipboard.Find(management, loaded);
                 }
-                if (_handlerPanel == null) return;
+                if (_lab != null) { _lab.Refresh(); return; }
+                if (_handlerPanel == null || DispatchSaveData.Drivers is not { Count: > 0 })
+                {
+                    Unbind();
+                    return;
+                }
                 // The game can reuse a Handler panel while changing its selection.
                 var selected = SelectedDriver(management);
                 if (_instance?._driver != selected || _instance != null && _instance._root == null)
@@ -270,7 +285,8 @@ namespace Schedule2.Logistics
             }
             catch (Exception error)
             {
-                ClinicUI.ReportFailure("Reading the Delivery Driver clipboard selection", error);
+                Clear();
+                ClinicUI.ReportFailure("Reading the employee clipboard selection", error);
                 return;
             }
             if (_instance is not { } current || current._root == null || !current._root.gameObject.activeInHierarchy ||

@@ -57,7 +57,7 @@ namespace Schedule2.Products
                           "or a pill mix to repress the stack. Hold left mouse and release in green for a 45 min run."
                         : $"Load one Blotter Cartridge to print {LabRecipe.Lsd.Yield} LSD blotters. " +
                           $"Runs for {ClinicMemory.FormatRemaining(LabRecipe.Lsd.Minutes)}.";
-                    description += " Assign a Chemist in Phone → Dispatch → Crew.";
+                    description += " Select a Chemist on the clipboard and open Lab jobs, or use Phone → Dispatch → Crew.";
                     var item = FurnitureCreator.CreateBuilder()
                         .WithBasicInfo(station.Id, station.Name, description)
                         .WithModel(model).WithFootprint(3, 2).WithBuildSound(S1API.Items.Buildable.BuildSoundType.Metal)

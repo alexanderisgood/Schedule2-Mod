@@ -13,7 +13,7 @@ namespace Schedule2.Products
 {
     internal static partial class LabStations
     {
-        private const string ChemistType = "ScheduleOne.Employees.Chemist";
+        internal const string ChemistType = "ScheduleOne.Employees.Chemist";
         private const string RackType = "ScheduleOne.ObjectScripts.PlaceableStorageEntity";
 
         private static Component? AsChemist(object employee) =>
@@ -65,7 +65,7 @@ namespace Schedule2.Products
             }
         }
 
-        // A phone page is only a preview. Construct a fresh desk before saving
+        // Both editors show a preview. Construct a fresh desk before saving
         // so a transferred worker or a picked-up shelf can't commit stale IDs.
         internal sealed class LabDesk
         {
@@ -77,11 +77,19 @@ namespace Schedule2.Products
             private readonly Dictionary<string, InstalledStation> _machines;
             private readonly Vector3 _here;
 
-            internal static LabDesk? Open(string id)
+            internal static LabDesk? Open(string id) => Open(id, out _);
+
+            internal static LabDesk? Open(string id, out string reason)
             {
-                if (!GameBridge.IsHost || !ClinicModule.Ready || !_workersEnabled || LabSaveData.Orders == null ||
-                    DispatchModule.Employee(id) is not { } employee || AsChemist(employee) is not { } worker ||
-                    worker == null || GameBridge.GetMember(worker, "AssignedProperty") == null) return null;
+                if (!GameBridge.IsHost) { reason = "Only the host can manage lab jobs."; return null; }
+                if (!_workersEnabled) { reason = "Chemist automation failed to load. Check the MelonLoader log."; return null; }
+                if (!ClinicModule.Ready || LabSaveData.Orders == null)
+                { reason = "Lab jobs are still loading. Reopen this menu in a moment."; return null; }
+                if (DispatchModule.Employee(id) is not { } employee || AsChemist(employee) is not { } worker || worker == null)
+                { reason = "This Chemist is no longer on your crew."; return null; }
+                if (GameBridge.GetMember(worker, "AssignedProperty") == null)
+                { reason = "Assign this Chemist to the property with your lab equipment first."; return null; }
+                reason = "";
                 return new LabDesk(id, worker);
             }
 

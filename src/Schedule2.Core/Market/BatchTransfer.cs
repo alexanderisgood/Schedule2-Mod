@@ -10,6 +10,7 @@ namespace Schedule2.Core.Market
     public sealed class BatchTransfer
     {
         public const string Prefix = "schedule2:batch_";
+        public const string UnpressedPrefix = "schedule2:unpressed_";
         private const int IdLength = 40;
         private const int HeaderLength = 1 + 32 + IdLength;
         public const int MaxLength = 4096;
@@ -32,6 +33,13 @@ namespace Schedule2.Core.Market
             for (int i = Prefix.Length; i < id.Length; i++)
                 if (id[i] is not (>= '0' and <= '9' or >= 'a' and <= 'f')) return false;
             return true;
+        }
+
+        public static string? PressedId(string? packet)
+        {
+            if (packet == null || !packet.StartsWith(UnpressedPrefix, StringComparison.Ordinal)) return null;
+            string id = Prefix + packet.Substring(UnpressedPrefix.Length);
+            return IsBatchId(id) ? id : null;
         }
 
         public void Require(string id)

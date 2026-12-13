@@ -72,7 +72,7 @@ namespace Schedule2.Products
             catch (Exception error) { Logger.Warning($"Discovering a lab product: {error.GetBaseException().Message}"); }
         }
 
-        private static void Announce(string id, BatchProducts.BatchDescriptor data) =>
+        internal static void Announce(string id, BatchProducts.BatchDescriptor data) =>
             CoopLink.Broadcast(Channel, new Response
             {
                 Product = id, Descriptor = JsonConvert.SerializeObject(data, Formatting.None)

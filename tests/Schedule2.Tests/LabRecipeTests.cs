@@ -9,6 +9,51 @@ namespace Schedule2.Tests;
 public sealed class LabRecipeTests
 {
     [Theory]
+    [InlineData(20, 0, 20, 0, 0)]
+    [InlineData(0, 20, 20, 0, 0)]
+    [InlineData(12, 10, 20, 0, 2)]
+    [InlineData(20, 20, 20, 0, 20)]
+    [InlineData(18, 4, 10, 8, 4)]
+    [InlineData(15, 20, 30, 0, 5)]
+    public void BrickUsesNativeCapacityAndTheSameProductAsThePillPress(int left, int right,
+        int capacity, int leftOver, int rightOver)
+    {
+        var id = BatchTransfer.DescriptorId(BatchTransfer.UnpressedPrefix, "saved recipe");
+        var plan = PowderBrick.Plan(left == 0 ? null : id, left, right == 0 ? null : id, right, capacity)!;
+        Assert.Equal(BatchTransfer.DescriptorId(BatchTransfer.Prefix, "saved recipe"), plan.Product);
+        Assert.Equal(leftOver, plan.FirstLeft);
+        Assert.Equal(rightOver, plan.SecondLeft);
+        Assert.Equal(left + right, plan.Capacity + plan.FirstLeft + plan.SecondLeft);
+    }
+
+    [Fact]
+    public void IncompleteOrMixedSlotsCannotProduceABrick()
+    {
+        var id = BatchTransfer.DescriptorId(BatchTransfer.UnpressedPrefix, "first");
+        var other = BatchTransfer.DescriptorId(BatchTransfer.UnpressedPrefix, "different");
+        Assert.Null(PowderBrick.Plan(id, 5, id, 14, 20));
+        Assert.Null(PowderBrick.Plan(id, 20, other, 1, 20));
+        Assert.Null(PowderBrick.Plan(id, 1, null, 20, 20));
+        Assert.Null(PowderBrick.Plan(id, 21, null, 0, 20));
+        Assert.Null(PowderBrick.Plan(id, -1, id, 20, 10));
+        Assert.Null(PowderBrick.Plan(id, 10, id, 10, 0));
+        Assert.Null(PowderBrick.Plan(BatchTransfer.PressedId(id), 20, null, 0, 20));
+        Assert.Null(PowderBrick.Plan(BatchTransfer.UnpressedPrefix + "unknown", 20, null, 0, 20));
+    }
+
+    [Fact]
+    public void GuestBrickRequestIsBoundToBothInputCountsAndRecipe()
+    {
+        var id = BatchTransfer.DescriptorId(BatchTransfer.UnpressedPrefix, "first");
+        var other = BatchTransfer.DescriptorId(BatchTransfer.UnpressedPrefix, "second");
+        var original = PowderBrick.Plan(id, 15, id, 10, 20)!.Fingerprint;
+        Assert.Equal(original, PowderBrick.Plan(id, 15, id, 10, 20)!.Fingerprint);
+        Assert.NotEqual(original, PowderBrick.Plan(id, 10, id, 15, 20)!.Fingerprint);
+        Assert.NotEqual(original, PowderBrick.Plan(id, 15, id, 10, 25)!.Fingerprint);
+        Assert.NotEqual(original, PowderBrick.Plan(other, 15, other, 10, 20)!.Fingerprint);
+    }
+
+    [Theory]
     [InlineData(0, false, false)]
     [InlineData(14, false, false)]
     [InlineData(15, true, false)]

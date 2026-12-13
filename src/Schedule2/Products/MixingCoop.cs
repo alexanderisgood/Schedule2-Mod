@@ -20,6 +20,8 @@ namespace Schedule2.Products
             public string Station = "";
             public Guid Click;
             public string Inputs = "";
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public bool Brick;
         }
 
         private sealed class Reply
@@ -56,10 +58,10 @@ namespace Schedule2.Products
             _errorUntil = Time.unscaledTime + 4;
         }
 
-        private static void RequestStart(string key, Plan plan)
+        private static void RequestStart(string key, string inputs, bool brick = false)
         {
             if (_pending != null) { Error(key, "Waiting for the previous station."); return; }
-            var request = new Request { Station = key, Click = Guid.NewGuid(), Inputs = Inputs(plan) };
+            var request = new Request { Station = key, Click = Guid.NewGuid(), Inputs = inputs, Brick = brick };
             if (!CoopLink.Send(null, 'M', request)) { Error(key, "Could not reach the host."); return; }
             _pending = request;
             _errorUntil = 0;
@@ -78,9 +80,9 @@ namespace Schedule2.Products
         private static void NotifyGuests(string key, Job? job) =>
             CoopLink.Broadcast('M', new Reply { Station = key, Active = job });
 
-        private static object? FindStation(string key, Player player)
+        private static object? FindStation(string key, Player player, bool brick)
         {
-            if (GameBridge.GetGameType(Station) is not { } type || player.IsDead || player.IsUnconscious ||
+            if (GameBridge.GetGameType(brick ? BrickStation : Station) is not { } type || player.IsDead || player.IsUnconscious ||
                 player.IsSleeping || player.IsReadyToSleep) return null;
             foreach (var property in PropertyManager.GetOwnedProperties())
             {
@@ -112,7 +114,8 @@ namespace Schedule2.Products
         private static void Respond(int sender, Request request)
         {
             bool query = request.Click == Guid.Empty;
-            if (!Guid.TryParse(request.Station, out var guid) || guid == Guid.Empty ||
+            if (request.Brick && (query || !_brickReady) ||
+                !Guid.TryParse(request.Station, out var guid) || guid == Guid.Empty ||
                 request.Inputs?.Length != (query ? 0 : 24)) return;
             // A preview query can arrive immediately before Begin.
             if (LastRequest.TryGetValue(sender, out var last) && Time.unscaledTime - last < .25f && query) return;
@@ -120,7 +123,7 @@ namespace Schedule2.Products
             var reply = new Reply { Station = request.Station, Click = request.Click };
             try
             {
-                if (CoopLink.PlayerFor(sender) is not { } guest || FindStation(request.Station, guest) is not { } station)
+                if (CoopLink.PlayerFor(sender) is not { } guest || FindStation(request.Station, guest, request.Brick) is not { } station)
                     reply.Error = "Move closer to the station and try again.";
                 else
                 {
@@ -130,6 +133,7 @@ namespace Schedule2.Products
                         if (Recent.Count > 128) Recent.Dequeue();
                         if (OccupiedByOther(station, guest) || CurrentJob(station) != null)
                             reply.Error = "The station is busy.";
+                        else if (request.Brick) reply.Error = SealBrick(station, request.Inputs);
                         else if (!SpecialInput(station) || ReadPlan(station) is not { } plan || Inputs(plan) != request.Inputs)
                             reply.Error = "The slots changed. Check both inputs and try again.";
                         else reply.Error = StartJob(station, request.Station, plan);
@@ -196,7 +200,9 @@ namespace Schedule2.Products
                 if (_pending != null && now >= _deadline)
                 {
                     var key = _pending.Station;
+                    bool brick = _pending.Brick;
                     _pending = null;
+                    if (brick) { Error(key, "Check the Brick Press output."); return; }
                     Error(key, "No reply. Checking the station…");
                     _nextQuery = 0;
                     CoopLink.Send(null, 'M', new Request { Station = key });
@@ -222,6 +228,8 @@ namespace Schedule2.Products
             Recent.Clear();
             LastRequest.Clear();
             _pending = null;
+            _brickStroke = null;
+            _brickVisual = null;
             _watching = _errorKey = null;
             _deadline = _errorUntil = _nextQuery = 0;
         }
