@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using S1API.Building;
@@ -24,6 +25,9 @@ namespace Schedule2.Products
 
         private static readonly Log Logger = new Log("Schedule2.Lab");
         private static readonly Dictionary<int, InstalledStation> Stations = new();
+        private static readonly Dictionary<string, InstalledStation> StationsById = new();
+        private static IEnumerator<object?>? _recovery;
+        private static bool _retryRecovery;
         private static readonly Station[] Definitions =
         {
             new(BlotterStation, "Blotter Station", "blotter_station", 2400),
@@ -72,12 +76,20 @@ namespace Schedule2.Products
             }
         }
 
+        private static Station? DefinitionFor(string? id)
+        {
+            foreach (var station in Definitions)
+                if (station.Id == id) return station;
+            return null;
+        }
+
         private static void Attach(BuildEventArgs args)
         {
             string? id = args.ItemId;
-            var station = Definitions.FirstOrDefault(candidate => candidate.Id == id);
+            var station = DefinitionFor(id);
+            if (station == null && id != ClockId) return;
             GameObject target = args.GameObject;
-            if (target == null || (station == null && id != ClockId) ||
+            if (target == null ||
                 GameBridge.GetNativeComponent(target, "ScheduleOne.EntityFramework.BuildableItem")
                     is not Component buildable || buildable == null) return;
             if (station == null) ObserveClock(buildable);
@@ -88,23 +100,95 @@ namespace Schedule2.Products
         // event, or receive it before the prefab's colliders are enabled.
         internal static void Reattach()
         {
+            ClearRecovery();
             try
             {
                 foreach (var property in PropertyManager.GetOwnedProperties())
                 foreach (var item in DispatchNative.Members(GameBridge.GetMember(property, "InnerProperty"),
-                             "BuildableItems").OfType<Component>())
-                {
-                    if (item == null || GameBridge.GetMember(item, "ItemInstance") is not { } instance ||
-                        GameBridge.GetMember(instance, "ID") is not string id) continue;
-                    if (id == ClockId) ObserveClock(item);
-                    else if (Definitions.FirstOrDefault(candidate => candidate.Id == id) is { } station)
-                        Attach(item.gameObject, item, station);
-                }
+                             "BuildableItems")) RestoreItem(item);
             }
             catch (Exception error) { Logger.Warning($"Restoring lab prompts: {error.GetBaseException().Message}"); }
-            // A property can stream in well after the initial load on a guest.
-            if (_rescanAt == 0) _rescanAt = Time.unscaledTime + 4;
-            else _rescanAt = GameBridge.IsHost ? 0 : Time.unscaledTime + 15;
+            _rescanAt = Time.unscaledTime + 4;
+        }
+
+        private static void RestoreItem(object? value)
+        {
+            if (value is not Component item || item == null ||
+                GameBridge.GetMember(item, "ItemInstance") is not { } instance ||
+                GameBridge.GetMember(instance, "ID") is not string id) return;
+            if (id == ClockId) ObserveClock(item);
+            else if (DefinitionFor(id) is { } station) Attach(item.gameObject, item, station);
+        }
+
+        // Keep load and placement synchronous. A guest can stream in more
+        // furniture later, so spread recovery across frames. Never hold a
+        // mutable native list enumerator while players can move furniture.
+        private static IEnumerable<object?> RecoverySlices()
+        {
+            const int perFrame = 24;
+            foreach (var property in PropertyManager.GetOwnedProperties().ToArray())
+            {
+                if (GameBridge.GetMember(property, "InnerProperty") is not { } inner ||
+                    GameBridge.GetMember(inner, "BuildableItems") is not { } items) continue;
+                var list = items as IList;
+                var indexer = list == null ? items.GetType().GetProperty("Item", new[] { typeof(int) }) : null;
+                if (list == null && (indexer == null || GameBridge.GetMember(items, "Count") is not int))
+                    list = DispatchNative.Items(items).ToArray();
+                var args = new object[1];
+                object? At(int index)
+                {
+                    if (list != null) return list[index];
+                    args[0] = index;
+                    return indexer!.GetValue(items, args);
+                }
+                int first = 0, lastCount = 0;
+                object? lastItem = null, lastVersion = null;
+                bool restarted = false;
+                while (true)
+                {
+                    int count = list?.Count ?? GameBridge.GetMember(items, "Count") as int? ?? 0;
+                    var version = GameBridge.GetMember(items, "_version");
+                    // A removal can move an unvisited station behind the cursor.
+                    // Some interop collections expose no version, so also check
+                    // the boundary. A busy property must not starve later ones.
+                    if (first > 0 && (lastCount != count || !Equals(version, lastVersion) ||
+                        !Equals(lastItem, At(first - 1))))
+                    {
+                        if (restarted) { _retryRecovery = true; break; }
+                        restarted = true;
+                        first = 0;
+                    }
+                    if (first >= count) break;
+                    int end = Math.Min(first + perFrame, count);
+                    for (; first < end; first++)
+                    {
+                        lastItem = At(first);
+                        RestoreItem(lastItem);
+                    }
+                    lastVersion = version;
+                    lastCount = count;
+                    yield return null;
+                }
+            }
+        }
+
+        private static void RecoverStations(float now)
+        {
+            try
+            {
+                _recovery ??= RecoverySlices().GetEnumerator();
+                if (_recovery.MoveNext()) return;
+            }
+            catch (Exception error) { Logger.Warning($"Restoring lab prompts: {error.GetBaseException().Message}"); }
+            _rescanAt = _retryRecovery ? now + 4 : GameBridge.IsHost ? 0 : now + 15;
+            ClearRecovery();
+        }
+
+        private static void ClearRecovery()
+        {
+            _recovery?.Dispose();
+            _recovery = null;
+            _retryRecovery = false;
         }
 
         private static void Attach(GameObject target, object buildable, Station station)
@@ -130,6 +214,7 @@ namespace Schedule2.Products
                 if (collider != null) builder.WithDisplayLocation(collider);
                 installed.Prompt = builder.Build();
                 Stations[instanceId] = installed;
+                StationsById.Clear();
             }
             catch (Exception error) { Logger.Warning($"Attaching {station.Name}: {error.GetBaseException().Message}"); }
         }
@@ -319,14 +404,19 @@ namespace Schedule2.Products
 
         private static string? FindBatchKey(InstalledStation installed, Dictionary<string, LabBatch> batches)
         {
-            if (installed.Id is not { } id) return null;
+            if (batches.Count == 0 || installed.Id is not { } id) return null;
             if (batches.ContainsKey(id)) return id;
             // Pickup and replacement can assign a new GUID. A paid-for batch remains
             // recoverable on a station of the same type after the original goes away.
-            return batches.Where(entry => entry.Value.StationId == installed.Station.Id)
-                .OrderBy(entry => entry.Value.ReadyAt)
-                .Select(entry => entry.Key)
-                .FirstOrDefault(key => !Reserved(key) && !Stations.Values.Any(station => station.Target != null && station.Id == key));
+            string? oldest = null;
+            foreach (var entry in batches)
+            {
+                if (entry.Value.StationId != installed.Station.Id ||
+                    oldest != null && entry.Value.ReadyAt >= batches[oldest].ReadyAt ||
+                    Reserved(entry.Key) || Locate(entry.Key, includeInactive: true) != null) continue;
+                oldest = entry.Key;
+            }
+            return oldest;
         }
 
         internal static void Reset()
@@ -334,6 +424,7 @@ namespace Schedule2.Products
             ResetCoop();
             foreach (var station in Stations.Values) station.Prompt?.Dispose();
             Stations.Clear();
+            StationsById.Clear();
         }
 
         private sealed class Station
@@ -354,6 +445,7 @@ namespace Schedule2.Products
 
         private sealed class InstalledStation
         {
+            private static readonly string EmptyGuid = Guid.Empty.ToString();
             private readonly object _buildable;
             private string? _message;
 
@@ -377,7 +469,7 @@ namespace Schedule2.Products
                 get
                 {
                     string? id = GameBridge.GetMember(_buildable, "GUID")?.ToString();
-                    return string.IsNullOrEmpty(id) || id == Guid.Empty.ToString() ? null : id;
+                    return string.IsNullOrEmpty(id) || id == EmptyGuid ? null : id;
                 }
             }
 

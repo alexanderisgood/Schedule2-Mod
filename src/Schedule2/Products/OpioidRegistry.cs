@@ -136,27 +136,30 @@ namespace Schedule2.Products
         {
             try
             {
-                if (NPC.All == null || NPC.All.Count == 0)
+                var people = NPC.All;
+                if (people == null || people.Count == 0)
                 {
                     return 0;
                 }
 
                 float total = 0f;
                 int recruitedCount = 0;
-                foreach (NPC npc in NPC.All)
+                foreach (NPC npc in people)
                 {
-                    if (npc == null || !npc.IsDealer || npc.Dealer == null)
+                    if (npc == null || !npc.IsDealer)
                     {
                         continue;
                     }
 
-                    if (!npc.Dealer.IsRecruited())
+                    var dealer = npc.Dealer;
+                    if (dealer == null || !dealer.IsRecruited())
                     {
                         continue;
                     }
 
                     recruitedCount++;
-                    float relNormalized = npc.Relationship != null ? Mathf.Clamp01(npc.Relationship.Normalized) : 0.5f;
+                    var relationship = npc.Relationship;
+                    float relNormalized = relationship != null ? Mathf.Clamp01(relationship.Normalized) : 0.5f;
                     total += 12f + (18f * relNormalized);
                 }
 

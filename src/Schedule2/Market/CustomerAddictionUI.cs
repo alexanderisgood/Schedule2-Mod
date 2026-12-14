@@ -157,7 +157,7 @@ namespace Schedule2.Market
             Prepare(_trigger, 204, 34);
             _label.fontStyle = FontStyle.Bold;
             ClinicUI.Fit(_label, 12);
-            PositionButton();
+            PositionButton(_root.rect);
         }
 
         private void Prepare(RectTransform rect, float width, float height)
@@ -204,26 +204,27 @@ namespace Schedule2.Market
                 Reset();
                 return;
             }
-            if (!_panel.gameObject.activeInHierarchy || !_canvas.isActiveAndEnabled || _root.rect.width <= 2 * Inset ||
-                _root.rect.height <= 2 * Inset)
+            var bounds = _root.rect;
+            if (!_panel.gameObject.activeInHierarchy || !_canvas.isActiveAndEnabled || bounds.width <= 2 * Inset ||
+                bounds.height <= 2 * Inset)
             {
-                _trigger.gameObject.SetActive(false);
-                if (_popover != null) _popover.gameObject.SetActive(false);
+                if (_trigger.gameObject.activeSelf) _trigger.gameObject.SetActive(false);
+                if (_popover != null && _popover.gameObject.activeSelf) _popover.gameObject.SetActive(false);
                 // Opening animations can activate the panel a frame after Open.
                 if (Time.unscaledTime - _opened > 1f) Reset();
                 return;
             }
             if (!_trigger.gameObject.activeSelf) _trigger.gameObject.SetActive(true);
-            PositionButton();
+            PositionButton(bounds);
 
             // Use the game's virtual cursor. Only our button consumes pointer events.
             var camera = _canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : _canvas.worldCamera;
             Vector2 point = Controls.MousePosition;
             bool button = RectTransformUtility.RectangleContainsScreenPoint(_trigger, point, camera);
-            bool meter = _meter != null && _meter.gameObject.activeInHierarchy &&
+            bool meter = !button && _meter != null && _meter.gameObject.activeInHierarchy &&
                 RectTransformUtility.RectangleContainsScreenPoint(_meter, point, camera);
             if (!button && !meter) _dismissed = false;
-            if (!button && Controls.GetButtonDown(ButtonCode.PrimaryClick) && (meter || _pinned)) Toggle();
+            if (!button && (meter || _pinned) && Controls.GetButtonDown(ButtonCode.PrimaryClick)) Toggle();
 
             bool show = _pinned || (!_dismissed && (button || meter));
             if (show && (_popover == null || Time.unscaledTime >= _nextRefresh))
@@ -233,48 +234,55 @@ namespace Schedule2.Market
             }
             if (_popover == null) return;
             if (_popover.gameObject.activeSelf != show) _popover.gameObject.SetActive(show);
-            if (show) PositionTip(_popover);
+            if (show) PositionTip(_popover, bounds);
         }
 
-        private void PositionButton()
+        private void PositionButton(Rect bounds)
         {
-            var bounds = _root.rect;
+            var panel = _panel.rect;
             var size = _trigger.sizeDelta;
-            var below = _root.InverseTransformPoint(_panel.TransformPoint(new Vector3(_panel.rect.center.x, _panel.rect.yMin)));
-            float x = below.x - size.x / 2;
-            float y = below.y - Gap;
-            if (_panel == _root || _panel.rect.width <= 0 || _panel.rect.height <= 0 || _panel.rect.height >= bounds.height * .9f)
+            float x, y;
+            if (_panel == _root || panel.width <= 0 || panel.height <= 0 || panel.height >= bounds.height * .9f)
             {
                 x = bounds.xMax - Inset - size.x;
                 y = bounds.yMax - Inset;
             }
-            else if (y - size.y < bounds.yMin + Inset)
-                y = _root.InverseTransformPoint(_panel.TransformPoint(new Vector3(0, _panel.rect.yMax))).y + Gap + size.y;
-            _trigger.anchoredPosition = new Vector2(
+            else
+            {
+                var below = _root.InverseTransformPoint(_panel.TransformPoint(new Vector3(panel.center.x, panel.yMin)));
+                x = below.x - size.x / 2;
+                y = below.y - Gap;
+                if (y - size.y < bounds.yMin + Inset)
+                    y = _root.InverseTransformPoint(_panel.TransformPoint(new Vector3(0, panel.yMax))).y + Gap + size.y;
+            }
+            var position = new Vector2(
                 Mathf.Clamp(x, bounds.xMin + Inset, bounds.xMax - Inset - size.x),
                 Mathf.Clamp(y, bounds.yMin + Inset + size.y, bounds.yMax - Inset));
+            if (_trigger.anchoredPosition != position) _trigger.anchoredPosition = position;
         }
 
-        private void PositionTip(RectTransform tip)
+        private void PositionTip(RectTransform tip, Rect bounds)
         {
-            var bounds = _root.rect;
             var size = tip.sizeDelta;
             float scale = Mathf.Min(1, Mathf.Min((bounds.width - 2 * Inset) / size.x, (bounds.height - 2 * Inset) / size.y));
-            tip.localScale = Vector3.one * scale;
+            var targetScale = Vector3.one * scale;
+            if (tip.localScale != targetScale) tip.localScale = targetScale;
             size *= scale;
             var top = _trigger.anchoredPosition;
-            float x = top.x + _trigger.sizeDelta.x + Gap;
+            var buttonSize = _trigger.sizeDelta;
+            float x = top.x + buttonSize.x + Gap;
             float y = top.y;
             if (x + size.x > bounds.xMax - Inset) x = top.x - Gap - size.x;
             if (x < bounds.xMin + Inset)
             {
-                x = top.x + (_trigger.sizeDelta.x - size.x) / 2;
-                float bottom = top.y - _trigger.sizeDelta.y - Gap;
+                x = top.x + (buttonSize.x - size.x) / 2;
+                float bottom = top.y - buttonSize.y - Gap;
                 y = bottom - size.y >= bounds.yMin + Inset ? bottom : top.y + Gap + size.y;
             }
-            tip.anchoredPosition = new Vector2(
+            var position = new Vector2(
                 Mathf.Clamp(x, bounds.xMin + Inset, bounds.xMax - Inset - size.x),
                 Mathf.Clamp(y, bounds.yMin + Inset + size.y, bounds.yMax - Inset));
+            if (tip.anchoredPosition != position) tip.anchoredPosition = position;
         }
 
         private void Refresh()

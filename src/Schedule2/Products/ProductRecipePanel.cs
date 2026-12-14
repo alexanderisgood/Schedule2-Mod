@@ -16,6 +16,8 @@ namespace Schedule2.Products
         private const string ProductsApp = "ScheduleOne.UI.Phone.ProductManagerApp.ProductManagerApp";
         private static ProductRecipePanel? _current;
         private static Component? _opened;
+        private static GameObject? _otherApp;
+        private static float _retryAt;
         private static float _nextCheck;
 
         private readonly GameObject _owner;
@@ -60,12 +62,14 @@ namespace Schedule2.Products
         private static void Opened(object __instance)
         {
             _opened = __instance as Component;
+            _otherApp = null;
             _nextCheck = 0;
         }
 
         internal static void Tick()
         {
             if (!ClinicModule.Ready) { Reset(); return; }
+            if (MarketMessages.PhoneClosed) return;
             if (_current == null && Time.unscaledTime < _nextCheck) return;
             try
             {
@@ -79,6 +83,9 @@ namespace Schedule2.Products
                 if (active == null || !active.activeInHierarchy) return;
                 if (_current == null)
                 {
+                    // A different app can stay selected for minutes. Avoid walking
+                    // Products' category rows on every poll, but retry missed hooks.
+                    if (_otherApp == active && Time.unscaledTime < _retryAt) return;
                     Component? app = _opened;
                     if (app == null)
                     {
@@ -90,7 +97,14 @@ namespace Schedule2.Products
                         catch (Exception error) { ClinicUI.ReportFailure("Finding the Products controller", error); }
                     }
                     var screen = ScreenFor(active, app);
-                    if (screen == null || screen.rect.width < 1 || screen.rect.height < 1) return;
+                    if (screen == null)
+                    {
+                        _otherApp = active;
+                        _retryAt = Time.unscaledTime + 1f;
+                        return;
+                    }
+                    _otherApp = null;
+                    if (screen.rect.width < 1 || screen.rect.height < 1) return;
                     var root = ClinicUI.Panel("Schedule 2 product recipes", screen, Color.clear);
                     try
                     {
@@ -161,6 +175,7 @@ namespace Schedule2.Products
         {
             Detach();
             _opened = null;
+            _otherApp = null;
             _nextCheck = 0;
         }
 

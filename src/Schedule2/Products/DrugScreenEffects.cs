@@ -116,9 +116,9 @@ namespace Schedule2.Products
                     Reset();
                     return;
                 }
-                var camera = Camera.main;
-                if (dt <= 0 || dt > .3f || camera == null || Cursor.lockState != CursorLockMode.Locked ||
-                    Controls.IsTyping || player.IsInVehicle || player.IsSkating || player.IsRagdolled ||
+                var camera = dt <= 0 || dt > .3f || Cursor.lockState != CursorLockMode.Locked
+                    ? null : Camera.main;
+                if (camera == null || Controls.IsTyping || player.IsInVehicle || player.IsSkating || player.IsRagdolled ||
                     player.IsArrested || player.IsTased)
                 {
                     if (_root.activeSelf)
@@ -131,6 +131,7 @@ namespace Schedule2.Products
                     return;
                 }
 
+                var view = camera.transform;
                 var kind = _plan.Activity.Kind;
                 if (_controller == null && (_plan.Main.IsOpioid ||
                     kind is EffectKind.MoonBoots or EffectKind.SnowGlobe or EffectKind.ShadowTag))
@@ -149,14 +150,14 @@ namespace Schedule2.Products
                 if (kind == EffectKind.Hearts && _age >= _lookupAt)
                 {
                     _lookupAt = _age + .17f;
-                    _friend = _stage.PersonInSight(camera.transform, out _friendship);
+                    _friend = _stage.PersonInSight(view, out _friendship);
                 }
                 if (!_root.activeSelf) _root.SetActive(true);
                 bool reduced = ModConfig.ReduceEffectMotion;
                 bool busy = (kind is EffectKind.HeavyLids or EffectKind.FentLean) &&
                             (player.Crouched || Controls.GetButton(ButtonCode.PrimaryClick) ||
                              Controls.GetButton(ButtonCode.SecondaryClick));
-                _stage.Step(camera.transform, feet, _age, dt, grounded, jump, missing,
+                _stage.Step(view, feet, _age, dt, grounded, jump, missing,
                     reduced, ModConfig.EffectSound, _friend, _friendship, busy);
 
                 if (_stage.Lift > 0 && controlled)
@@ -168,8 +169,8 @@ namespace Schedule2.Products
                 _overlay!.Draw(_age, _stage, reduced);
                 if (!reduced)
                 {
-                    _pose?.Apply(camera.transform, _stage.Response.Lean);
-                    ApplyCamera(camera, kind, _plan.Level(_age), _stage.Pulse * _plan.WorldLevel(_age), _stage.Response);
+                    _pose?.Apply(view, _stage.Response.Lean);
+                    ApplyCamera(camera, view, kind, _stage);
                 }
             }
             catch (Exception ex)
@@ -184,54 +185,64 @@ namespace Schedule2.Products
         internal static void RestoreCamera()
         {
             _pose?.Restore();
-            var camera = _movedCamera;
+            if (_movedCamera is not { } camera) return;
             _movedCamera = null;
             if (camera == null) return;
-            var transform = camera.transform;
-            if (_rotated && Mathf.Abs(Quaternion.Dot(transform.localRotation, _effectRotation)) > .999999f)
-                transform.localRotation = _originalRotation;
+            if (_rotated)
+            {
+                var transform = camera.transform;
+                if (Mathf.Abs(Quaternion.Dot(transform.localRotation, _effectRotation)) > .999999f)
+                    transform.localRotation = _originalRotation;
+            }
             if (_zoomed && Mathf.Approximately(camera.fieldOfView, _effectFov)) camera.fieldOfView = _originalFov;
         }
 
-        private static void ApplyCamera(Camera camera, EffectKind kind, float amount, float pulse, OpioidResponse response)
+        private static void ApplyCamera(Camera camera, Transform view, EffectKind kind, EffectStage stage)
         {
             float t = _age;
             // Limit the nod when already looking down. Never cross the vertical
             // or change the player's stored yaw and pitch.
-            float pitch = response.Pitch;
+            float pitch = stage.Response.Pitch;
             if (pitch > 0)
             {
-                float downward = Mathf.Asin(Mathf.Clamp(-camera.transform.forward.y, -1, 1)) * Mathf.Rad2Deg;
+                float downward = Mathf.Asin(Mathf.Clamp(-view.forward.y, -1, 1)) * Mathf.Rad2Deg;
                 pitch = Mathf.Min(pitch, Mathf.Max(0, 85 - downward));
             }
-            float roll = response.Tilt + amount * (kind switch
+            float roll = stage.Response.Tilt, fov = 0;
+            switch (kind)
             {
-                EffectKind.Bubbles => .62f * Mathf.Sin(t * .82f),
-                EffectKind.AlleyCats => .84f * Mathf.Sin(t * .62f),
-                EffectKind.Bloom => 1.35f * Mathf.Sin(t * .49f),
-                EffectKind.DanceFloor => .64f * Mathf.Sin(t * Mathf.PI),
-                _ => 0
-            });
-            float fov = kind switch
-            {
-                EffectKind.MoonBoots => 2.6f * pulse,
-                EffectKind.SnowGlobe => -.83f * amount * Mathf.Sin(t * 1.05f),
-                EffectKind.ShadowTag => -1.4f * amount - 1.2f * pulse,
-                EffectKind.Bloom => 1.65f * amount * Mathf.Sin(t * .86f),
-                EffectKind.Hearts => 1.13f * amount * Mathf.Sin(t * .7f),
-                _ => 0
-            };
+                case EffectKind.Bubbles: roll += _plan.Level(t) * (.62f * Mathf.Sin(t * .82f)); break;
+                case EffectKind.AlleyCats: roll += _plan.Level(t) * (.84f * Mathf.Sin(t * .62f)); break;
+                case EffectKind.DanceFloor: roll += _plan.Level(t) * (.64f * Mathf.Sin(t * Mathf.PI)); break;
+                case EffectKind.Bloom:
+                    float amount = _plan.Level(t);
+                    roll += amount * (1.35f * Mathf.Sin(t * .49f));
+                    fov = 1.65f * amount * Mathf.Sin(t * .86f);
+                    break;
+                case EffectKind.MoonBoots: fov = 2.6f * (stage.Pulse * _plan.WorldLevel(t)); break;
+                case EffectKind.SnowGlobe: fov = -.83f * _plan.Level(t) * Mathf.Sin(t * 1.05f); break;
+                case EffectKind.ShadowTag:
+                    fov = -1.4f * _plan.Level(t) - 1.2f * (stage.Pulse * _plan.WorldLevel(t));
+                    break;
+                case EffectKind.Hearts: fov = 1.13f * _plan.Level(t) * Mathf.Sin(t * .7f); break;
+            }
             if (pitch < .005f && Mathf.Abs(roll) < .005f && Mathf.Abs(fov) < .005f) return;
             _movedCamera = camera;
-            var transform = camera.transform;
-            _originalRotation = transform.localRotation;
-            _effectRotation = _originalRotation * Quaternion.Euler(pitch, 0, roll);
-            _originalFov = camera.fieldOfView;
-            _effectFov = _originalFov + fov;
             _rotated = roll != 0 || pitch != 0;
-            _zoomed = fov != 0 && _effectFov > 20 && _effectFov < 125;
-            if (_rotated) transform.localRotation = _effectRotation;
-            if (_zoomed) camera.fieldOfView = _effectFov;
+            if (_rotated)
+            {
+                _originalRotation = view.localRotation;
+                _effectRotation = _originalRotation * Quaternion.Euler(pitch, 0, roll);
+                view.localRotation = _effectRotation;
+            }
+            _zoomed = false;
+            if (fov != 0)
+            {
+                _originalFov = camera.fieldOfView;
+                _effectFov = _originalFov + fov;
+                _zoomed = _effectFov > 20 && _effectFov < 125;
+                if (_zoomed) camera.fieldOfView = _effectFov;
+            }
         }
     }
 }

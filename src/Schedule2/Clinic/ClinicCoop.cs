@@ -328,8 +328,10 @@ namespace Schedule2.Clinic
                 _pending = null;
                 if (!_dismissed && ScamMinigameUI.IsOpen) ScamMinigameUI.ShowNotice("Reception didn't answer. Try again.");
             }
-            if (Time.unscaledTime < _nextSync || Player.Local == null) return;
-            _nextSync = Time.unscaledTime + (HasSnapshot ? 5 : 1);
+            if (Time.unscaledTime < _nextSync) return;
+            _nextSync = Time.unscaledTime + 1;
+            if (Player.Local == null) return;
+            if (HasSnapshot) _nextSync = Time.unscaledTime + 5;
             CoopLink.Send(null, Channel, new Request { Action = "status" });
         }
 

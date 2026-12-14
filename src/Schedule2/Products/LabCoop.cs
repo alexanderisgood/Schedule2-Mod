@@ -148,11 +148,36 @@ namespace Schedule2.Products
             station.Show("Waiting for the host…", status: true);
         }
 
-        private static bool Reserved(string key) => Reservations.Count != 0 &&
-            (Reservations.ContainsKey(key) || Reservations.Values.Any(r => r.Key == key));
+        private static bool Reserved(string key)
+        {
+            if (Reservations.Count == 0) return false;
+            if (Reservations.ContainsKey(key)) return true;
+            foreach (var reservation in Reservations.Values)
+                if (reservation.Key == key) return true;
+            return false;
+        }
 
-        private static InstalledStation? Locate(string key) =>
-            Stations.Values.FirstOrDefault(s => s.Target != null && s.Target.activeInHierarchy && s.Id == key);
+        // A GUID can arrive late or change after pickup. Only reuse a hit
+        // while the target still owns that GUID. Never cache a missing item.
+        private static InstalledStation? Locate(string key, bool includeInactive = false)
+        {
+            bool Matches(InstalledStation s) =>
+                s.Target != null && (includeInactive || s.Target.activeInHierarchy) && s.Id == key;
+
+            if (string.IsNullOrEmpty(key)) return null;
+            if (StationsById.TryGetValue(key, out var cached))
+            {
+                if (Matches(cached)) return cached;
+                StationsById.Remove(key);
+            }
+            foreach (var station in Stations.Values)
+            {
+                if (!Matches(station)) continue;
+                StationsById[key] = station;
+                return station;
+            }
+            return null;
+        }
 
         internal static void Receive(int? peer, string body)
         {
@@ -326,7 +351,7 @@ namespace Schedule2.Products
         internal static void Tick()
         {
             float now = Time.unscaledTime;
-            if (_rescanAt > 0 && now >= _rescanAt) Reattach();
+            if (_rescanAt > 0 && now >= _rescanAt) RecoverStations(now);
             CheckClocks(now);
             try { TickWorkers(now); }
             catch (Exception error)
@@ -365,6 +390,7 @@ namespace Schedule2.Products
             Reservations.Clear();
             InspectedAt.Clear();
             Completed.Clear();
+            ClearRecovery();
             ResetClocks();
             ResetWorkers();
             _rescanAt = 0;

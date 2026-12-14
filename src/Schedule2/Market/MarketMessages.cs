@@ -35,7 +35,8 @@ namespace Schedule2.Market
         private static Text? _postLabel;
         private static Text? _priceLabel;
         private static float _noticeUntil;
-        private static string? _rendered;
+        private static GroupFeed? _rendered;
+        private static int _renderedWidth;
         private static Text? _initial;
         private static Text? _preview;
         private static Sprite? _circle;
@@ -43,7 +44,11 @@ namespace Schedule2.Market
         private static float _height;
         private static float _postOffset;
         private static bool _ownsTyping;
-        internal static bool ViewingMessages => _screen != null && _screen.gameObject.activeInHierarchy &&
+        private static Component? _phone;
+        private static bool _tracksPhone, _triedAttach;
+        private static bool _pendingRefresh, _checkOnShow;
+        internal static bool PhoneClosed { get; private set; }
+        internal static bool ViewingMessages => !PhoneClosed && _screen != null && _screen.gameObject.activeInHierarchy &&
             RegionInfluence.ActiveApp() is { } app && app != null && _screen.IsChildOf(app.transform);
 
         internal static void Install(HarmonyLib.Harmony harmony)
@@ -83,7 +88,10 @@ namespace Schedule2.Market
             {
                 var phone = GameBridge.GetGameType("ScheduleOne.UI.Phone.Phone");
                 if (phone != null && AccessTools.Method(phone, "SetIsOpen", new[] { typeof(bool) }) is { } setPhoneOpen)
+                {
                     harmony.Patch(setPhoneOpen, prefix: new HarmonyMethod(typeof(MarketMessages), nameof(OnSetPhoneOpen)));
+                    _tracksPhone = true;
+                }
             }
             catch (Exception exception)
             {
@@ -112,11 +120,25 @@ namespace Schedule2.Market
 
         private static bool OnSetPhoneOpen(bool __0)
         {
-            if (__0) return true;
-            if (NameHasFocus) return false;
+            if (!__0 && NameHasFocus) return false;
+            SetPhoneClosed(!__0);
+            return true;
+        }
+
+        private static void SetPhoneClosed(bool closed)
+        {
+            if (PhoneClosed == closed) return;
+            PhoneClosed = closed;
+            if (!closed)
+            {
+                // A phone can resume Messages without reopening the app.
+                _checkOnShow = _pendingRefresh;
+                return;
+            }
             RegionInfluence.Hide();
             CloseGroup();
-            return true;
+            CustomerPhoneApp.Reset();
+            MixingJournalApp.Hide();
         }
 
         private static void OnSetOpen(object __instance, bool __0)
@@ -131,7 +153,7 @@ namespace Schedule2.Market
                 if (GameBridge.GetMember(__instance, "mainMessagesUIScreen") == null) return;
                 RegionInfluence.Hide();
                 GroupSync.Request(opening: true);
-                Attach(__instance);
+                Attach(__instance, opening: true);
                 KeepGroupPinned();
             }
             catch (Exception exception)
@@ -142,6 +164,12 @@ namespace Schedule2.Market
 
         internal static void KeepGroupPinned()
         {
+            if (PhoneClosed) return;
+            if (_checkOnShow)
+            {
+                _checkOnShow = false;
+                if (_pendingRefresh) Refresh();
+            }
             if (_entry != null && _entry.gameObject.activeInHierarchy && _entry.GetSiblingIndex() != 0)
                 _entry.SetAsFirstSibling();
             if (_noticeUntil > 0 && Time.unscaledTime >= _noticeUntil)
@@ -153,9 +181,31 @@ namespace Schedule2.Market
 
         internal static void CheckApp()
         {
-            if (_entry != null) return;
+            // The market already checks once a second. Bootstrap the state here
+            // and recover if a game build bypasses the SetIsOpen hook.
             try
             {
+                if (_tracksPhone && _phone == null)
+                    _phone = GameBridge.NativeSingleton("ScheduleOne.UI.Phone.Phone") as Component;
+                if (_phone != null && GameBridge.GetMember(_phone, "IsOpen") is bool open)
+                    SetPhoneClosed(!open);
+            }
+            catch (Exception exception)
+            {
+                PhoneClosed = false;
+                ClinicUI.ReportFailure("Reading phone visibility", exception);
+            }
+            // Build the row once during load if possible, so first opening
+            // Messages doesn't pay for a hierarchy walk and icon creation.
+            if (PhoneClosed && _triedAttach) return;
+            _triedAttach = true;
+            try
+            {
+                if (_entry != null)
+                {
+                    if (_pendingRefresh) Refresh();
+                    return;
+                }
                 if (GameBridge.NativeSingleton("ScheduleOne.UI.Phone.Messages.MessagesApp") is { } app)
                     Attach(app);
             }
@@ -165,7 +215,7 @@ namespace Schedule2.Market
             }
         }
 
-        private static void Attach(object app)
+        private static void Attach(object app, bool opening = false)
         {
             if (GameBridge.GetMember(app, "mainMessagesUIScreen") is not Component screen ||
                 screen.GetComponent<RectTransform>() is not { } rect || rect == null) return;
@@ -181,7 +231,8 @@ namespace Schedule2.Market
                 _screen = rect;
                 BuildListRow(list.content);
             }
-            Refresh();
+            // The native SetOpen callback may precede activation of the screen.
+            Refresh(opening);
         }
 
         private static int ListScore(RectTransform content)
@@ -293,6 +344,9 @@ namespace Schedule2.Market
         {
             ResetMessages();
             RegionInfluence.Reset();
+            _phone = null;
+            _triedAttach = false;
+            PhoneClosed = false;
         }
 
         private static void ResetMessages()
@@ -306,6 +360,7 @@ namespace Schedule2.Market
             _screen = null;
             _initial = null;
             _preview = null;
+            _pendingRefresh = _checkOnShow = false;
         }
 
         private static void CloseGroup()
@@ -421,14 +476,26 @@ namespace Schedule2.Market
             }, .07f, .21f, .93f, .31f, out _);
         }
 
-        internal static void Refresh()
+        internal static void Refresh() => Refresh(false);
+
+        private static void Refresh(bool opening)
         {
             try
             {
+                // Capturing host stock scans reservations for every listing.
+                // Defer only the UI snapshot. Guests still receive sync replies.
+                if (_entry == null && _group == null) return;
+                // During an app transition ActiveApp can lag behind the list.
+                // The entry itself may still be hidden until the first invite.
+                _pendingRefresh = !opening && (PhoneClosed ||
+                    !ViewingMessages && (_group == null || !_group.gameObject.activeInHierarchy) &&
+                    (_screen == null || !_screen.gameObject.activeInHierarchy || _entry == null ||
+                     _entry.parent == null || !_entry.parent.gameObject.activeInHierarchy));
+                if (_pendingRefresh) return;
                 var state = GroupSync.View;
-                bool visible = CustomerMarket.CanJoin || state is { Joined: true };
+                bool visible = state is { Joined: true } || CustomerMarket.CanJoin;
                 if (!visible && _group != null && _group.gameObject.activeSelf) CloseGroup();
-                if (_entry != null) _entry.gameObject.SetActive(visible);
+                if (_entry != null && _entry.gameObject.activeSelf != visible) _entry.gameObject.SetActive(visible);
                 if (_entryText != null)
                     _entryText.text = state is { Joined: true } ? state.GroupName : "New group";
                 if (_initial != null)
@@ -473,9 +540,36 @@ namespace Schedule2.Market
             return $"Street rep {reputation} · {level}";
         }
 
+        // Both host captures and completed guest replies are detached snapshots.
+        // Compare displayed fields before formatting a new list or allocating rows.
+        private static bool SameConversation(GroupFeed previous, GroupFeed current)
+        {
+            if (ReferenceEquals(previous, current)) return true;
+            if (previous.Day != current.Day || previous.Posted != current.Posted ||
+                previous.PostCreatedMinute != current.PostCreatedMinute || previous.ShowPrices != current.ShowPrices ||
+                previous.Listings.Length != current.Listings.Length || previous.Reviews.Length != current.Reviews.Length)
+                return false;
+            for (int i = 0; i < current.Listings.Length; i++)
+            {
+                var a = previous.Listings[i];
+                var b = current.Listings[i];
+                if (a.Name != b.Name || a.Available != b.Available || current.ShowPrices && a.Price != b.Price)
+                    return false;
+            }
+            for (int i = 0; i < current.Reviews.Length; i++)
+            {
+                var a = previous.Reviews[i];
+                var b = current.Reviews[i];
+                if (a.Minute != b.Minute || a.Sender != b.Sender || a.Text != b.Text) return false;
+            }
+            return true;
+        }
+
         private static void RenderConversation(GroupFeed group)
         {
             if (_rows == null || _scroll == null) return;
+            int width = Mathf.RoundToInt(_rows.rect.width);
+            if (_rendered != null && width == _renderedWidth && SameConversation(_rendered, group)) return;
             int day = group.Day;
             bool posted = group.Posted;
             var listings = posted ? group.Listings.Select(item =>
@@ -489,10 +583,6 @@ namespace Schedule2.Market
                     "Your daily list goes out at 8 a.m. Tap Post now to share it early."
                 : posted ? "The host hasn't listed any products." : "The daily list goes out at 8 a.m.";
             var reviews = group.Reviews;
-            string key = $"{_rows.rect.width:0}|{day}|{group.PostCreatedMinute}|{group.ShowPrices}|{posted}|" +
-                string.Join("|", listings.Select(item => $"{item.Name}:{item.Detail}")) + "|" +
-                string.Join("|", reviews.Select(m => $"{m.Minute}:{m.Sender}:{m.Text}"));
-            if (_rendered == key) return;
 
             if (_postLabel != null && _priceLabel != null)
             {
@@ -531,7 +621,8 @@ namespace Schedule2.Market
             _rows.sizeDelta = new Vector2(0, _height);
             bool stockIsLatest = _rendered == null && reviews.All(review => review.Minute < postMinute);
             ScrollTo(stockIsLatest ? _postOffset : follow ? _height : top);
-            _rendered = key;
+            _rendered = group;
+            _renderedWidth = width;
         }
 
         private static string Stamp(int minute, int day)

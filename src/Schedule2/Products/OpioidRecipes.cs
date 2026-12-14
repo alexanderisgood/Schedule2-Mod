@@ -110,36 +110,47 @@ namespace Schedule2.Products
             bool docksAvailable = docks && _docksSeal != null && _docks != null;
             bool eliteAvailable = elite && docks && _docksSeal != null && _eliteCrest != null && _elite != null;
             bool sealAvailable = docksAvailable || eliteAvailable;
-            _docksSeal?.SetAvailability(sealAvailable, sealAvailable);
-            _docks?.SetAvailability(docksAvailable, docksAvailable);
-            _eliteCrest?.SetAvailability(eliteAvailable, eliteAvailable);
-            _elite?.SetAvailability(eliteAvailable, eliteAvailable);
+            ApplyAvailability(_docksSeal, sealAvailable);
+            ApplyAvailability(_docks, docksAvailable);
+            ApplyAvailability(_eliteCrest, eliteAvailable);
+            ApplyAvailability(_elite, eliteAvailable);
         }
 
-        internal static void SetCutAvailability(int rank, Dictionary<OpioidTier, int>? depths = null)
+        private static void ApplyAvailability(ChemistryStationRecipe? recipe, bool available)
         {
-            if (depths != null)
+            // A load or another registration can change either flag independently.
+            if (recipe != null && (recipe.IsDiscovered != available || recipe.IsUnlocked != available))
+                recipe.SetAvailability(available, available);
+        }
+
+        internal static void SetCutAvailability(int rank, Dictionary<OpioidTier, int>? depths = null,
+            bool checkDiscovered = true)
+        {
+            if (depths != null && rank >= OpioidCatalog.Codeine.RequiredRankIndex)
             {
-                var owned = GameBridge.CarriedItems().Select(item => item.Id)
-                    .Concat(ProductManager.DiscoveredProducts.Select(item => item.ID))
-                    .Distinct(StringComparer.OrdinalIgnoreCase);
-                foreach (string id in owned)
-                {
-                    if (!OpioidCatalog.TryGetBatch(id, out var spec, out int cuts) ||
-                        cuts <= 0 || cuts == int.MaxValue || rank < spec.RequiredRankIndex) continue;
-                    if (depths.TryGetValue(spec.Tier, out int previous) && cuts < previous) continue;
-                    EnsureCutRecipe(spec, cuts + 1);
-                    if (CutRecipes.ContainsKey((spec.Tier, cuts + 1)))
-                        depths[spec.Tier] = cuts + 1;
-                }
+                // Advancing a tier's depth also skips duplicate stacks and already known cuts.
+                foreach (var item in GameBridge.CarriedItems()) DiscoverCut(item.Id, rank, depths);
+                if (checkDiscovered)
+                    foreach (var product in ProductManager.DiscoveredProducts)
+                        if (product != null) DiscoverCut(product.ID, rank, depths);
             }
             foreach (var recipe in CutRecipes)
             {
                 var (tier, cuts) = recipe.Key;
                 bool available = !MixingStations.Ready && rank >= OpioidCatalog.GetSpec(tier).RequiredRankIndex &&
                     (cuts == 1 || (depths != null && depths.TryGetValue(tier, out int depth) && cuts <= depth));
-                recipe.Value.SetAvailability(available, available);
+                ApplyAvailability(recipe.Value, available);
             }
+        }
+
+        private static void DiscoverCut(string id, int rank, Dictionary<OpioidTier, int> depths)
+        {
+            if (!OpioidCatalog.TryGetBatch(id, out var spec, out int cuts) ||
+                cuts <= 0 || cuts == int.MaxValue || rank < spec.RequiredRankIndex) return;
+            if (depths.TryGetValue(spec.Tier, out int previous) && cuts < previous) return;
+            EnsureCutRecipe(spec, cuts + 1);
+            if (CutRecipes.ContainsKey((spec.Tier, cuts + 1)))
+                depths[spec.Tier] = cuts + 1;
         }
 
         internal static void PatchCutQuality()

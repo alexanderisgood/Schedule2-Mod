@@ -58,10 +58,16 @@ namespace Schedule2.Market
             Inputs.Clear();
             Pressed.Clear();
             if (_instance == null) return;
-            if (_instance._recipes is { IsOpen: true }) _instance._recipes.Close();
+            Hide();
             _instance._selected = null;
             _instance._all = false;
             _instance._page = 0;
+        }
+
+        internal static void Hide()
+        {
+            if (_instance == null) return;
+            if (_instance._recipes is { IsOpen: true }) _instance._recipes.Close();
             _instance._refreshAt = 0;
         }
 
@@ -121,11 +127,10 @@ namespace Schedule2.Market
 
         internal static void Tick()
         {
-            if (_instance is not { } app || !ClinicModule.Ready || app._list == null) return;
+            if (MarketMessages.PhoneClosed || _instance is not { } app || !ClinicModule.Ready || app._list == null) return;
             if (!app.IsOpen())
             {
-                if (app._recipes is { IsOpen: true }) app._recipes.Close();
-                app._refreshAt = 0;
+                Hide();
                 return;
             }
             if (app._recipes is { IsOpen: true }) { app._recipes.Refresh(); return; }
@@ -339,12 +344,19 @@ namespace Schedule2.Market
                 ? $"{entry.Yield} units at market value, less input value."
                 : "No input values were recorded for this blend.";
 
-            var group = GroupSync.View;
-            var latest = group?.Reviews.FirstOrDefault(review => review.ProductId == entry.Id);
+            // The Journal only needs the same public reviews shown in Messages.
+            // A full host feed would also recount stock for every listed product.
+            bool host = GameBridge.IsHost;
+            var local = host ? CustomerMarket.Group : null;
+            var remote = host ? null : GroupSync.View;
+            bool? joined = host ? local?.Joined : remote?.Joined;
+            var latest = local is { Joined: true }
+                ? local.Reviews().Take(12).FirstOrDefault(review => review.ProductId == entry.Id)
+                : remote?.Reviews.FirstOrDefault(review => review.ProductId == entry.Id);
             _sender.text = latest == null ? "Customer feedback" : $"Latest review  ·  {latest.Sender}";
-            _review.text = latest?.Text ?? (group == null ? "Checking the customer group…" :
-                group.Joined ? "No recent group reviews for this blend." :
-                GameBridge.IsHost ? "Start a customer group in Messages to hear from buyers." :
+            _review.text = latest?.Text ?? (joined == null ? "Checking the customer group…" :
+                joined == true ? "No recent group reviews for this blend." :
+                host ? "Start a customer group in Messages to hear from buyers." :
                 "Reviews appear here when the host starts a customer group.");
         }
 

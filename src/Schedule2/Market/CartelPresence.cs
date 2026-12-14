@@ -53,16 +53,16 @@ namespace Schedule2.Market
         {
             try
             {
-                if (!_running || !GameBridge.IsHost || Player.Local == null ||
-                    TimeManager.SleepInProgress || TimeManager.IsEndOfDay) return;
+                if (!_running || !GameBridge.IsHost || Player.Local == null) return;
                 int now = ClinicModule.Now;
-                if (now < _nextCheck) return;
+                if (now < _nextCheck || TimeManager.SleepInProgress || TimeManager.IsEndOfDay) return;
                 _nextCheck = now + 4;
 
                 // S1API reapplies physical visibility just after spawning a client wrapper.
                 // Reassert the story gate once the joining player has had a tick to spawn.
-                if (Player.All.Count > _players) _resendAt = now + 4;
-                _players = Player.All.Count;
+                int players = Player.All.Count;
+                if (players > _players) _resendAt = now + 4;
+                _players = players;
                 bool resend = _resendAt >= 0 && now >= _resendAt;
                 if (resend) _resendAt = -1;
 
@@ -84,14 +84,19 @@ namespace Schedule2.Market
             if (npc == null) return;
             if (!active)
             {
+                if (!resend && !npc.IsVisible) return;
                 if (!npc.Dialogue.IsDialogueInProgress)
                     RivalMarket.SetVisible(npc, false, resend);
                 return;
             }
+            // A visible walker between departures has no work. A hidden one
+            // still needs the story gate checked even while its route is paused.
+            bool due = circuit.Due(now);
+            if (!due && npc.IsVisible) return;
             if (!npc.IsConscious || npc.IsInBuilding || npc.IsInVehicle || npc.IsPanicking ||
                 npc.IsUnsettled || npc.Dialogue.IsDialogueInProgress) return;
             RivalMarket.SetVisible(npc, true);
-            if (!circuit.Due(now) || GameBridge.GetMember(npc, "S1NPC") is not { } native ||
+            if (!due || GameBridge.GetMember(npc, "S1NPC") is not { } native ||
                 GameBridge.GetMember(native, "Behaviour") is not { } behaviour) return;
 
             // S1API's fallback schedule has priority -1. Yield to every native response above it,

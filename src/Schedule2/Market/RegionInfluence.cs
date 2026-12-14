@@ -19,6 +19,10 @@ namespace Schedule2.Market
         private static MemberInfo? _activeApp;
         private static RectTransform? _panel, _fill;
         private static Text? _influence, _reputation;
+        private static float _bottom;
+        private static Region? _region;
+        private static int _percent;
+        private static int? _streetRep;
 
         internal static void Opened(object app)
         {
@@ -47,6 +51,8 @@ namespace Schedule2.Market
 
         internal static void Tick()
         {
+            // SetPhoneClosed hides any existing panel on the transition.
+            if (MarketMessages.PhoneClosed) return;
             if (!ClinicModule.Ready) { Hide(); return; }
             bool visible = _panel != null && _panel.gameObject.activeSelf;
             if (!visible && Time.unscaledTime < _next) return;
@@ -97,13 +103,27 @@ namespace Schedule2.Market
                     bottom = Mathf.Clamp((local.y - screen.rect.yMin) / screen.rect.height + .012f, bottom, .26f);
                 }
                 // The native map already excludes the selected customer's details.
-                ClinicUI.Stretch(_panel, new Vector2(.018f, bottom), new Vector2(.972f, bottom + .1f));
+                if (_bottom != bottom)
+                {
+                    ClinicUI.Stretch(_panel, new Vector2(.018f, bottom), new Vector2(.972f, bottom + .1f));
+                    _bottom = bottom;
+                }
                 float? value = Cartel.Instance?.Influence?.GetInfluence(region);
                 int percent = value is float v && float.IsFinite(v) && v >= 0 ?
                     Mathf.RoundToInt(Mathf.Clamp01(v) * 100) : -1;
-                _influence!.text = $"{region}   ·   Cartel influence  " + (percent < 0 ? "—" : $"{percent}%");
-                ClinicUI.Stretch(_fill!, Vector2.zero, new Vector2(Math.Max(0, percent) / 100f, 1));
-                _reputation!.text = GroupSync.Reputation is int rep ? MarketMessages.ReputationText(rep) : "";
+                if (_region != region || _percent != percent)
+                {
+                    _influence!.text = $"{region}   ·   Cartel influence  " + (percent < 0 ? "—" : $"{percent}%");
+                    ClinicUI.Stretch(_fill!, Vector2.zero, new Vector2(Math.Max(0, percent) / 100f, 1));
+                    _region = region;
+                    _percent = percent;
+                }
+                var reputation = GroupSync.Reputation;
+                if (_streetRep != reputation)
+                {
+                    _reputation!.text = reputation is int rep ? MarketMessages.ReputationText(rep) : "";
+                    _streetRep = reputation;
+                }
             }
             catch (Exception error)
             {
@@ -145,6 +165,9 @@ namespace Schedule2.Market
             if (_panel != null) UnityEngine.Object.Destroy(_panel.gameObject);
             _panel = _fill = null;
             _influence = _reputation = null;
+            _bottom = 0;
+            _region = null;
+            _streetRep = null;
         }
 
         internal static void Reset()

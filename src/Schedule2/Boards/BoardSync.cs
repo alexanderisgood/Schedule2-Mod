@@ -33,7 +33,7 @@ namespace Schedule2.Boards
 
         private static readonly Log Logger = new("Schedule2.Afterburner");
         private static readonly List<Replica> Peers = new();
-        private static float _next;
+        private static float _next, _checkPlayersAt;
         private static BoardSignal? _last;
         private static int _players;
         private static bool _warned, _reportedReplica;
@@ -61,16 +61,23 @@ namespace Schedule2.Boards
             else CoopLink.Send(null, 'K', signal);
         }
 
-        internal static void Publish(Player player, Component board, BoostDrive drive)
+        internal static void Publish(Player player, Component board, BoostDrive drive, float now)
         {
-            int players = Player.All.Count;
-            if (players < 2) return;
+            // Check for joins at the remote mount check cadence, including solo.
+            // Mode changes and the landing refill still publish immediately.
+            if (now >= _checkPlayersAt)
+            {
+                int players = Player.All.Count;
+                if (players != _players) _next = 0;
+                _players = players;
+                _checkPlayersAt = now + .08f;
+            }
+            if (_players < 2) return;
             bool refilled = _last is { Jump: true, Fuel: < 1 } && drive.JumpGauge && drive.Charge(Time.time) >= 1;
-            if (!refilled && _players == players && _last?.Mode == drive.Mode && Time.unscaledTime < _next) return;
+            if (!refilled && _last?.Mode == drive.Mode && now < _next) return;
             int id = Id(board), rider = RiderId(player);
             if (id < 0 || rider < 0) return;
-            _players = players;
-            _next = Time.unscaledTime + (drive.Mode == JetMode.Coasting ? .75f : .15f);
+            _next = now + (drive.Mode == JetMode.Coasting ? .75f : .15f);
             _last = BoardSignal.Capture(id, rider, drive, Time.time);
             Send(_last);
         }
@@ -93,9 +100,14 @@ namespace Schedule2.Boards
             }
             else if (signal.Rider >= 0 && Player.Local is { } local && RiderId(local) == signal.Rider) return;
 
-            int index = Peers.FindIndex(p => p.Peer == peer && (peer.HasValue ||
-                (signal.Rider >= 0 ? p.Signal.Rider == signal.Rider : p.Signal.Board == signal.Board)));
-            Replica? replica = index < 0 ? null : Peers[index];
+            int index = 0;
+            for (; index < Peers.Count; ++index)
+            {
+                var p = Peers[index];
+                if (p.Peer == peer && (peer.HasValue ||
+                    (signal.Rider >= 0 ? p.Signal.Rider == signal.Rider : p.Signal.Board == signal.Board))) break;
+            }
+            Replica? replica = index < Peers.Count ? Peers[index] : null;
             if (signal.Mode == JetMode.Dismounted)
             {
                 if (replica != null && replica.Signal.Board == signal.Board &&
@@ -161,13 +173,23 @@ namespace Schedule2.Boards
         {
             var signal = replica.Signal;
             var rider = replica.Rider;
+            var players = Player.All;
             if (rider == null)
             {
                 // Older senders supplied only the board ID.
-                rider = Player.All.Find(p => p != null && !p.IsLocal && (signal.Rider >= 0 ?
-                    RiderId(p) == signal.Rider : Mounted(p) is { } b && b != null && Id(b) == signal.Board));
+                foreach (var candidate in players)
+                {
+                    if (candidate == null || candidate.IsLocal) continue;
+                    if (signal.Rider >= 0 ? RiderId(candidate) == signal.Rider :
+                        Mounted(candidate) is { } b && b != null && Id(b) == signal.Board)
+                    {
+                        rider = candidate;
+                        break;
+                    }
+                }
             }
-            if (rider == null || rider.IsLocal || !Player.All.Contains(rider)) return false;
+            else if (!players.Contains(rider)) return false;
+            if (rider == null || rider.IsLocal) return false;
 
             var mounted = Mounted(rider);
             if (mounted == null && replica.Linked) return false;
@@ -196,15 +218,16 @@ namespace Schedule2.Boards
             return true;
         }
 
-        private static bool Step(Replica replica)
+        private static bool Step(Replica replica, float now)
         {
-            float now = Time.unscaledTime, age = now - replica.Seen;
+            float age = now - replica.Seen;
             if (age >= BoardSignal.Lifetime) return false;
             if (replica.Skin != null && (replica.Board == null || !replica.Board.gameObject.activeInHierarchy ||
-                replica.Skin.Root == null || replica.Rider == null || !Player.All.Contains(replica.Rider))) return false;
+                replica.Skin.Root == null || replica.Rider == null)) return false;
 
             // Retain an early snapshot until spawn, without extending its age
             // or binding an already skinned object to a new pooled instance.
+            // Resolve checks roster membership here and before every relay.
             if (now >= replica.CheckAt || replica.Relay && replica.Skin != null)
             {
                 replica.CheckAt = now + .08f;
@@ -238,11 +261,11 @@ namespace Schedule2.Boards
             replica.Skin?.Dispose();
         }
 
-        internal static void Tick()
+        internal static void Tick(float now)
         {
             for (int i = Peers.Count - 1; i >= 0; --i)
             {
-                try { if (Step(Peers[i])) continue; }
+                try { if (Step(Peers[i], now)) continue; }
                 catch (Exception ex)
                 {
                     if (!_warned) Logger.Warning($"Dropping stale board effects. {ex.GetBaseException().Message}");
@@ -256,6 +279,7 @@ namespace Schedule2.Boards
         {
             var last = _last;
             _last = null;
+            _checkPlayersAt = 0;
             if (BoostBoard.Loaded && last != null) Send(last.Dismount());
         }
 
@@ -265,7 +289,8 @@ namespace Schedule2.Boards
             Peers.Clear();
             _warned = _reportedReplica = false;
             _last = null;
-            _next = 0;
+            _checkPlayersAt = _next = 0;
+            _players = 0;
         }
     }
 }

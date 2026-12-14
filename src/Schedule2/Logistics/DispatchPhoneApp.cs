@@ -210,16 +210,24 @@ namespace Schedule2.Logistics
 
         internal static void Tick()
         {
-            if (_instance is not { } app || app._root == null || Time.unscaledTime < app._refresh) return;
+            if (_instance is not { } app) return;
+            bool closed = Market.MarketMessages.PhoneClosed;
+            if (closed && !app._open && app._lab == null) return;
+            if (!closed && (Time.unscaledTime < app._refresh || app._root == null)) return;
             try
             {
-                if (!DispatchModule.Ready || !app.IsOpen()) { app.CloseLab(); app._open = false; return; }
+                if (closed || !DispatchModule.Ready || !app.IsOpen())
+                {
+                    if (app._open || app._lab != null) { app.CloseLab(); app._open = false; app._refresh = 0; }
+                    return;
+                }
                 app._refresh = Time.unscaledTime + .4f;
                 var data = DispatchFeed.View();
                 if (!app._open || !ReferenceEquals(data, app._data))
                 {
+                    bool redraw = !app._open || app._lab != null || app.Changed(data);
                     app._data = data;
-                    app.Draw();
+                    if (redraw) app.Draw();
                     app._open = true;
                 }
             }
@@ -229,6 +237,35 @@ namespace Schedule2.Logistics
                 app._refresh = Time.unscaledTime + 3;
                 ClinicUI.ReportFailure("Reading Dispatch", ex);
             }
+        }
+
+        // The snapshot can change on another tab. Keep it for the next click
+        // without rewriting unchanged Unity controls on the current tab.
+        private bool Changed(DispatchBoard? next)
+        {
+            if (_data == null || next == null) return true;
+            if (_view == Screen.Pool)
+                return _data.Lift != next.Lift || !Same(_data.Bays, next.Bays, static (a, b) =>
+                    a.Number == b.Number && a.Name == b.Name && a.State == b.State &&
+                    a.Driver == b.Driver && a.Vehicle == b.Vehicle);
+            if (_view == Screen.Crew)
+                return (_data.Lift.Length == 0) != (next.Lift.Length == 0) ||
+                    !Same(_data.Crew, next.Crew, static (a, b) =>
+                        a.Name == b.Name && a.Role == b.Role && a.Site == b.Site && a.Note == b.Note &&
+                        a.Issue == b.Issue && a.Unpaid == b.Unpaid && a.Bunker == b.Bunker &&
+                        a.LocalChemist == b.LocalChemist);
+            return !Same(_data.Drivers, next.Drivers, static (a, b) =>
+                a.Key == b.Key && a.Driver == b.Driver && a.Vehicle == b.Vehicle && a.Stage == b.Stage &&
+                a.Pickup == b.Pickup && a.Drop == b.Drop && a.Cargo == b.Cargo && a.Status == b.Status &&
+                a.Quantity == b.Quantity && a.Aboard == b.Aboard && a.Delivered == b.Delivered);
+        }
+
+        private static bool Same<T>(T[] previous, T[] next, Func<T, T, bool> equal)
+        {
+            if (previous.Length != next.Length) return false;
+            for (int i = 0; i < next.Length; i++)
+                if (!equal(previous[i], next[i])) return false;
+            return true;
         }
 
         private void Tab(Screen view) { CloseLab(); _view = view; _selected = null; Draw(); }

@@ -19,6 +19,11 @@ namespace Schedule2.Core.Lab
             _quantity = quantity;
         }
 
+        // A machine may prevent manual deposits into its own output. A full
+        // slot lock still reserves it, even for the machine that owns it.
+        public static bool OutputAvailable(bool locked, bool depositsBlocked, bool machineOwned) =>
+            !locked && (!depositsBlocked || machineOwned);
+
         public static ChemistMix? Offer(string station, string inputs, float threshold, int pairs,
             string packet, int quantity, string? stored, int count)
         {

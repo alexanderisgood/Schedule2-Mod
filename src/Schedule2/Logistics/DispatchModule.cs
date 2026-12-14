@@ -67,11 +67,12 @@ namespace Schedule2.Logistics
 
         private static void KeepManeuverSimulated(Component __instance, ref bool __result)
         {
-            if (__result || !Ready || Legs.Count == 0 || BunkerProperty.Garage?.Lift.Carries(__instance) == true) return;
+            if (__result || !Ready || Legs.Count == 0) return;
             // Short parking maneuvers still need wheel physics when the player is across town.
             foreach (DriveLeg leg in Legs.Values)
             {
                 if (!leg.UsesManualControls(__instance)) continue;
+                if (BunkerProperty.Garage?.Lift.Carries(__instance) == true) return;
                 __result = true;
                 return;
             }
@@ -82,15 +83,18 @@ namespace Schedule2.Logistics
         {
             foreach (var leg in Legs.Values)
             {
-                if (leg.RecordCalculation(__instance, __0.ToString(), __1)) return;
+                if (leg.RecordCalculation(__instance, __0, __1)) return;
             }
         }
 
         internal static bool IsDriver(object employee)
         {
             string id = DispatchNative.ReadString(employee, "ID");
-            return id.StartsWith(Prefix, StringComparison.Ordinal) ||
-                DispatchSaveData.Drivers?.Any(driver => driver.Id == id) == true;
+            if (id.StartsWith(Prefix, StringComparison.Ordinal)) return true;
+            if (DispatchSaveData.Drivers is { } drivers)
+                foreach (var driver in drivers)
+                    if (driver.Id == id) return true;
+            return false;
         }
 
         public void OnPreLoad()
@@ -146,9 +150,13 @@ namespace Schedule2.Logistics
             SendUpdate(id, "Manny gave me your number. Get me a locker and use the clipboard to assign my vehicle and deliveries.");
         }
 
-        internal static object? Employee(string id) => DispatchNative.Employees()
-            .FirstOrDefault(employee => DispatchNative.ReadString(employee, "ID") == id &&
-                GameBridge.GetMember(employee, "Fired") is not true);
+        internal static object? Employee(string id)
+        {
+            foreach (var employee in DispatchNative.Employees())
+                if (DispatchNative.ReadString(employee, "ID") == id &&
+                    GameBridge.GetMember(employee, "Fired") is not true) return employee;
+            return null;
+        }
 
         internal static string Name(string id) => Employee(id) is { } npc
             ? DispatchNative.ReadString(npc, "FullName", "Delivery Driver") : "Delivery Driver";
@@ -204,6 +212,7 @@ namespace Schedule2.Logistics
         {
             var wait = new WaitForSecondsRealtime(.65f);
             var maneuverWait = new WaitForSecondsRealtime(.16f);
+            var pending = new List<DispatchSaveData.DeliveryDriver>();
             float nextJobUpdate = 0f;
             while (true)
             {
@@ -212,10 +221,17 @@ namespace Schedule2.Logistics
                 if (Time.timeScale > 0f && GameBridge.IsHost && DispatchSaveData.Drivers is { } drivers)
                 {
                     if (updateJobs) DriverHiring.Update();
-                    foreach (var driver in drivers.ToArray())
+                    foreach (var driver in drivers)
                     {
+                        if (driver.Job == null) continue;
                         if (!updateJobs && (!Legs.TryGetValue(driver.Id, out var leg) || !leg.HasRoadManeuver)) continue;
-                        try { Tick(driver); }
+                        pending.Add(driver);
+                    }
+                    // Copy only active drivers before invoking native code that could change the roster.
+                    var round = pending.Count > 1 ? new DriverRound(pending) : null;
+                    foreach (var driver in pending)
+                    {
+                        try { Tick(driver, round); }
                         catch (Exception error)
                         {
                             if (driver.LastUpdate != "Dispatch paused. Check the van and loading spots.")
@@ -223,7 +239,9 @@ namespace Schedule2.Logistics
                             driver.LastUpdate = "Dispatch paused. Check the van and loading spots.";
                         }
                     }
-                    steering = Legs.Values.Any(leg => leg.HasRoadManeuver);
+                    pending.Clear();
+                    foreach (var leg in Legs.Values)
+                        if (leg.HasRoadManeuver) { steering = true; break; }
                 }
                 if (updateJobs)
                 {
@@ -234,11 +252,11 @@ namespace Schedule2.Logistics
             }
         }
 
-        private static void Tick(DispatchSaveData.DeliveryDriver driver)
+        private static void Tick(DispatchSaveData.DeliveryDriver driver, DriverRound? round = null)
         {
             if (driver.Job is not { } job) return;
             job.AtBay = job.HandingOver = false;
-            if (Employee(driver.Id) is not Component employee || employee == null)
+            if ((round == null ? Employee(driver.Id) : round.Employee(driver.Id)) is not Component employee || employee == null)
             {
                 Cancel(driver);
                 return;
@@ -262,8 +280,7 @@ namespace Schedule2.Logistics
                 markPaid.Invoke(employee, null);
             }
             DispatchNative.Method(employee, "MarkIsWorking", 0)?.Invoke(employee, null);
-            if (DispatchNative.Vehicles().FirstOrDefault(vehicle =>
-                    DispatchNative.ReadString(vehicle, "GUID") == driver.VehicleId) is not { } car ||
+            if (DispatchNative.AssignedVehicle(driver.VehicleId) is not { } car ||
                 GameBridge.GetMember(car, "Storage") is not { } trunk)
             {
                 driver.LastUpdate = "Can't find the assigned vehicle.";
@@ -276,10 +293,16 @@ namespace Schedule2.Logistics
             // A Handler can reserve a stack before lifting it out. At a property
             // only a physical decrease in stock counts towards unloading.
             bool countReserved = job.PickedUp && !job.DealerDelivery;
-            var sameItem = DispatchNative.Stocks(trunk, job.HasProductVariant, includeReserved: countReserved)
-                .Where(item => item.Id == job.ItemId).ToArray();
-            var cargo = sameItem.Where(item => item.Variant == job.Variant).ToArray();
-            int inTrunk = cargo.Sum(item => item.Quantity);
+            int inTrunk = 0;
+            bool differentVariant = false;
+            List<DispatchNative.Stock>? cargo = null;
+            foreach (var item in DispatchNative.Stocks(trunk, job.HasProductVariant, countReserved, job.ItemId ?? ""))
+            {
+                if (item.Variant != job.Variant) { differentVariant = true; continue; }
+                inTrunk = checked(inTrunk + item.Quantity);
+                // Only a dealer handoff needs live slot references after counting.
+                if (job.PickedUp && job.DealerDelivery) (cargo ??= new List<DispatchNative.Stock>()).Add(item);
+            }
             job.Aboard = inTrunk;
             if (job.Remaining <= 0)
             {
@@ -288,7 +311,7 @@ namespace Schedule2.Logistics
             }
             if (!job.PickedUp)
             {
-                var pickup = DispatchNative.LoadingStops().FirstOrDefault(stop => stop.Id == job.PickupId);
+                var pickup = DriverRound.Stop(round, job.PickupId);
                 if (pickup == null)
                 {
                     driver.LastUpdate = "Can't find the assigned pickup spot.";
@@ -299,7 +322,7 @@ namespace Schedule2.Logistics
                 if (inTrunk < job.Quantity)
                 {
                     int needed = job.Quantity - inTrunk;
-                    driver.LastUpdate = sameItem.Length > cargo.Length
+                    driver.LastUpdate = differentVariant
                         ? $"Only {inTrunk}/{job.Quantity} match. Check quality and packaging for {job.ItemName}."
                         : $"At {pickup.Name}. Load {needed} more × {job.ItemName}.";
                     if (!job.PickupNotified && job.PickupWait.Due(Time.time, needed))
@@ -325,7 +348,7 @@ namespace Schedule2.Logistics
 
             if (!job.DealerDelivery)
             {
-                var dropOff = DispatchNative.LoadingStops().FirstOrDefault(stop => stop.Id == job.DestinationId);
+                var dropOff = DriverRound.Stop(round, job.DestinationId);
                 if (dropOff == null)
                 {
                     driver.LastUpdate = "Can't find the drop-off spot. Check the van for cargo.";
@@ -379,8 +402,9 @@ namespace Schedule2.Logistics
                 driver.LastUpdate = "Cargo was taken out of the trunk. Cancel the run or put it back.";
                 return;
             }
-            foreach (var stock in cargo)
+            for (int i = 0; cargo != null && i < cargo.Count; i++)
             {
+                var stock = cargo[i];
                 if (DispatchNative.Move(stock, target, job.Loaded) is not int moved)
                 {
                     // Never replay a handoff if a slot changed by an unexpected amount.
@@ -410,6 +434,52 @@ namespace Schedule2.Logistics
             Complete(driver, leg, job);
             if (dealer.Dialogue is { } dialogue && !dialogue.IsDialogueInProgress)
                 dialogue.ShowWorldText("Got it. Thanks for the drop-off.", 3);
+        }
+
+        // Share only the current pass's lookups. Occupants, cargo and fired state
+        // remain live, and a single active driver can stop each scan at the first match.
+        private sealed class DriverRound
+        {
+            private readonly HashSet<string> _requested = new(StringComparer.Ordinal);
+            private ILookup<string, object>? _employees;
+            private ILookup<string, DispatchNative.Stop>? _stops;
+            private bool _scanEmployees, _scanStops;
+
+            internal DriverRound(List<DispatchSaveData.DeliveryDriver> drivers)
+            {
+                foreach (var driver in drivers)
+                    if (driver.Job is { } job && (!job.PickedUp || !job.DealerDelivery))
+                        _requested.Add(job.PickedUp ? job.DestinationId : job.PickupId);
+            }
+
+            internal object? Employee(string id)
+            {
+                // An unrelated despawning worker or dock can fail late in the
+                // shared scan. Fall back to the original per-job query this round.
+                if (_employees == null && !_scanEmployees)
+                {
+                    try { _employees = DispatchNative.Employees().ToLookup(e => DispatchNative.ReadString(e, "ID")); }
+                    catch (Exception) { _scanEmployees = true; }
+                }
+                if (_employees == null) return DispatchModule.Employee(id);
+                return _employees[id].FirstOrDefault(e => GameBridge.GetMember(e, "Fired") is not true);
+            }
+
+            internal static DispatchNative.Stop? Stop(DriverRound? round, string id)
+            {
+                if (round == null || round._scanStops || !round._requested.Contains(id))
+                    return DispatchNative.LoadingStops(key => key == id).FirstOrDefault();
+                if (round._stops == null)
+                {
+                    try { round._stops = DispatchNative.LoadingStops(round._requested.Contains).ToLookup(stop => stop.Id); }
+                    catch (Exception)
+                    {
+                        round._scanStops = true;
+                        return DispatchNative.LoadingStops(key => key == id).FirstOrDefault();
+                    }
+                }
+                return round._stops[id].FirstOrDefault();
+            }
         }
 
         private static void Complete(DispatchSaveData.DeliveryDriver driver, DriveLeg leg, DispatchSaveData.Delivery job)
@@ -498,11 +568,12 @@ namespace Schedule2.Logistics
                     GameBridge.GetNativeComponent(car.gameObject, "ScheduleOne.Vehicles.AI.VehicleAgent");
             }
 
-            internal bool RecordCalculation(Component agent, string result, object? path)
+            internal bool RecordCalculation<TResult>(Component agent, TResult result, object? path)
+                where TResult : struct, Enum
             {
                 if (_agent is not Component assigned || assigned != agent) return false;
-                _lastCalculation = result;
-                Logger.Msg($"Vehicle pathfinder returned {result} for {_stopLocation:F1} at {Car.transform.position:F1}. " +
+                _lastCalculation = result.ToString();
+                Logger.Msg($"Vehicle pathfinder returned {_lastCalculation} for {_stopLocation:F1} at {Car.transform.position:F1}. " +
                     $"Path returned {path != null}.");
                 return true;
             }

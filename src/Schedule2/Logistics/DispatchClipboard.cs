@@ -76,8 +76,11 @@ namespace Schedule2.Logistics
 
         private static DispatchSaveData.DeliveryDriver? SelectedDriver(object management)
         {
-            var selected = DispatchNative.Members(management, "Configurables").Take(2).ToArray();
-            return selected.Length == 1 ? DriverFor(selected[0]) : null;
+            if (DispatchSaveData.Drivers is not { Count: > 0 }) return null;
+            using var selected = DispatchNative.Members(management, "Configurables").GetEnumerator();
+            if (!selected.MoveNext()) return null;
+            var candidate = selected.Current;
+            return selected.MoveNext() ? null : DriverFor(candidate);
         }
 
         private static void Bind(Component management, Component panel, DispatchSaveData.DeliveryDriver driver)
@@ -187,12 +190,12 @@ namespace Schedule2.Logistics
         {
             try
             {
-                if (!DispatchModule.Ready || GameBridge.GetMember(__instance, "_currentPromptMessage") is not string message ||
+                if (!DispatchModule.Ready || DispatchSaveData.Drivers is not { Count: > 0 } ||
+                    GameBridge.GetMember(__instance, "_currentPromptMessage") is not string message ||
                     message != "Manage Handler") return;
-                var selected = DispatchNative.Members(__instance, "SelectedConfigurables").Take(2).ToArray();
-                var hovered = GameBridge.GetMember(__instance, "HoveredConfigurable");
-                if (selected.Length > 1 || (selected.FirstOrDefault() ?? hovered) is not { } candidate ||
-                    DriverFor(candidate) == null) return;
+                using var selected = DispatchNative.Members(__instance, "SelectedConfigurables").GetEnumerator();
+                var candidate = selected.MoveNext() ? selected.Current : GameBridge.GetMember(__instance, "HoveredConfigurable");
+                if (candidate == null || selected.MoveNext() || DriverFor(candidate) == null) return;
 
                 DispatchNative.Method(__instance, "SetCrosshairPromptMessage", 1)
                     ?.Invoke(__instance, new object[] { "Manage Delivery Driver" });
@@ -310,8 +313,7 @@ namespace Schedule2.Logistics
 
         private void ShowDriver()
         {
-            var car = DispatchNative.Vehicles().FirstOrDefault(vehicle =>
-                DispatchNative.ReadString(vehicle, "GUID") == _driver.VehicleId);
+            var car = DispatchNative.AssignedVehicle(_driver.VehicleId);
             var page = Begin(DispatchModule.Name(_driver.Id), "", null);
             var job = _driver.Job;
             _shownJob = job;
@@ -387,8 +389,7 @@ namespace Schedule2.Logistics
         private void Stock(DispatchSaveData.DeliveryDriver driver, DispatchNative.Stop source, Action back, int pageIndex = 0)
         {
             var stock = DispatchNative.PropertyStock(source.Property);
-            var van = DispatchNative.Vehicles().FirstOrDefault(vehicle =>
-                DispatchNative.ReadString(vehicle, "GUID") == driver.VehicleId);
+            var van = DispatchNative.AssignedVehicle(driver.VehicleId);
             if (van != null && GameBridge.GetMember(van, "Storage") is { } trunk)
                 stock = stock.Concat(DispatchNative.Stocks(trunk));
             var entries = stock.GroupBy(item => (item.Id, item.Variant))
@@ -442,7 +443,7 @@ namespace Schedule2.Logistics
         private void Review(DispatchSaveData.DeliveryDriver driver, string pickup, string itemId,
             string variant, string destination, bool dealer, Action back, int requested = 1, bool confirm = false)
         {
-            if (driver.Job != null || !GameBridge.IsHost) { ShowDriver(); return; }
+            if (driver.Job != null || !GameBridge.IsHost || string.IsNullOrEmpty(itemId)) { ShowDriver(); return; }
             void Wait(string message)
             {
                 var empty = Begin("Check route", "", back);
@@ -450,7 +451,7 @@ namespace Schedule2.Logistics
                 Button(empty, "Check again", .06f, .05f, .94f, .20f, () =>
                     Review(driver, pickup, itemId, variant, destination, dealer, back, requested), primary: true);
             }
-            var stops = DispatchNative.LoadingStops().ToArray();
+            var stops = DispatchNative.LoadingStops(id => id == pickup || !dealer && id == destination).ToArray();
             var source = stops.FirstOrDefault(stop => stop.Id == pickup);
             string? name = dealer ? DispatchNative.Dealers().FirstOrDefault(d => d.ID == destination)?.FullName :
                 stops.FirstOrDefault(stop => stop.Id == destination && stop.Id != pickup)?.Name;
@@ -459,23 +460,31 @@ namespace Schedule2.Logistics
                 Wait("This route is no longer available. Choose a new pickup or drop-off.");
                 return;
             }
-            if (DispatchNative.Vehicles().FirstOrDefault(v => DispatchNative.ReadString(v, "GUID") ==
-                driver.VehicleId) is not { } vehicle || GameBridge.GetMember(vehicle, "Storage") is not { } trunk)
+            if (DispatchNative.AssignedVehicle(driver.VehicleId) is not { } vehicle ||
+                GameBridge.GetMember(vehicle, "Storage") is not { } trunk)
             {
                 Wait("The assigned vehicle is unavailable. Select another vehicle.");
                 return;
             }
-            bool Matches(DispatchNative.Stock row) => row.Id == itemId && row.Variant == variant;
-            var aboard = DispatchNative.Stocks(trunk).Where(Matches).ToArray();
-            var supply = DispatchNative.PropertyStock(source.Property).Where(Matches).ToArray();
-            var stock = aboard.FirstOrDefault() ?? supply.FirstOrDefault();
+            DispatchNative.Stock? stock = null;
+            int CountStock(IEnumerable<DispatchNative.Stock> rows)
+            {
+                int sum = 0;
+                foreach (var row in rows)
+                {
+                    if (row.Variant != variant) continue;
+                    stock ??= row;
+                    sum = checked(sum + row.Quantity);
+                }
+                return sum;
+            }
+            int loaded = CountStock(DispatchNative.Stocks(trunk, requiredId: itemId));
+            int total = loaded + CountStock(DispatchNative.PropertyStock(source.Property, itemId));
             if (stock == null || dealer && !DispatchNative.IsProduct(stock))
             {
                 Wait($"No matching cargo. Check the product, quality and packaging at {source.Name} or in the van.");
                 return;
             }
-            int loaded = aboard.Sum(row => row.Quantity);
-            int total = loaded + supply.Sum(row => row.Quantity);
             int available = LoadPlan.Limit(total, loaded, DispatchNative.FreeSpace(trunk, stock));
             if (available < 1)
             {

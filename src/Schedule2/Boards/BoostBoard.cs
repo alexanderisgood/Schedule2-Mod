@@ -14,7 +14,7 @@ namespace Schedule2.Boards
         private static readonly PropertyInfo? Keyboard = GameBridge.GetGameType("UnityEngine.InputSystem.Keyboard")
             ?.GetProperty("current", BindingFlags.Public | BindingFlags.Static);
         private static BoostDrive _drive = new();
-        private static Component? _camera;
+        private static Component? _camera, _inventory;
         private static Rigidbody? _body;
         private static BoardSkin? _skin;
         private static Component? _ride;
@@ -23,7 +23,7 @@ namespace Schedule2.Boards
         private static readonly BoardMount Mount = new();
         private static bool _reportedHand, _reportedMount, _reportedWait, _reportedDrive, _reportedBoost;
         private static bool _forward, _enabled, _warned;
-        private static float _inspectAt;
+        private static float _inspectAt, _searchBodyAt;
         internal static bool Loaded { get; private set; }
 
         public int Order => 13;
@@ -41,12 +41,19 @@ namespace Schedule2.Boards
             GameBridge.GetMember(hand, "itemInstance") is { } item &&
             GameBridge.GetMember(item, "ID") as string == BoardCatalog.Id;
 
+        private static Component? Inventory()
+        {
+            if (_inventory == null)
+                _inventory = GameBridge.NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory") as Component;
+            return _inventory;
+        }
+
         // The mounted network object is a different prefab from the hand. Keep
         // the native controller, including when its hand mesh is deactivated.
         internal static void Mounted(Component hand)
         {
             if (!Marked(hand)) return;
-            var inventory = GameBridge.NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory");
+            var inventory = Inventory();
             if (inventory != null && GameBridge.GetMember(inventory, "Equippable") is Component current &&
                 current != null && current != hand) return;
             _hand = _inspectedHand = hand;
@@ -61,10 +68,12 @@ namespace Schedule2.Boards
             // IsSkating can lag both native board references on a joining PC.
             // A disabled viewmodel can still hold the authoritative mount link.
             var active = BoardSync.Mounted(player);
-            if (_hand == null) return active;
+            // A stable player link is authoritative. Only consult the hand
+            // when identifying a mount or working around a missing link.
+            if ((active != null && active == _ride) || _hand == null) return active;
             var board = GameBridge.GetMember(_hand, "ActiveSkateboard") as Component;
-            bool riding = GameBridge.GetMember(_hand, "IsRiding") is true;
-            if (board != null && (riding || board == active || BoardSync.RiderMatches(player, board) == true))
+            if (board != null && (board == active || GameBridge.GetMember(_hand, "IsRiding") is true ||
+                BoardSync.RiderMatches(player, board) == true))
             {
                 _handBoard = board;
                 if (active == null) return board;
@@ -75,7 +84,7 @@ namespace Schedule2.Boards
 
         private static string? EquippedId()
         {
-            var inventory = GameBridge.NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory");
+            var inventory = Inventory();
             if (inventory == null) return null;
             var hand = GameBridge.GetMember(inventory, "Equippable") as Component;
             if (hand != _inspectedHand)
@@ -106,7 +115,7 @@ namespace Schedule2.Boards
         {
             if (board == null || !board.gameObject.activeInHierarchy || !player.IsLocal) return false;
             var linked = BoardSync.RiderMatches(player, board);
-            bool isOwner = GameBridge.GetMember(board, "IsOwner") is true;
+            bool isOwner = !linked.HasValue && GameBridge.GetMember(board, "IsOwner") is true;
             if (linked.HasValue || isOwner) return BoardMount.LocalControl(isOwner, -1, -1, linked);
             int client = GameBridge.GetMember(player, "S1Player") is { } native &&
                 GameBridge.GetMember(native, "Owner") is { } owner &&
@@ -119,7 +128,9 @@ namespace Schedule2.Boards
             var equip = GameBridge.GetMember(board, "Equippable") as Component;
             string? proxy = equip != null &&
                 GameBridge.GetMember(equip, "itemInstance") is { } item ? GameBridge.GetMember(item, "ID") as string : null;
-            bool handLink = _handBoard != null && _handBoard == board || equip != null && Marked(equip);
+            // The proxy ID already covers Marked's item fallback.
+            bool handLink = _handBoard != null && _handBoard == board ||
+                equip != null && equip.transform.Find(BoardCatalog.HandMarker) != null;
             if (!Mount.Matches(proxy, selected, Time.unscaledTime, handLink)) return false;
             if (!_reportedMount)
             {
@@ -130,15 +141,16 @@ namespace Schedule2.Boards
             return true;
         }
 
-        private static bool Key(KeyCode key, bool pressed)
+        private static (bool Down, bool Held) Key(object? keyboard, KeyCode key)
         {
             // Use the physical keys, including on Input System builds where
             // the legacy Input module is disabled or Sprint has been rebound.
-            if (Keyboard?.GetValue(null) is { } keyboard &&
-                GameBridge.GetMember(keyboard, key == KeyCode.Space ? "spaceKey" : "leftShiftKey") is { } button &&
-                GameBridge.GetMember(button, pressed ? "wasPressedThisFrame" : "isPressed") is bool down)
-                return down;
-            return pressed ? Input.GetKeyDown(key) : Input.GetKey(key);
+            var button = keyboard == null ? null :
+                GameBridge.GetMember(keyboard, key == KeyCode.Space ? "spaceKey" : "leftShiftKey");
+            return (button != null && GameBridge.GetMember(button, "wasPressedThisFrame") is bool down
+                    ? down : Input.GetKeyDown(key),
+                button != null && GameBridge.GetMember(button, "isPressed") is bool held
+                    ? held : Input.GetKey(key));
         }
 
         private static bool AcceptsInput(Player player, Component board)
@@ -153,16 +165,34 @@ namespace Schedule2.Boards
             return _ride == board && !player.IsReadyToSleep;
         }
 
+        // Keep the listener closure and its board reference out of the per-frame path.
+        private static void ListenForLanding(Component board)
+        {
+            // Some versions expose only the grounded flag. Keep
+            // sampling it on render and physics ticks either way.
+            try
+            {
+                if (GameBridge.GetMember(board, "OnLand") is UnityEngine.Events.UnityEvent landed)
+                    _detachLanding = GameBridge.Listen(landed, () =>
+                    {
+                        if (board != null && _ride == board) _drive.Landed();
+                    });
+            }
+            catch (Exception ex) { Logger.Warning($"Using grounded flag for landing. {ex.GetBaseException().Message}"); }
+        }
+
         internal static void Tick()
         {
             if (!Loaded) return;
-            BoardSync.Tick();
-            if (_ride == null && Time.unscaledTime < _inspectAt) return;
+            float now = Time.unscaledTime;
+            BoardSync.Tick(now);
+            if (_skin == null && now < _inspectAt) return;
             try
             {
-                _inspectAt = Time.unscaledTime + .06f;
+                _inspectAt = now + .06f;
                 var player = Player.Local;
-                string? selected = player != null && _ride == null ? EquippedId() : null;
+                bool inspectHand = player != null && _ride == null;
+                string? selected = inspectHand ? EquippedId() : null;
                 if (!_reportedHand && selected == BoardCatalog.Id)
                 {
                     Logger.Msg($"Afterburner selected. Custom controller present={_hand != null}.");
@@ -175,7 +205,7 @@ namespace Schedule2.Boards
                     // Some mounts clear the hand before the network object
                     // appears. A positive different selection cancels the hint.
                     if (player == null) ClearHand();
-                    else Mount.Observe(selected, Time.unscaledTime);
+                    else Mount.Observe(selected, now);
                     return;
                 }
                 if (!OwnedByRider(player, board))
@@ -191,42 +221,40 @@ namespace Schedule2.Boards
                 if (_ride != board || _skin == null)
                 {
                     if (_ride != null || _skin != null) Dismount();
-                    if (!Identify(board, selected ?? EquippedId())) return;
+                    if (!Identify(board, inspectHand ? selected : EquippedId())) return;
                     Mount.Clear();
                     _ride = board;
                     _skin = new BoardSkin(board.transform, true);
-                    // Some versions expose only the grounded flag. Keep
-                    // sampling it on render and physics ticks either way.
-                    try
-                    {
-                        if (GameBridge.GetMember(board, "OnLand") is UnityEngine.Events.UnityEvent landed)
-                            _detachLanding = GameBridge.Listen(landed, () =>
-                            {
-                                if (board != null && _ride == board) _drive.Landed();
-                            });
-                    }
-                    catch (Exception ex) { Logger.Warning($"Using grounded flag for landing. {ex.GetBaseException().Message}"); }
+                    ListenForLanding(board);
                 }
-                // The guest can get the replicated identity before the physics
-                // body. Advertise the model immediately and retry the body.
+                // The guest can get the identity before the physics body.
+                // Check the native body every frame, but avoid walking the
+                // entire mounted hierarchy each frame while it spawns.
                 if (_body == null)
-                    _body = GameBridge.GetMember(board, "Rb") as Rigidbody ?? board.GetComponent<Rigidbody>() ??
-                        board.GetComponentInChildren<Rigidbody>();
+                {
+                    _body = GameBridge.GetMember(board, "Rb") as Rigidbody ?? board.GetComponent<Rigidbody>();
+                    if (_body == null && now >= _searchBodyAt)
+                    {
+                        _body = board.GetComponentInChildren<Rigidbody>();
+                        _searchBodyAt = now + .06f;
+                    }
+                }
                 _enabled = AcceptsInput(player, board);
                 if (!_reportedDrive)
                 {
                     Logger.Msg($"Afterburner attached. Local input={_enabled}, dynamic body={_body != null && !_body.isKinematic}.");
                     _reportedDrive = true;
                 }
-                _forward = _enabled && Controls.MotionAxis.y > .1f;
+                float motion = _enabled ? Controls.MotionAxis.y : 0;
                 bool grounded = Grounded(board);
-                bool brake = _enabled && Controls.MotionAxis.y < -.1f;
-                _drive.Step(Time.time, _enabled, grounded, _enabled && Key(KeyCode.LeftShift, true),
-                    _enabled && Key(KeyCode.Space, true), _enabled && Key(KeyCode.Space, false), brake,
-                    _enabled && Key(KeyCode.LeftShift, false));
-                _forward &= grounded;
-                _skin.Art.Step(_drive.Mode is JetMode.Forward or JetMode.Lifting, _drive.Charge(Time.time), _drive.Tilt);
-                BoardSync.Publish(player, board, _drive);
+                var keyboard = _enabled ? Keyboard?.GetValue(null) : null;
+                var shift = _enabled ? Key(keyboard, KeyCode.LeftShift) : default;
+                var space = _enabled ? Key(keyboard, KeyCode.Space) : default;
+                float time = Time.time;
+                _drive.Step(time, _enabled, grounded, shift.Down, space.Down, space.Held, motion < -.1f, shift.Held);
+                _forward = grounded && motion > .1f;
+                _skin.Art.Step(_drive.Mode is JetMode.Forward or JetMode.Lifting, _drive.Charge(time), _drive.Tilt);
+                BoardSync.Publish(player, board, _drive, now);
             }
             catch (Exception ex) { Failed(ex); }
         }
@@ -259,16 +287,18 @@ namespace Schedule2.Boards
                 LimitForwardLean(_body);
                 Vector3 velocity = _body.velocity;
                 bool burn = _enabled && _drive.Mode == JetMode.Forward;
+                bool launch = _drive.TakeLaunch();
+                bool input = _enabled && (burn || _forward || launch) && AcceptsInput(player, board);
                 var flat = Vector3.ProjectOnPlane(velocity, Vector3.up);
-                if (_enabled && (burn || _forward) && AcceptsInput(player, board))
+                if (input && (burn || _forward))
                 {
-                    Vector3 heading = Vector3.ProjectOnPlane(board.transform.forward, Vector3.up).normalized;
+                    Vector3 heading = Vector3.ProjectOnPlane(_skin.Root.forward, Vector3.up).normalized;
                     flat += heading * BoostDrive.Thrust(Vector3.Dot(flat, heading),
                         Vector3.Cross(flat, heading).y, burn, Time.fixedDeltaTime);
                 }
                 flat = Vector3.ClampMagnitude(flat, BoostDrive.Limit);
                 float vertical = velocity.y;
-                if (_drive.TakeLaunch() && _enabled && AcceptsInput(player, board))
+                if (launch && input)
                     vertical = BoostDrive.LaunchSpeed;
                 else if (_drive.Airborne)
                     vertical = Mathf.Clamp(vertical, -BoostDrive.LandingSpeed, BoostDrive.LaunchSpeed);
@@ -303,13 +333,14 @@ namespace Schedule2.Boards
             Mount.Clear();
             _handBoard = null;
             _body = null;
+            _searchBodyAt = 0;
             _enabled = _forward = false;
             BoardSync.Unmount();
         }
 
         private static void ClearHand()
         {
-            _hand = _inspectedHand = _handBoard = null;
+            _inventory = _hand = _inspectedHand = _handBoard = null;
             Mount.Clear();
         }
 

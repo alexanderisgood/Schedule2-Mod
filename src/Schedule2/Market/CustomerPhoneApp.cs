@@ -41,7 +41,7 @@ namespace Schedule2.Market
         private string[] _areas = Array.Empty<string>();
         private string _area = "";
         private int _listPage, _detailPage;
-        private float _refresh, _since;
+        private float _refresh, _since, _nextIndex;
         private bool _open;
 
         protected override void OnCreatedUI(GameObject container)
@@ -91,7 +91,7 @@ namespace Schedule2.Market
 
         internal static void Tick()
         {
-            if (_instance is not { } app || app._panel == null) return;
+            if (MarketMessages.PhoneClosed || _instance is not { } app || app._panel == null) return;
             if (!ClinicModule.Ready || !app.IsOpen())
             {
                 if (app._open) Reset();
@@ -157,7 +157,15 @@ namespace Schedule2.Market
         {
             // Build and paint only visible rows. An outstanding reply leaves the
             // previous directory in place until all parts have arrived.
-            var index = DependenceSync.Contacts(opening);
+            // Paging and area changes can reuse the directory until the next
+            // scheduled poll. On the host each capture walks the NPC registry.
+            var index = _index;
+            if (opening || index == null || Time.unscaledTime >= _nextIndex)
+            {
+                index = DependenceSync.Contacts(opening);
+                _nextIndex = _refresh;
+            }
+            else _refresh = _nextIndex;
             if (!ReferenceEquals(_index, index))
             {
                 _index = index;

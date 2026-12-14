@@ -63,9 +63,9 @@ namespace Schedule2.Clinic
 
         internal static string? CheckVisit()
         {
-            if (!Ready || Player.Local == null) return "The clinic is loading.";
+            if (!Ready || Player.Local is not { } player) return "The clinic is loading.";
             if (!Synced) return "Waiting for clinic records. Check that both players have the same mod version.";
-            if (!ClinicLocation.PlayerIsNearby) return "Visit Vance Walk-In for an appointment.";
+            if (!ClinicLocation.NearClinic(player.Position)) return "Visit Vance Walk-In for an appointment.";
             return null;
         }
 
@@ -169,10 +169,20 @@ namespace Schedule2.Clinic
         internal static void UpdateProgression()
         {
             if (!Ready || !GameBridge.IsHost) return;
-            State.Refresh(Now);
-            State.RefreshProgression(Rank, OpioidRegistry.ComputeDealerTrustScore());
-            OpioidRecipes.SetAvailability(State.CanAccess(OpioidTier.Heroin, Rank), State.CanAccess(OpioidTier.Fentanyl, Rank));
-            OpioidRecipes.SetCutAvailability(Rank, State.CutRecipeDepths);
+            int rank = Rank;
+            RefreshProgression(rank, checkDealers: true);
+            OpioidRecipes.SetCutAvailability(rank, State.CutRecipeDepths);
+        }
+
+        private static void RefreshProgression(int rank, bool checkDealers)
+        {
+            var state = State;
+            state.Refresh(Now);
+            // The save keeps the highest trust ever earned. A capped score cannot improve.
+            int trust = checkDealers && state.DealerTrust < 100
+                ? OpioidRegistry.ComputeDealerTrustScore() : state.DealerTrust;
+            state.RefreshProgression(rank, trust);
+            OpioidRecipes.SetAvailability(state.CanAccess(OpioidTier.Heroin, rank), state.CanAccess(OpioidTier.Fentanyl, rank));
         }
 
         internal static string GetOutfit(Player player)
@@ -186,7 +196,9 @@ namespace Schedule2.Clinic
 
         private static IEnumerator UpdateWorld()
         {
-            float refreshAt = 0;
+            float refreshAt = 0, checkDealersAt = 0, checkProductsAt = 0;
+            int lastRank = -1;
+            bool refreshCuts = false;
             string? previousError = null;
             Logger.Msg($"Vance clinic world update started in {SceneManager.GetActiveScene().name}.");
             while (Ready)
@@ -194,15 +206,43 @@ namespace Schedule2.Clinic
                 try
                 {
                     ClinicLocation.TickPlacement();
-                    bool refreshed = Time.unscaledTime >= refreshAt;
-                    if (refreshed)
+                    float now = Time.unscaledTime;
+                    bool refreshed = false;
+                    if (refreshCuts)
                     {
-                        refreshAt = Time.unscaledTime + 1f;
-                        ClinicLocation.Refresh();
-                        UpdateProgression();
-                        VanceSupply.Refresh();
-                        ClinicPhoneApp.Refresh();
-                        ClinicContacts.Refresh();
+                        // Don't enumerate inventory and every discovered product on the NPC scan frame.
+                        refreshCuts = false;
+                        if (GameBridge.IsHost)
+                        {
+                            int rank = Rank;
+                            bool checkProducts = !MixingStations.Ready || rank != lastRank || now >= checkProductsAt;
+                            OpioidRecipes.SetCutAvailability(rank, State.CutRecipeDepths, checkProducts);
+                            if (checkProducts) checkProductsAt = now + 4f;
+                            lastRank = rank;
+                        }
+                        refreshed = true;
+                    }
+                    else if (now >= refreshAt)
+                    {
+                        refreshAt = now + 1f;
+                        var doctor = ClinicContacts.Spawned<DrVanceNPC>();
+                        var mara = ClinicContacts.Spawned<SeedDealer>();
+                        ClinicLocation.Refresh(doctor, mara);
+                        var phone = ClinicPhoneApp.Visible;
+                        bool host = GameBridge.IsHost;
+                        if (host)
+                        {
+                            int rank = Rank;
+                            bool checkDealers = now >= checkDealersAt || rank != lastRank || phone != null ||
+                                ScamMinigameUI.IsOpen || ClinicCoop.Reserved || ClinicLocation.PlayerIsNearby;
+                            RefreshProgression(rank, checkDealers);
+                            refreshCuts = true;
+                            if (checkDealers) checkDealersAt = now + 4f;
+                            VanceSupply.Refresh(doctor);
+                            ClinicContacts.Refresh(doctor, mara, rank);
+                        }
+                        phone?.RefreshStatus();
+                        refreshed = !refreshCuts;
                     }
                     ScamMinigameUI.Tick(Time.unscaledDeltaTime);
                     if (refreshed) previousError = null;

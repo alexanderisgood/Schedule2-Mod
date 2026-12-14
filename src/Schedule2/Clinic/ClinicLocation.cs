@@ -31,6 +31,7 @@ namespace Schedule2.Clinic
         private static MapPOI? _seedDealerMarker;
         private static bool _wasAtBackWindow;
         private static ClinicSite? _site;
+        private static ClinicSite.Search? _search;
         private static float _nextSiteSearch;
         private static bool _reportedSiteFailure;
 
@@ -54,9 +55,17 @@ namespace Schedule2.Clinic
             if (Time.unscaledTime < _nextSiteSearch) return;
 
             _nextSiteSearch = Time.unscaledTime + 5f;
-            if (ClinicSite.TryFind(out ClinicSite site, out string reason))
+            var search = _search ?? new ClinicSite.Search();
+            _search = null;
+            if (search.TryFind(out ClinicSite site, out string? reason))
             {
                 PlaceAt(site);
+                return;
+            }
+            if (reason == null)
+            {
+                _search = search;
+                _nextSiteSearch = 0;
                 return;
             }
 
@@ -82,7 +91,7 @@ namespace Schedule2.Clinic
             }
         }
 
-        internal static void Refresh()
+        internal static void Refresh(DrVanceNPC? doctor, SeedDealer? dealer)
         {
             if (_site is { } placed && (MapMarker == null || MapMarker.IsRemoved))
             {
@@ -94,12 +103,16 @@ namespace Schedule2.Clinic
                 Logger.Msg($"Registered {DisplayName} on the phone map at {placed.Entrance}.");
             }
 
-            PositionDoctor();
-            PositionSeedDealer();
+            if (doctor != null) PositionDoctor(doctor);
+            if (dealer != null) PositionSeedDealer(dealer);
             if (ClinicModule.State.SecondOpinion)
                 OpenBackRoom();
             _poppies?.Refresh();
+            RefreshDrop();
+        }
 
+        internal static void RefreshDrop()
+        {
             string? id = ClinicModule.State.DropId;
             if (id == _dropId) return;
             ClearDrop();
@@ -114,7 +127,7 @@ namespace Schedule2.Clinic
 
         internal static void OpenBackRoom()
         {
-            if (_door != null)
+            if (_door != null && _door.activeSelf)
                 _door.SetActive(false);
         }
 
@@ -122,6 +135,7 @@ namespace Schedule2.Clinic
         {
             ClearDrop();
             ClearSite();
+            _search = null;
             _nextSiteSearch = 0;
             _reportedSiteFailure = false;
         }
@@ -183,14 +197,15 @@ namespace Schedule2.Clinic
             }
         }
 
-        private static void PositionSeedDealer()
+        private static void PositionSeedDealer(SeedDealer dealer)
         {
-            if (_site is not { } site || ClinicContacts.Spawned<SeedDealer>() is not { } dealer) return;
-            if (dealer.IsConscious && !dealer.IsPanicking &&
+            if (_site is not { } site) return;
+            bool host = GameBridge.IsHost;
+            bool move = host && _seedDealerSpot is { } target && (dealer.Position - target).sqrMagnitude > .25f;
+            if ((move || !dealer.IsVisible) && dealer.IsConscious && !dealer.IsPanicking &&
                 !dealer.Dialogue.IsDialogueInProgress && dealer.Supplier?.Status != SupplierStatus.Meeting)
             {
-                bool host = GameBridge.IsHost;
-                if (host && _seedDealerSpot is { } spot && (dealer.Position - spot).sqrMagnitude > .25f)
+                if (move && _seedDealerSpot is { } spot)
                 {
                     dealer.Movement.Warp(spot);
                     dealer.Movement.FaceDirection(site.Facing * Vector3.back);
@@ -209,32 +224,30 @@ namespace Schedule2.Clinic
             }
         }
 
-        private static void PositionDoctor()
+        private static void PositionDoctor(DrVanceNPC doctor)
         {
-            if (_root == null || ClinicContacts.Spawned<DrVanceNPC>() is not { } doctor)
-                return;
-
+            if (_root == null) return;
+            bool host = GameBridge.IsHost;
+            if (!host && doctor.IsVisible) return;
             if (doctor.Supplier?.Status == SupplierStatus.Meeting)
             {
                 _positionedDoctor = null;
                 return;
             }
-            if (!doctor.IsConscious || doctor.IsPanicking || doctor.Dialogue.IsDialogueInProgress || ScamMinigameUI.AppointmentInProgress)
-                return;
-
             // S1API hides idle suppliers on each client shortly after the network spawn,
             // even if the host already placed and showed both contacts before this join.
-            if (!GameBridge.IsHost)
+            if (!host)
             {
-                if (!doctor.IsVisible) GameBridge.ShowClinicContact(doctor, networked: false);
+                if (CanPosition(doctor)) GameBridge.ShowClinicContact(doctor, networked: false);
                 return;
             }
 
-            bool backWindow = !ClinicModule.Open && ClinicModule.State.SecondOpinion;
+            bool backWindow = ClinicModule.State.SecondOpinion && !ClinicModule.Open;
             Vector3 destination = _root.transform.TransformPoint(backWindow ? BackOffset : ExamOffset);
             bool relocated = (doctor.Position - destination).sqrMagnitude > 0.36f;
             if (!relocated && doctor.IsVisible && ReferenceEquals(_positionedDoctor, doctor) && backWindow == _wasAtBackWindow)
                 return;
+            if (!CanPosition(doctor)) return;
 
             if (relocated)
                 doctor.Movement.Warp(destination);
@@ -246,6 +259,10 @@ namespace Schedule2.Clinic
             _positionedDoctor = doctor;
             _wasAtBackWindow = backWindow;
         }
+
+        private static bool CanPosition(DrVanceNPC doctor) =>
+            !ScamMinigameUI.AppointmentInProgress && doctor.IsConscious && !doctor.IsPanicking &&
+            !doctor.Dialogue.IsDialogueInProgress;
 
         private static void Prompt(GameObject obj, string label, Action action) => Prompts.Add(BuildPrompt(obj, label, action));
 

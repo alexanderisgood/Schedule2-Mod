@@ -66,7 +66,7 @@ namespace Schedule2.Clinic
             if (!_opening && _slide == 0) return;
             if (_opening && Time.time >= _closeAt && !EntranceOccupied())
                 ToggleEntrance();
-            if (!_opening && EntranceOccupied())
+            else if (!_opening && EntranceOccupied())
                 ToggleEntrance();
 
             float target = _opening ? DoorTravel : 0;

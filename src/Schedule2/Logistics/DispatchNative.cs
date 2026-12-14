@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -25,6 +26,14 @@ namespace Schedule2.Logistics
                 method.GetParameters().Length == 0);
         private static Component? _employees;
 
+        // Cache only reflection metadata. IL2CPP can expose different wrappers for the
+        // same native object, and every read or write must use the current instance.
+        private static readonly ConcurrentDictionary<(Type Owner, string Name, int Arity), MethodInfo?> Methods = new();
+        private static readonly ConcurrentDictionary<(Type Source, Type Target), MethodInfo?> Casts = new();
+        private static readonly ConcurrentDictionary<(Type Owner, string Name), MemberInfo?> Setters = new();
+        private static readonly ConcurrentDictionary<Type, PropertyInfo?> Indexers = new();
+        private static MethodInfo? _sampleRoad, _closestLinks, _projectLink;
+
         internal static IEnumerable<object> Employees() =>
             Members(Manager(EmployeeManager, ref _employees), "AllEmployees");
 
@@ -32,6 +41,16 @@ namespace Schedule2.Logistics
             VehicleRegistry.GetAll().Where(vehicle => vehicle.IsPlayerOwned)
                 .Select(vehicle => GameBridge.GetMember(vehicle, "S1LandVehicle"))
                 .OfType<Component>().Where(vehicle => vehicle != null && GameBridge.GetMember(vehicle, "Storage") != null);
+
+        internal static Component? AssignedVehicle(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            if (Guid.TryParse(id, out _) && VehicleRegistry.GetByGUID(id) is { IsPlayerOwned: true } vehicle &&
+                GameBridge.GetMember(vehicle, "S1LandVehicle") is Component car && car != null &&
+                ReadString(car, "GUID") == id && GameBridge.GetMember(car, "Storage") != null) return car;
+            // Keep the roster fallback for older saves or custom vehicle registrations.
+            return Vehicles().FirstOrDefault(candidate => ReadString(candidate, "GUID") == id);
+        }
 
         internal static Component? Manager(string name, ref Component? cached)
         {
@@ -45,13 +64,16 @@ namespace Schedule2.Logistics
             return manager;
         }
 
-        internal static IEnumerable<Stop> LoadingStops()
+        internal static IEnumerable<Stop> LoadingStops(Predicate<string>? include = null, bool bunkerOnly = false)
         {
             foreach (var property in PropertyManager.GetOwnedProperties())
             {
+                if (bunkerOnly && !BunkerProperty.IsBunker(property)) continue;
                 foreach (var dock in property.LoadingDocks)
                 {
-                    if (dock.IsDestroyed || string.IsNullOrEmpty(dock.GUID) ||
+                    if (dock.IsDestroyed) continue;
+                    string id = dock.GUID;
+                    if (string.IsNullOrEmpty(id) || include != null && !include(id) ||
                         GameBridge.GetMember(dock, "S1LoadingDock") is not Component native || native == null ||
                         GameBridge.GetMember(native, "Parking") is not Component parking || parking == null ||
                         Members(parking, "ParkingSpots").FirstOrDefault() is not { } nativeSpot ||
@@ -67,7 +89,9 @@ namespace Schedule2.Logistics
             }
         }
 
-        internal static IEnumerable<Stock> PropertyStock(PropertyWrapper property)
+        internal static IEnumerable<Stock> PropertyStock(PropertyWrapper property) => PropertyStock(property, null);
+
+        internal static IEnumerable<Stock> PropertyStock(PropertyWrapper property, string? requiredId)
         {
             var native = GameBridge.GetMember(property, "InnerProperty");
             foreach (var buildable in Members(native, "BuildableItems").OfType<Component>())
@@ -75,7 +99,7 @@ namespace Schedule2.Logistics
                 if (buildable == null || !property.IsPointInside(buildable.transform.position)) continue;
                 var inventory = GameBridge.GetMember(buildable, "StorageEntity");
                 if (inventory == null) continue;
-                foreach (var stock in Stocks(inventory)) yield return stock;
+                foreach (var stock in Stocks(inventory, requiredId: requiredId)) yield return stock;
             }
         }
 
@@ -98,7 +122,8 @@ namespace Schedule2.Logistics
             Method(conversation, "SendMessage", 3)?.Invoke(conversation, new[] { message, (object)true, true });
         }
 
-        internal static IEnumerable<Stock> Stocks(object inventory, bool readProductVariant = true, bool includeReserved = false)
+        internal static IEnumerable<Stock> Stocks(object inventory, bool readProductVariant = true,
+            bool includeReserved = false, string? requiredId = null)
         {
             var productType = readProductVariant ? GameBridge.GetGameType("ScheduleOne.Product.ProductItemInstance") : null;
             foreach (var slot in Members(inventory, "ItemSlots"))
@@ -110,9 +135,9 @@ namespace Schedule2.Logistics
                 if (productType != null) item = Cast(item, productType) ?? item;
                 var definition = GameBridge.GetMember(item, "Definition");
                 if (definition == null) continue;
-                string id = ReadString(item, "ID", ReadString(definition, "ID", ""));
-                if (id.Length == 0) continue;
-                string name = ReadString(item, "Name", ReadString(definition, "Name", id));
+                string id = GameBridge.GetMember(item, "ID")?.ToString() ?? ReadString(definition, "ID");
+                if (id.Length == 0 || requiredId != null && id != requiredId) continue;
+                string name = GameBridge.GetMember(item, "Name")?.ToString() ?? ReadString(definition, "Name", id);
                 string variant = ReadString(item, "Quality");
                 string variantName = variant;
                 var packaging = GameBridge.GetMember(item, "AppliedPackaging");
@@ -198,57 +223,71 @@ namespace Schedule2.Logistics
                 yield break;
             }
             if ((GameBridge.GetMember(list, "Count") ?? GameBridge.GetMember(list, "Length")) is not int count) yield break;
-            var item = list.GetType().GetProperty("Item", new[] { typeof(int) });
+            if (count <= 0) yield break;
+            var item = Indexers.GetOrAdd(list.GetType(), static type => type.GetProperty("Item", new[] { typeof(int) }));
+            if (item == null) yield break;
+            var arguments = new object[1];
             for (int index = 0; index < count; index++)
-                if (item?.GetValue(list, new object[] { index }) is { } entry) yield return entry;
+            {
+                arguments[0] = index;
+                if (item.GetValue(list, arguments) is { } entry) yield return entry;
+            }
         }
 
         internal static string ReadString(object native, string member, string fallback = "") =>
             GameBridge.GetMember(native, member)?.ToString() ?? fallback;
 
-        internal static bool SetMember(object target, string name, object value)
+        internal static bool SetMember(object? target, string name, object value)
         {
-            if (AccessTools.Property(target.GetType(), name) is { CanWrite: true } property)
+            if (target == null) return false;
+            var member = Setters.GetOrAdd((target.GetType(), name), static key =>
+                AccessTools.Property(key.Owner, key.Name) is { CanWrite: true } writable
+                    ? (MemberInfo)writable : AccessTools.Field(key.Owner, key.Name));
+            if (member is PropertyInfo property)
             {
                 property.SetValue(target, value);
                 return true;
             }
-            if (AccessTools.Field(target.GetType(), name) is not { } field) return false;
+            if (member is not FieldInfo field) return false;
             field.SetValue(target, value);
             return true;
         }
 
-        internal static object? Cast(object value, Type type)
+        internal static object? Cast(object? value, Type? type)
         {
+            if (value == null || type == null) return null;
             if (type.IsInstanceOfType(value)) return value;
-            var tryCast = value.GetType().GetMethods().FirstOrDefault(method =>
-                method.Name == "TryCast" && method.IsGenericMethodDefinition && method.GetParameters().Length == 0);
-            return tryCast?.MakeGenericMethod(type).Invoke(value, null);
+            var tryCast = Casts.GetOrAdd((value.GetType(), type), static key =>
+                key.Source.GetMethods().FirstOrDefault(method => method.Name == "TryCast" &&
+                    method.IsGenericMethodDefinition && method.GetParameters().Length == 0)?.MakeGenericMethod(key.Target));
+            return tryCast?.Invoke(value, null);
         }
 
-        internal static MethodInfo? Method(object native, string name, int parameters) =>
-            AccessTools.GetDeclaredMethods(native.GetType()).FirstOrDefault(method =>
-                method.Name == name && method.GetParameters().Length == parameters) ??
-            native.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance).FirstOrDefault(method =>
-                method.Name == name && method.GetParameters().Length == parameters);
+        internal static MethodInfo? Method(object? native, string name, int parameters) =>
+            native == null ? null : Methods.GetOrAdd((native.GetType(), name, parameters), static key =>
+                AccessTools.GetDeclaredMethods(key.Owner).FirstOrDefault(method =>
+                    method.Name == key.Name && method.GetParameters().Length == key.Arity) ??
+                key.Owner.GetMethods(BindingFlags.Public | BindingFlags.Instance).FirstOrDefault(method =>
+                    method.Name == key.Name && method.GetParameters().Length == key.Arity));
 
         internal static Vector3 RoadPoint(Vector3 position)
         {
-            var utility = GameBridge.GetGameType("ScheduleOne.Vehicles.AI.NavigationUtility");
-            return utility != null && AccessTools.Method(utility, "SampleVehicleGraph", new[] { typeof(Vector3) })
-                ?.Invoke(null, new object[] { position }) is Vector3 road ? road : position;
+            if (_sampleRoad == null && GameBridge.GetGameType("ScheduleOne.Vehicles.AI.NavigationUtility") is { } utility)
+                _sampleRoad = AccessTools.Method(utility, "SampleVehicleGraph", new[] { typeof(Vector3) });
+            return _sampleRoad?.Invoke(null, new object[] { position }) is Vector3 road ? road : position;
         }
 
         internal static IEnumerable<Vector3> NearbyRoads(Vector3 position)
         {
             var linkType = GameBridge.GetGameType("Pathfinding.NodeLink");
             if (linkType == null) yield break;
-            var closest = AccessTools.Method(linkType, "GetClosestLinks", new[] { typeof(Vector3), typeof(int) });
-            var project = AccessTools.Method(linkType, "GetClosestPoint", new[] { typeof(Vector3) });
-            if (closest?.Invoke(null, new object[] { position, 8 }) is not { } links || project == null) yield break;
+            _closestLinks ??= AccessTools.Method(linkType, "GetClosestLinks", new[] { typeof(Vector3), typeof(int) });
+            _projectLink ??= AccessTools.Method(linkType, "GetClosestPoint", new[] { typeof(Vector3) });
+            if (_closestLinks?.Invoke(null, new object[] { position, 8 }) is not { } links || _projectLink == null) yield break;
+            var arguments = new object[] { position };
             foreach (var link in Items(links))
             {
-                if (project.Invoke(link, new object[] { position }) is Vector3 road) yield return road;
+                if (_projectLink.Invoke(link, arguments) is Vector3 road) yield return road;
             }
         }
 
@@ -281,7 +320,10 @@ namespace Schedule2.Logistics
                 ?? throw new MissingMethodException(_movement.GetType().FullName, name);
 
             internal Transform Transform => _employee.transform;
-            internal NavMeshAgent? Agent => GameBridge.GetMember(_movement, "_agent") as NavMeshAgent;
+            // NPCMovement exposes Agent on current builds. Keep the older
+            // binding as a fallback for workers using the private backing field.
+            internal NavMeshAgent? Agent => GameBridge.GetMember(_movement, "Agent") as NavMeshAgent ??
+                GameBridge.GetMember(_movement, "_agent") as NavMeshAgent;
             internal Vector3 Position => Transform.position;
             internal Vector3 FootPosition => GameBridge.GetMember(_movement, "FootPosition") is Vector3 point ? point : Position;
             internal Vector3 CurrentDestination =>

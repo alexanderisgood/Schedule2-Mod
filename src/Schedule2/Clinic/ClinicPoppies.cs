@@ -15,6 +15,8 @@ namespace Schedule2.Clinic
         private readonly (GameObject Pot, Transform Soil)[] _planters;
         private readonly PoppyModel?[] _plants = new PoppyModel?[PoppyGarden.PlanterCount];
         private readonly PoppySeed?[] _failedVisuals = new PoppySeed?[PoppyGarden.PlanterCount];
+        private readonly (PoppySeed? Seed, int Remaining, bool Accessible)[] _displayed =
+            new (PoppySeed?, int, bool)[PoppyGarden.PlanterCount];
         private readonly InteractionPrompt?[] _prompts;
 
         internal ClinicPoppies(ClinicBuilding building)
@@ -36,14 +38,17 @@ namespace Schedule2.Clinic
 
         internal void Refresh()
         {
-            int now = ClinicModule.Now;
-            var garden = ClinicModule.State.Poppies;
-            bool accessible = ClinicModule.State.SecondOpinion && GameBridge.IsHost;
+            var state = ClinicModule.State;
+            var garden = state.Poppies;
+            int now = garden.ReadyAt.Count > 0 ? ClinicModule.Now : 0;
+            bool accessible = state.SecondOpinion && GameBridge.IsHost;
             for (int index = 0; index < _planters.Length; index++)
             {
                 bool planted = garden.ReadyAt.TryGetValue(index, out int ready);
-                bool grown = planted && now >= ready;
-                var seed = garden.SeedAt(index);
+                var seed = planted ? garden.SeedAt(index) : default;
+                int remaining = planted ? Math.Max(0, ready - now) : 0;
+                var display = (planted ? seed : (PoppySeed?)null, remaining, accessible);
+                if (_displayed[index] == display) continue;
                 if (_plants[index] is { } previous && (!planted || previous.Seed != seed))
                 {
                     previous.Dispose();
@@ -55,7 +60,7 @@ namespace Schedule2.Clinic
                     try
                     {
                         var plant = _plants[index] ??= PoppyModel.Create(_planters[index].Soil, (int)seed);
-                        float progress = 1f - (ready - now) / (float)PoppyGarden.SeedInfo(seed).Minutes;
+                        float progress = 1f - remaining / (float)PoppyGarden.SeedInfo(seed).Minutes;
                         // The open flower is the clinic's cue that harvesting is available.
                         plant.SetGrowth(progress, bloomAt: 1f);
                     }
@@ -69,8 +74,9 @@ namespace Schedule2.Clinic
                 }
 
                 string label = !accessible ? "Poppy planter" : !planted ? "Plant poppy seeds" :
-                    grown ? "Harvest poppy flowers" : $"Poppies growing · {ClinicMemory.FormatRemaining(ready - now)}";
+                    remaining == 0 ? "Harvest poppy flowers" : $"Poppies growing · {ClinicMemory.FormatRemaining(remaining)}";
                 if (_prompts[index] is { } prompt && prompt.Message != label) prompt.SetMessage(label);
+                _displayed[index] = display;
             }
         }
 

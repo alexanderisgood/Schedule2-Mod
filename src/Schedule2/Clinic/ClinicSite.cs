@@ -92,30 +92,39 @@ namespace Schedule2.Clinic
             return found;
         }
 
-        internal static bool TryFind(out ClinicSite site, out string reason)
+        // A blocked map can require 180 ground, terrain and clearance checks.
+        // Keep plot priority deterministic while spreading failed probes over frames.
+        internal sealed class Search
         {
-            site = default;
-            reason = "the Main scene is still loading";
-            if (!SceneManager.GetSceneByName("Main").isLoaded) return false;
+            private readonly string[] _blocked = new string[StorefrontPlots.Length];
+            private int _candidate;
 
-            string[] blocked = new string[StorefrontPlots.Length];
-            for (int index = 0; index < StorefrontPlots.Length; index++)
+            internal bool TryFind(out ClinicSite site, out string? reason)
             {
-                var (entrance, yaw, address) = StorefrontPlots[index];
-                var facing = Quaternion.Euler(0f, yaw, 0f);
-                foreach (float setback in Setbacks)
-                foreach (float lateral in FrontageOffsets)
+                site = default;
+                reason = "the Main scene is still loading";
+                if (!SceneManager.GetSceneByName("Main").isLoaded) return false;
+
+                int perPlot = Setbacks.Length * FrontageOffsets.Length;
+                int total = StorefrontPlots.Length * perPlot;
+                int end = Math.Min(total, _candidate + 4);
+                for (; _candidate < end; _candidate++)
                 {
+                    int index = _candidate / perPlot;
+                    var (entrance, yaw, address) = StorefrontPlots[index];
+                    var facing = Quaternion.Euler(0f, yaw, 0f);
+                    float setback = Setbacks[_candidate % perPlot / FrontageOffsets.Length];
+                    float lateral = FrontageOffsets[_candidate % FrontageOffsets.Length];
                     var offset = new Vector3(lateral, 0f, setback);
                     // The first plot is a planted verge between the existing parking wall and the house.
                     if (TryValidate(entrance + facing * offset, facing, address, index == 0, out site, out string condition))
                         return true;
-                    if (offset == Vector3.zero) blocked[index] = $"{address} ({condition})";
+                    if (offset == Vector3.zero) _blocked[index] = $"{address} ({condition})";
                 }
-            }
 
-            reason = string.Join(", ", blocked);
-            return false;
+                reason = _candidate == total ? string.Join(", ", _blocked) : null;
+                return false;
+            }
         }
 
         private static bool TryValidate(Vector3 entrance, Quaternion facing, string address, bool allowLandscaping,
@@ -134,8 +143,11 @@ namespace Schedule2.Clinic
             }
             highest = HighestTerrainUnderFoundation(center, facing, highest);
 
-            reason = $"the footprint needs a {highest - lowest:F2}-meter foundation and a {highest - entryHeight:F2}-meter entry rise";
-            if (highest - lowest > 1.15f || highest + 0.03f - entryHeight > StepHeight * MaxEntrySteps) return false;
+            if (highest - lowest > 1.15f || highest + 0.03f - entryHeight > StepHeight * MaxEntrySteps)
+            {
+                reason = $"the footprint needs a {highest - lowest:F2}-meter foundation and a {highest - entryHeight:F2}-meter entry rise";
+                return false;
+            }
 
             center.y = highest + 0.015f;
             var landscaping = new List<GameObject>();
@@ -306,12 +318,10 @@ namespace Schedule2.Clinic
             return false;
         }
 
-        private static bool TryGround(Vector3 point, out float height, out string reason, float minNormalY = 0.94f)
+        private static bool TryGroundHit(Vector3 point, out RaycastHit hit)
         {
-            height = 0f;
-            reason = $"no level ground at {point}";
             Vector3 start = point + Vector3.up * 3f;
-            if (!Physics.Raycast(start, Vector3.down, out var hit, 6f, Layers, QueryTriggerInteraction.Ignore) ||
+            if (!Physics.Raycast(start, Vector3.down, out hit, 6f, Layers, QueryTriggerInteraction.Ignore) ||
                 hit.collider == null) return false;
             if (IsCharacter(hit.collider))
             {
@@ -326,12 +336,26 @@ namespace Schedule2.Clinic
                 }
                 if (float.IsPositiveInfinity(nearest)) return false;
             }
-            if (hit.normal.y < minNormalY || hit.collider.attachedRigidbody != null) return false;
+            return true;
+        }
+
+        private static bool TryGround(Vector3 point, out float height, out string reason, float minNormalY = 0.94f)
+        {
+            height = 0f;
+            if (!TryGroundHit(point, out var hit) || hit.normal.y < minNormalY || hit.collider.attachedRigidbody != null)
+            {
+                reason = $"no level ground at {point}";
+                return false;
+            }
 
             string surface = hit.collider.gameObject.name;
-            reason = $"'{surface}' below {point} is a traffic surface";
-            if (IsTrafficSurface(surface)) return false;
+            if (IsTrafficSurface(surface))
+            {
+                reason = $"'{surface}' below {point} is a traffic surface";
+                return false;
+            }
 
+            reason = "";
             height = hit.point.y;
             return true;
         }

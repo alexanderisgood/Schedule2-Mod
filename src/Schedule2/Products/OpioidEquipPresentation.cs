@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Linq;
-using System.Reflection;
 using HarmonyLib;
 using MelonLoader;
 using S1API.Entities;
@@ -18,9 +17,6 @@ namespace Schedule2.Products
         private static readonly Log Logger = new Log("Schedule2.OpioidEquip");
         private static readonly Vector3 BottlePosition = new(.205f, -.175f, .415f);
         private static readonly Vector3 TabletPosition = new(.19f, -.17f, .43f);
-        private static readonly MethodInfo GetComponent = typeof(GameObject).GetMethods()
-            .Single(method => method.Name == nameof(GameObject.GetComponent) &&
-                method.IsGenericMethodDefinition && method.GetParameters().Length == 0);
         private static object? _watcher;
         private static string? _promptId;
         private static string? _previousPromptOverride;
@@ -38,13 +34,9 @@ namespace Schedule2.Products
             RestoreConsumeHint();
         }
 
-        private static Component? ProductComponent(Component root)
-        {
-            var type = GameBridge.GetGameType("ScheduleOne.Product.Product_Equippable")
-                ?? throw new TypeLoadException("Product_Equippable");
-            // IL2CPP exposes PlayerInventory.Equippable through the base-class wrapper.
-            return GetComponent.MakeGenericMethod(type).Invoke(root.gameObject, null) as Component;
-        }
+        // IL2CPP exposes PlayerInventory.Equippable through the base-class wrapper.
+        private static Component? ProductComponent(Component root) =>
+            GameBridge.GetNativeComponent(root.gameObject, "ScheduleOne.Product.Product_Equippable") as Component;
 
         internal static void ConfigurePrefab(ProductDefinition definition, OpioidTier tier)
         {
@@ -75,17 +67,19 @@ namespace Schedule2.Products
             Component? previous = null;
             Component? product = null;
             Transform? model = null;
-            Transform? drink = null;
+            GameObject? drink = null;
+            Component? scannedRig = null;
             Component? lastAvatarProp = null;
             bool reportedError = false;
-            float nextCheck = 0;
-            float inspectAt = float.PositiveInfinity;
-            bool inspected = false;
+            float nextCheck = 0, retryRigAt = 0;
+            var idle = new WaitForSecondsRealtime(.1f);
+            WaitForSecondsRealtime? wait = null;
             while (true)
             {
-                yield return null;
-                if (Time.unscaledTime < nextCheck) continue;
-                nextCheck = Time.unscaledTime + (model == null ? .1f : .033f);
+                yield return wait;
+                float now = Time.unscaledTime;
+                if (now < nextCheck) continue;
+                wait = idle;
                 try
                 {
                     if (inventory == null)
@@ -102,15 +96,24 @@ namespace Schedule2.Products
                         previous = current;
                         model = null;
                         drink = null;
+                        scannedRig = null;
                         product = current == null ? null : ProductComponent(current);
                         if (product == null) continue;
                         var item = GameBridge.GetMember(inventory, "EquippedItem");
                         var id = item == null ? null : GameBridge.GetMember(item, "ID") as string;
                         var visual = GameBridge.GetMember(product, "ModelContainer") as Transform;
-                        var tier = OpioidCatalog.ResolveTier(id) ?? OpioidCatalog.All
-                            .FirstOrDefault(spec => visual != null &&
-                                visual.name.StartsWith(spec.VisualAssetName, StringComparison.Ordinal))?.Tier;
-                        string? labProduct = LabProducts.HeldProduct(id, visual?.name);
+                        string? visualName = visual != null ? visual.name : null;
+                        var tier = OpioidCatalog.ResolveTier(id);
+                        if (tier == null && visualName != null)
+                        {
+                            foreach (var spec in OpioidCatalog.All)
+                            {
+                                if (!visualName.StartsWith(spec.VisualAssetName, StringComparison.Ordinal)) continue;
+                                tier = spec.Tier;
+                                break;
+                            }
+                        }
+                        string? labProduct = LabProducts.HeldProduct(id, visualName);
                         if (tier == null && labProduct == null)
                         {
                             product = null;
@@ -122,10 +125,7 @@ namespace Schedule2.Products
                         {
                             model = visual;
                             PositionHeldProduct(product, model, BottlePosition);
-                            if (!inspected) inspectAt = Time.unscaledTime + .35f;
                         }
-                        Logger.Msg($"Equipped {id ?? tier.ToString()}, model '{visual?.name}', " +
-                            $"root {product.transform.localPosition}, rotation {product.transform.localEulerAngles}.");
                         string verb = tier switch
                         {
                             OpioidTier.Codeine => "Drink",
@@ -137,51 +137,31 @@ namespace Schedule2.Products
                     }
 
                     if (product == null || current == null) continue;
-                    if (model != null && Time.unscaledTime >= inspectAt)
-                    {
-                        inspected = true;
-                        inspectAt = float.PositiveInfinity;
-                        InspectRig(inventory, product);
-                    }
                     if (lastAvatarProp == null) HideLocalAvatarProp(ref lastAvatarProp);
                     if (model == null) continue;
+
+                    // Only the bottle needs frame-aligned checks for the native gesture.
+                    wait = null;
+                    nextCheck = now + .033f;
+                    bool consuming = GameBridge.GetMember(product, "consumingInProgress") as bool?
+                        ?? !model.gameObject.activeSelf;
+                    // Some rigs have no replacement prop. Retry those slowly while idle,
+                    // but inspect a new rig or an actual drink immediately.
                     if (drink == null && GameBridge.GetMember(product, "consumeAnimation") is Component animation &&
-                        animation != null)
+                        animation != null && (animation != scannedRig || consuming || now >= retryRigAt))
                     {
+                        scannedRig = animation;
+                        retryRigAt = now + .5f;
                         drink = GameBridge.Hierarchy(animation.transform)
-                            .FirstOrDefault(node => node.name == OpioidConsumption.DrinkPropName);
-                        if (drink != null)
-                            Logger.Msg($"Drinking rig '{animation.name}', prop at {drink.position}, held at {model.position}.");
+                            .FirstOrDefault(node => node.name == OpioidConsumption.DrinkPropName)?.gameObject;
                     }
-                    if (drink != null)
-                    {
-                        bool consuming = GameBridge.GetMember(product, "consumingInProgress") as bool?
-                            ?? !model.gameObject.activeSelf;
-                        if (drink.gameObject.activeSelf != consuming) drink.gameObject.SetActive(consuming);
-                    }
+                    if (drink != null && drink.activeSelf != consuming) drink.SetActive(consuming);
                 }
                 catch (Exception exception)
                 {
                     if (!reportedError) Logger.Warning($"Equipped product: {exception.GetBaseException()}");
                     reportedError = true;
                 }
-            }
-        }
-
-        private static void InspectRig(Component inventory, Component product)
-        {
-            var root = GameBridge.GetMember(inventory, "EquipContainer") as Transform ?? product.transform;
-            var states = product.GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public |
-                BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
-                .Where(property => property.PropertyType == typeof(bool)).Select(property => property.Name);
-            Logger.Msg($"Codeine equipment states: {string.Join(", ", states)}.");
-            foreach (Renderer mesh in GameBridge.ComponentsInHierarchy<Renderer>(root))
-            {
-                var part = mesh.transform;
-                if (part.name != OpioidConsumption.DrinkPropName && !mesh.gameObject.activeInHierarchy) continue;
-                Logger.Msg($"Equip mesh '{part.parent?.name}/{part.name}', enabled={mesh.enabled}, " +
-                    $"active={mesh.gameObject.activeInHierarchy}, layer={mesh.gameObject.layer}, " +
-                    $"position={root.InverseTransformPoint(part.position)}, scale={part.lossyScale}.");
             }
         }
 
@@ -209,7 +189,6 @@ namespace Schedule2.Products
             previous = prop;
             foreach (Renderer renderer in GameBridge.ComponentsInHierarchy<Renderer>(prop.transform))
                 renderer.forceRenderingOff = true;
-            Logger.Msg($"Hid the local avatar's '{prop.name}' at {prop.transform.position}.");
         }
 
         private static void SetConsumeHint(Component equip, string verb)
@@ -231,7 +210,6 @@ namespace Schedule2.Products
             _promptId = id;
             string label = $"(Hold) {verb}";
             UpdatePrompt(manager, id, label);
-            Logger.Msg($"Set native prompt '{id}' to '{label}'.");
         }
 
         private static void RestoreConsumeHint()

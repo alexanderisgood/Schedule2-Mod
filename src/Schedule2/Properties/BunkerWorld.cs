@@ -28,7 +28,11 @@ namespace Schedule2.Properties
         private readonly BunkerSigns _signs = new();
         private readonly ClinicLandscaping _entranceLandscaping = new();
         private readonly Dictionary<int, Component> _furniture = new();
+        private readonly Queue<int> _furnitureChecks = new();
+        private readonly List<object> _boxedIndices = new();
+        private readonly object[] _itemIndex = new object[1];
         private readonly GameObject[] _lighting = new GameObject[3];
+        private int _litFloors;
         private GameObject? _stairLights;
         private MapPOI? _marker;
         private MapPOI? _garageMarker;
@@ -41,6 +45,8 @@ namespace Schedule2.Properties
         private float _previousFarClip;
         private bool _limitedViewDistance;
         private float _nextFurnitureScan;
+        private int _furnitureCursor;
+        private bool _furnitureWarning;
 #if GARAGE_PLAYTEST
         internal static bool CompareUnrestrictedRendering;
 #endif
@@ -137,37 +143,56 @@ namespace Schedule2.Properties
 
         internal void Refresh(PropertyWrapper? property)
         {
-            if (property == null) return;
-            if (Player.Local is not { } player) return;
-            _lift?.Refresh(property.IsOwned, property.Price);
-            _garage?.Refresh(property.IsOwned, player.Position);
-            _signs.Refresh(property.IsOwned);
+            if (property == null || Player.Local is not { } player)
+            {
+                _signs.SetVisible(true);
+                return;
+            }
+            var position = player.Position;
+            bool owned = property.IsOwned;
+            _lift?.Refresh(owned, property.Price, position);
+            _garage?.Refresh(owned, position);
             if (_marker == null || _marker.IsRemoved)
                 _marker = new MapPOIBuilder(MapId).WithLabel(Name).WithPosition(_site.Approach)
                     .WithTextVisibility(MapPOITextVisibility.Always).Build();
-            if (property.IsOwned && GarageSite is { } garageSite && (_garageMarker == null || _garageMarker.IsRemoved))
+            if (owned && GarageSite is { } garageSite && (_garageMarker == null || _garageMarker.IsRemoved))
                 _garageMarker = new MapPOIBuilder(MapId + ":motor_pool").WithLabel("Bunker Motor Pool")
                     .WithPosition(garageSite.Approach).WithTextVisibility(MapPOITextVisibility.Always).Build();
-            Vector3 offset = _site.InteriorOffset(player.Position);
-            bool inside = ContainsUnderground(player.Position);
+            Vector3 offset = _site.InteriorOffset(position);
+            bool inBunker = _site.ContainsInterior(position);
+            bool inGarage = GarageSite?.ContainsUnderground(position, _site) == true;
+            bool inside = inBunker || inGarage || _lift?.BelowSurface(position) == true;
             if (_wasInside && !inside && offset.y < -.25f && Mathf.Abs(offset.x) < 14f && Mathf.Abs(offset.z) < 12.5f)
                 RecoverPlayer(_site.UpperLanding, _site.Facing);
-            bool inRooms = _site.ContainsInterior(player.Position) ||
-                GarageSite is { } garage && garage.ContainsUnderground(player.Position, _site) &&
-                player.Position.y < garage.Floor.y + BunkerGarageSite.WallHeight;
+            bool inRooms = inBunker || inGarage && GarageSite is { } garage &&
+                position.y < garage.Floor.y + BunkerGarageSite.WallHeight;
+            var camera = Camera.main;
+            RefreshSigns(owned, position, inside, inGarage, camera);
 #if GARAGE_PLAYTEST
             inRooms &= !CompareUnrestrictedRendering;
 #endif
-            UpdateCamera(inside ? Camera.main : null, inRooms);
+            UpdateCamera(inside ? camera : null, inRooms);
             if (inside)
             {
                 if (property.IsContentCulled) property.IsContentCulled = false;
-                if (!_wasInside || Time.unscaledTime >= _nextFurnitureScan)
+                if (!_wasInside || _furnitureCursor != 0 || Time.unscaledTime >= _nextFurnitureScan)
                 {
-                    _nextFurnitureScan = Time.unscaledTime + 1.5f;
-                    FindFurniture(property);
+                    try
+                    {
+                        FindFurniture(property, entering: !_wasInside);
+                        if (_furnitureCursor == 0) _furnitureWarning = false;
+                    }
+                    catch (System.Exception error)
+                    {
+                        _furnitureCursor = 0;
+                        _nextFurnitureScan = Time.unscaledTime + 3;
+                        if (!_furnitureWarning)
+                            Logger.Warning($"Refreshing bunker furniture: {error.GetBaseException().Message}");
+                        _furnitureWarning = true;
+                    }
                 }
             }
+            if (inside != _wasInside) _stairLights?.SetActive(inside);
             _wasInside = inside;
             int level = Mathf.Clamp(Mathf.FloorToInt((offset.y + .05f) / BunkerSite.FloorRise), 0, 2);
             // Keep the visible landing lit before the player steps onto the first tread
@@ -177,10 +202,36 @@ namespace Schedule2.Properties
             // should not extinguish both landings in the middle of the turn.
             bool upperFlight = nearLanding && level >= 1 && offset.x is > -5.18f and < .83f;
             bool lowerFlight = nearLanding && level <= 1 && offset.x is > -.83f and < 5.18f;
+            int floors = inside ? 1 << level : 0;
+            if (upperFlight) floors |= 0b110;
+            if (lowerFlight) floors |= 0b011;
+            if (floors == _litFloors) return;
             for (int index = 0; index < _lighting.Length; index++)
-                _lighting[index].SetActive(inside && (index == level || (upperFlight && index >= 1) ||
-                    (lowerFlight && index <= 1)));
-            _stairLights?.SetActive(inside);
+                if (((floors ^ _litFloors) & (1 << index)) != 0)
+                    _lighting[index].SetActive((floors & (1 << index)) != 0);
+            _litFloors = floors;
+        }
+
+        private void RefreshSigns(bool owned, Vector3 player, bool inside, bool inGarage, Camera? camera)
+        {
+            // Give either viewpoint plenty of approach distance at both shafts.
+            // Different entry/exit radii prevent toggles along the boundary.
+            float radius = _signs.Visible ? 40f : 32f;
+            bool NearEntrance(Vector3 p) => (p - _site.Position).sqrMagnitude <= radius * radius ||
+                GarageSite is { } site && (p - site.Surface).sqrMagnitude <= radius * radius;
+            var view = camera == null ? player : camera.transform.position;
+            bool visible = inside || camera == null || NearEntrance(player) || NearEntrance(view) ||
+                ContainsUnderground(view);
+#if GARAGE_PLAYTEST
+            visible |= CompareUnrestrictedRendering;
+#endif
+            _signs.SetVisible(visible);
+            // A sphere around the garage also covers the street above it. Don't
+            // request dispatch snapshots for signs separated by solid terrain.
+            bool nearBays = visible && GarageSite is { } garage &&
+                ((inGarage && (player - garage.Floor).sqrMagnitude <= 23f * 23f) ||
+                 ((view - garage.Floor).sqrMagnitude <= 23f * 23f && garage.ContainsUnderground(view, _site)));
+            _signs.Refresh(owned, nearBays);
         }
 
         internal void Clear()
@@ -197,7 +248,7 @@ namespace Schedule2.Properties
 
         internal void TickLift()
         {
-            _lift?.Tick(Time.deltaTime);
+            _lift?.Tick();
             _garage?.Tick();
             _signs.TickEditor();
         }
@@ -324,25 +375,37 @@ namespace Schedule2.Properties
             _limitedViewDistance = enclosed;
         }
 
-        private void FindFurniture(PropertyWrapper property)
+        private void FindFurniture(PropertyWrapper property, bool entering)
         {
+            // Show everything immediately on entry. Then split a sweep across
+            // six 250 ms refreshes, including same-count replacements.
+            if (entering) _furnitureCursor = 0;
+            if (_furnitureCursor == 0) _nextFurnitureScan = Time.unscaledTime + (entering ? .25f : 1.5f);
             object? native = GameBridge.GetMember(property, "InnerProperty");
             object? items = native == null ? null : GameBridge.GetMember(native, "BuildableItems");
-            if (items == null || GameBridge.GetMember(items, "Count") is not int count) return;
-            var indexer = items.GetType().GetProperty("Item", new[] { typeof(int) });
-            var indexArgs = new object[1];
-            for (int index = 0; index < count; index++)
+            if (items == null || GameBridge.GetMember(items, "Count") is not int count)
             {
-                indexArgs[0] = index;
-                if (indexer?.GetValue(items, indexArgs) is not Component item || item == null ||
-                    !_site.ContainsInterior(item.transform.position)) continue;
+                _furnitureCursor = 0;
+                _nextFurnitureScan = Time.unscaledTime + 1.5f;
+                return;
+            }
+            var indexer = items.GetType().GetProperty("Item", new[] { typeof(int) });
+            int batch = Mathf.Max(16, (count + 5) / 6);
+            int end = entering ? count : Mathf.Min(count, _furnitureCursor + batch);
+            for (int index = _furnitureCursor; index < end; index++)
+            {
+                if (index == _boxedIndices.Count) _boxedIndices.Add(index);
+                _itemIndex[0] = _boxedIndices[index];
+                if (indexer?.GetValue(items, _itemIndex) is not Component item || item == null) continue;
                 int id = item.GetInstanceID();
-                if (_furniture.ContainsKey(id)) continue;
+                bool tracked = _furniture.TryGetValue(id, out var previous);
+                if (tracked && (ReferenceEquals(previous, item) || previous == item) ||
+                    !_site.ContainsInterior(item.transform.position)) continue;
                 _setFurnitureCulled?.Invoke(item, _showFurniture);
                 var meshes = CullTargets<MeshRenderer>(item, "MeshesToCull").ToArray();
-                var visualRoots = CullTargets<GameObject>(item, "GameObjectsToCull").ToArray();
                 if (meshes.Length == 0)
-                    meshes = visualRoots.SelectMany(root => GameBridge.ComponentsInHierarchy<MeshRenderer>(root.transform))
+                    meshes = CullTargets<GameObject>(item, "GameObjectsToCull")
+                        .SelectMany(root => GameBridge.ComponentsInHierarchy<MeshRenderer>(root.transform))
                         .Where(IsVisible).ToArray();
                 if (meshes.Length == 0)
                     meshes = GameBridge.ComponentsInHierarchy<MeshRenderer>(item.transform).Where(IsVisible).ToArray();
@@ -354,10 +417,19 @@ namespace Schedule2.Properties
                         ?.Invoke(observer, _showFurniture);
                 foreach (var mesh in meshes)
                     if (mesh != null) mesh.allowOcclusionWhenDynamic = false;
-                _furniture.Add(id, item);
+                _furniture[id] = item;
+                if (!tracked) _furnitureChecks.Enqueue(id);
             }
-            foreach (int id in _furniture.Where(pair => pair.Value == null).Select(pair => pair.Key).ToArray())
-                _furniture.Remove(id);
+            _furnitureCursor = end >= count ? 0 : end;
+            // Unity's destroyed-object check also crosses into native code.
+            // Rotate through the tracked IDs instead of a second full sweep.
+            int checks = Mathf.Min(_furnitureChecks.Count, batch);
+            for (int i = 0; i < checks; i++)
+            {
+                int id = _furnitureChecks.Dequeue();
+                if (_furniture[id] == null) _furniture.Remove(id);
+                else _furnitureChecks.Enqueue(id);
+            }
         }
 
         private static bool IsVisible(MeshRenderer mesh) => mesh.enabled && mesh.gameObject.activeInHierarchy;

@@ -33,7 +33,10 @@ namespace Schedule2.Properties
         private static readonly Color Labs = new Color32(244, 185, 72, 255);
         private static readonly Color Utilities = new Color32(228, 105, 77, 255);
         private readonly List<Sign> _signs = new();
+        private readonly List<Canvas> _faces = new();
         private Dictionary<string, string>? _displayed;
+        private DispatchBoard.Bay[]? _displayedBays;
+        internal bool Visible { get; private set; } = true;
         private GameObject? _window;
         private InputField? _input;
         private Sign? _editing;
@@ -108,7 +111,7 @@ namespace Schedule2.Properties
                 bool turn = id == "b2-return";
                 if (BunkerGarage.Lettering(parent, id + " landing", position, facing * Quaternion.Euler(0, 180, 0),
                         size, turn ? "B3" : $"LEVEL B{floor}") is not { } landing) return;
-                StyleFace(landing, turn ? "b2-stairs" : $"b{floor}-level", size);
+                RegisterFace(landing, turn ? "b2-stairs" : $"b{floor}-level", size);
                 if (!turn) return;
 
                 // Keep a full-size arrow on the same line even when the game's
@@ -132,7 +135,7 @@ namespace Schedule2.Properties
         {
             var target = BunkerGarage.Child(parent, "Bunker sign " + id, position, facing);
             if (BunkerGarage.Sign(target, id, Vector3.zero, Quaternion.identity, size, caption, plate) is not { } label) return;
-            StyleFace(label, id, size);
+            RegisterFace(label, id, size);
             var hit = target.gameObject.AddComponent<BoxCollider>();
             hit.size = new Vector3(size.x, size.y, .07f);
             hit.center = Vector3.back * .025f;
@@ -140,6 +143,23 @@ namespace Schedule2.Properties
 
             var sign = new Sign(id, caption, target, label, size);
             _signs.Add(sign);
+        }
+
+        private void RegisterFace(Text label, string id, Vector2 size)
+        {
+            StyleFace(label, id, size);
+            var face = label.rectTransform.parent.GetComponent<Canvas>();
+            if (face != null && face.enabled) _faces.Add(face);
+        }
+
+        // Only lettering created for underground signs. Leave lift displays,
+        // editor UI, physical plates, triggers and native interactions alone.
+        internal void SetVisible(bool visible)
+        {
+            if (Visible == visible) return;
+            foreach (var face in _faces)
+                if (face != null) face.enabled = visible;
+            Visible = visible;
         }
 
         // Match the enamel on the destination floor, even after the player renames a sign.
@@ -164,12 +184,13 @@ namespace Schedule2.Properties
             ClinicUI.Stretch(label.rectTransform, new Vector2(.073f, .025f), new Vector2(.973f, .975f));
         }
 
-        internal void Refresh(bool owned)
+        internal void Refresh(bool owned, bool nearBays)
         {
             bool editable = owned && GameBridge.IsHost;
             if (_owned != editable)
             {
                 _owned = editable;
+                _displayedBays = Array.Empty<DispatchBoard.Bay>();
                 foreach (var sign in _signs)
                 {
                     sign.Prompt?.Dispose();
@@ -182,21 +203,25 @@ namespace Schedule2.Properties
             if (!ReferenceEquals(_displayed, saved))
             {
                 _displayed = saved;
+                _displayedBays = Array.Empty<DispatchBoard.Bay>();
                 foreach (var sign in _signs) sign.Label.text = Lettering(Caption(sign));
             }
-            if (Time.unscaledTime < _nextBays) return;
+            if (!owned || !nearBays || Time.unscaledTime < _nextBays) return;
             _nextBays = Time.unscaledTime + .65f;
-            if (!owned || Player.Local is not { } player || BunkerProperty.Garage is not { } garage ||
-                (player.Position - garage.Site.Floor).sqrMagnitude > 23f * 23f) return;
             try
             {
-                var board = DispatchFeed.View();
+                var bays = DispatchFeed.View(baysOnly: true)?.Bays;
+                if (ReferenceEquals(_displayedBays, bays)) return;
                 foreach (var sign in _signs)
                 {
                     if (sign.Bay == 0) continue;
-                    var bay = board == null ? null : Array.Find(board.Bays, entry => entry.Number == sign.Bay);
-                    sign.ShowBay(bay);
+                    DispatchBoard.Bay? bay = null;
+                    if (bays != null)
+                        foreach (var entry in bays)
+                            if (entry.Number == sign.Bay) { bay = entry; break; }
+                    sign.ShowBay(bay, editable);
                 }
+                _displayedBays = bays;
             }
             catch (Exception error) { ClinicUI.ReportFailure("Updating the motor pool signs", error); }
         }
@@ -375,6 +400,8 @@ namespace Schedule2.Properties
             Close();
             foreach (var sign in _signs) sign.Prompt?.Dispose();
             _signs.Clear();
+            _faces.Clear();
+            _displayedBays = null;
         }
 
         private sealed class Sign
@@ -401,14 +428,17 @@ namespace Schedule2.Properties
 
             internal readonly int Bay;
             private readonly Text? _status;
+            private BayState? _shownState;
 
-            internal void ShowBay(DispatchBoard.Bay? bay)
+            internal void ShowBay(DispatchBoard.Bay? bay, bool editable)
             {
                 if (_status == null) return;
+                if (!editable && bay != null) Label.text = Lettering(bay.Name.Length == 0 ? Default : bay.Name);
+                if (_shownState == bay?.State) return;
+                _shownState = bay?.State;
                 var strip = _status.transform.parent.gameObject;
                 if (strip.activeSelf != (bay != null)) strip.SetActive(bay != null);
                 if (bay == null) return;
-                if (!GameBridge.IsHost) Label.text = Lettering(bay.Name.Length == 0 ? Default : bay.Name);
                 _status.text = $"{Bay:00}   /   {bay.Caption().ToUpperInvariant()}";
                 _status.color = bay.State switch
                 {

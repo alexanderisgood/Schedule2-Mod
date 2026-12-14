@@ -110,8 +110,15 @@ namespace Schedule2.Properties
         internal bool BelowSurface(Vector3 worldPosition) =>
             Contains(worldPosition) && _shaft.InverseTransformPoint(worldPosition).y < Deck(0) - .3f;
 
-        internal void Refresh(bool owned, float price)
+        internal void Refresh(bool owned, float price, Vector3 playerPosition)
         {
+            // Motion changes already refresh the panels in Tick and Start. Between
+            // trips only the rider's position or a crew member can change a prompt.
+            if (_attached && owned == _owned && (owned || price == _price) && _crew == null)
+            {
+                if (Available) ShowDeparture(OnDeck(playerPosition));
+                return;
+            }
             if (!_attached)
             {
                 for (int index = 0; index < 2; index++)
@@ -193,7 +200,11 @@ namespace Schedule2.Properties
         private void RefreshDeparture()
         {
             if (!Available) return;
-            bool aboard = Player.Local is { } player && OnDeck(player);
+            ShowDeparture(Player.Local is { } player && OnDeck(player.Position));
+        }
+
+        private void ShowDeparture(bool aboard)
+        {
             string action = !aboard ? "Step fully inside the lift" : _floor == 0 ? "Go to B1" : "Go to the surface";
             if (_controls!.Message != action) Car(_floor == 0 ? "B1" : "SURFACE", action, Ready, aboard);
         }
@@ -217,10 +228,10 @@ namespace Schedule2.Properties
             display.color = color;
         }
 
-        internal void Tick(float deltaTime)
+        internal void Tick()
         {
-            if (!_owned) return;
-            float dt = Mathf.Min(deltaTime, .07f);
+            if (!_owned || (_motion == Motion.Idle && !_doorBlocked && _crew == null)) return;
+            float dt = Mathf.Min(Time.deltaTime, .07f);
             if (dt <= 0f) return;
             Motion previous = _motion;
             bool wasBlocked = _doorBlocked;
@@ -298,7 +309,7 @@ namespace Schedule2.Properties
             {
                 // Let passengers already in the car choose when to depart.
                 if (DoorwayOccupied()) return obstructed;
-                if (Player.Local is not { } player || !OnDeck(player)) Start(departure);
+                if (Player.Local is not { } player || !OnDeck(player.Position)) Start(departure);
                 return waitingForLift;
             }
             if (CrewBlocked()) return obstructed;
@@ -372,7 +383,7 @@ namespace Schedule2.Properties
 
         private void Depart()
         {
-            if (Available && Player.Local is { } player && OnDeck(player)) Start(1 - _floor);
+            if (Available && Player.Local is { } player && OnDeck(player.Position)) Start(1 - _floor);
         }
 
         private void Start(int index)
@@ -411,9 +422,9 @@ namespace Schedule2.Properties
             if (rider != null && rider.enabled && delta < 0f) rider.Move(Vector3.up * delta);
         }
 
-        private bool OnDeck(Player player)
+        private bool OnDeck(Vector3 position)
         {
-            var point = _car.InverseTransformPoint(player.Position);
+            var point = _car.InverseTransformPoint(position);
             return InCabin(point) && !InThreshold(point);
         }
 

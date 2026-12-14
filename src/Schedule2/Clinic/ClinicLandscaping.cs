@@ -28,8 +28,12 @@ namespace Schedule2.Clinic
             foreach (GameObject obj in site.DisplacedLandscaping)
                 Hide(obj);
             if (!site.AdjustLandscaping) return;
-            ClearTrees(site.Position, point => WithinPlot(point, site), "clinic");
             var inverse = Quaternion.Inverse(site.Facing);
+            ClearTrees(site.Position, point =>
+            {
+                Vector3 local = inverse * (point - site.Position);
+                return Mathf.Abs(local.x) < 7.45f && Mathf.Abs(local.y) < 2.2f && local.z > -5.25f && local.z < 5.7f;
+            }, "clinic");
             ClearGroundCover(site.Position, 7.5f, point =>
             {
                 Vector3 local = inverse * (point - site.Position);
@@ -112,7 +116,8 @@ namespace Schedule2.Clinic
                     return;
                 }
             }
-            for (int index = 0; index < node.childCount; index++)
+            int childCount = node.childCount;
+            for (int index = 0; index < childCount; index++)
                 ClearSceneTrees(node.GetChild(index), overlaps, onPaving);
         }
 
@@ -199,12 +204,6 @@ namespace Schedule2.Clinic
             }
             if (removed > 0) terrain.Flush();
             return removed;
-        }
-
-        internal static bool WithinPlot(Vector3 world, ClinicSite site)
-        {
-            Vector3 local = Quaternion.Inverse(site.Facing) * (world - site.Position);
-            return Mathf.Abs(local.x) < 7.45f && Mathf.Abs(local.y) < 2.2f && local.z > -5.25f && local.z < 5.7f;
         }
 
         private void Hide(GameObject obj)

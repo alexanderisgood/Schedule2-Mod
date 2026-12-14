@@ -50,12 +50,12 @@ namespace Schedule2.Products
                 var lever = new PressLever(player.Position, stillValid, onComplete, prompt) { _target = target };
                 _current = lever;
                 lever.Build(productName);
-                lever.Draw();
                 lever.ListenForExit();
                 // The station owns the interact key. Disable the world prompt
                 // while operating it and keep the click away from held products.
                 prompt?.SetState(InteractionPromptState.Disabled);
                 lever.Focus(target);
+                lever.Draw();
                 return true;
             }
             catch (Exception error)
@@ -104,8 +104,10 @@ namespace Schedule2.Products
                     Player.Local is { } player && CanOperate(player) &&
                     (player.Position - lever._origin).sqrMagnitude <= 1.5f * 1.5f && lever._stillValid();
                 if (_current != lever) return;
-                bool held = valid && lever.Held();
-                bool pressed = valid && !lever._wasHeld && (held || Controls.GetButtonDown(ButtonCode.PrimaryClick) ||
+                // The return stroke still accepts cancellation, but cannot be pulled again.
+                bool canPull = valid && lever._stroke.Phase != PressPhase.Returning;
+                bool held = canPull && lever.Held();
+                bool pressed = canPull && !lever._wasHeld && (held || Controls.GetButtonDown(ButtonCode.PrimaryClick) ||
                     !lever._keyboard && Controls.GetButtonDown(ButtonCode.Submit));
                 float drag = held && lever._keyboard && lever._stroke.Phase == PressPhase.Pulling
                     ? lever.Drag() : 0;

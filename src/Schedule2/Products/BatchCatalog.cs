@@ -19,7 +19,23 @@ namespace Schedule2.Products
         private static readonly Dictionary<int, float> LastPoll = new();
         private static readonly Dictionary<int, float> LastRecipe = new();
         private static readonly Queue<string> Requests = new();
+        private static readonly HashSet<string> GuestDiscoveries = new(StringComparer.Ordinal);
+        private static int _discoveryFrame = -1;
         private static float _next;
+
+        // All pages in the guest's receive queue for a frame can share one
+        // snapshot. Host authorization and listing checks remain live.
+        private static bool GuestKnows(string id)
+        {
+            int frame = Time.frameCount;
+            if (frame != _discoveryFrame)
+            {
+                GuestDiscoveries.Clear();
+                foreach (var product in ProductManager.DiscoveredProducts) GuestDiscoveries.Add(product.ID);
+                _discoveryFrame = frame;
+            }
+            return GuestDiscoveries.Contains(id);
+        }
 
         private sealed class Page
         {
@@ -66,23 +82,24 @@ namespace Schedule2.Products
             {
                 if (BatchProducts.RestoreFromHost(page.Id, page.Descriptor) && BatchTransfer.IsBatchId(page.Id) &&
                     !WeedCuts.Labels.Hidden(page.Id) &&
-                    !ProductManager.DiscoveredProducts.Any(p => p.ID == page.Id))
+                    !GuestKnows(page.Id))
                     CoopLink.Send(null, Channel, "+" + page.Id);
                 return;
             }
             if (page.Ids is not { Length: > 0 and <= 48 }) return;
-            var visible = new HashSet<string>(ProductManager.DiscoveredProducts.Select(p => p.ID));
+            // Powder, hidden cuts and missing definitions never need discovery
+            // checks. Avoid materializing the native Products list for those pages.
             foreach (var id in page.Ids)
             {
                 if (string.IsNullOrEmpty(id) || Requests.Count >= 512) break;
                 if (BatchTransfer.IsBatchId(id))
                 {
-                    if (ItemManager.GetDefinition(id) is not CustomProductDefinition ||
-                        MarketSaveData.Compositions?.ContainsKey(id) != true) Requests.Enqueue("?" + id);
-                    else if (!visible.Contains(id) && !WeedCuts.Labels.Hidden(id)) Requests.Enqueue("+" + id);
+                    if (MarketSaveData.Compositions?.ContainsKey(id) != true ||
+                        ItemManager.GetDefinition(id) is not CustomProductDefinition) Requests.Enqueue("?" + id);
+                    else if (!WeedCuts.Labels.Hidden(id) && !GuestKnows(id)) Requests.Enqueue("+" + id);
                 }
                 else if (id.StartsWith(PillBatches.Prefix, StringComparison.Ordinal) &&
-                    (ItemManager.GetDefinition(id) == null || LabSaveData.Unpressed?.ContainsKey(id) != true))
+                    (LabSaveData.Unpressed?.ContainsKey(id) != true || ItemManager.GetDefinition(id) == null))
                     Requests.Enqueue("?" + id);
             }
             Check();
@@ -99,7 +116,7 @@ namespace Schedule2.Products
                     .Concat(MarketSaveData.Compositions?.Keys.Where(WeedCuts.Labels.Hidden) ?? Enumerable.Empty<string>())
                     .Concat(LabSaveData.Unpressed?.Keys.AsEnumerable() ?? Enumerable.Empty<string>()).Distinct().ToArray();
                 for (int i = 0; i < ids.Length; i += 48)
-                    CoopLink.Send(peer, Channel, new Page { Ids = ids.Skip(i).Take(48).ToArray() });
+                    CoopLink.Send(peer, Channel, new Page { Ids = ids.Length <= 48 ? ids : ids[i..Math.Min(i + 48, ids.Length)] });
                 return;
             }
             if (request.Length < 2) return;
@@ -140,6 +157,8 @@ namespace Schedule2.Products
 
         internal static void Reset()
         {
+            _discoveryFrame = -1;
+            GuestDiscoveries.Clear();
             LastPoll.Clear();
             LastRecipe.Clear();
             Requests.Clear();

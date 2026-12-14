@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using HarmonyLib;
 using S1API.GameTime;
 using Schedule2.Clinic;
@@ -20,6 +21,7 @@ namespace Schedule2.Products
         private static readonly Dictionary<string, Trip> Trips = new();
         private static readonly Dictionary<string, string> LastServed = new();
         private static readonly Dictionary<string, float> MixerRetry = new();
+        private static readonly Dictionary<(Type, string), MethodInfo?> WorkerMethods = new();
 
         private static void InstallWorkers()
         {
@@ -31,6 +33,7 @@ namespace Schedule2.Products
                 new HarmonyLib.Harmony("Schedule2.LabWork").Patch(method,
                     prefix: new HarmonyMethod(typeof(LabStations), nameof(AllowNativeJob)));
                 _workersEnabled = true;
+                InstallMixerSelection(type);
             }
             catch (Exception e) { Logger.Warning($"Chemist assignments unavailable: {e.GetBaseException().Message}"); }
         }
@@ -39,7 +42,7 @@ namespace Schedule2.Products
         // isn't actually making a trip. A running batch doesn't need a sitter.
         private static bool AllowNativeJob(object __instance) => Trips.Count == 0 || !GameBridge.IsHost ||
             !Trips.TryGetValue(DispatchNative.ReadString(__instance, "ID"), out var trip) ||
-            trip.Worker == null || trip.Worker != __instance as Component;
+            trip.Worker == null || !MixingStations.SameSlot(trip.Worker, __instance);
 
         private static void ResetWorkers()
         {
@@ -48,6 +51,7 @@ namespace Schedule2.Products
             Benches.Clear();
             LastServed.Clear();
             MixerRetry.Clear();
+            MixerNotes.Clear();
             _nextWorkerTick = 0;
             ClearStrokes();
         }
@@ -72,7 +76,7 @@ namespace Schedule2.Products
         internal static (string Note, bool Issue)? WorkNote(string id)
         {
             Trips.TryGetValue(id, out var trip);
-            if (trip is MixerTrip) return ("Mixing Station · Starting 2C-B mix", false);
+            if (trip is not BenchTrip && MixerNotes.TryGetValue(id, out var status)) return status;
             if (Benches.Count == 0) return null;
             var job = Benches.Values.Where(b => b.Order.Chemist == id)
                 .OrderByDescending(b => b.Issue).ThenByDescending(b => trip is BenchTrip t && t.Job == b)
@@ -85,56 +89,77 @@ namespace Schedule2.Products
 
         private static void TickWorkers(float now)
         {
-            UpdateStrokes();
-            if (!_workersEnabled || now < _nextWorkerTick || !GameBridge.IsHost || !ClinicModule.Ready ||
-                Time.timeScale <= 0 || LabSaveData.Orders is not { } orders || LabSaveData.Batches == null) return;
+            if (Strokes.Count != 0) UpdateStrokes();
+            if (!_workersEnabled || now < _nextWorkerTick || !ClinicModule.Ready || Time.timeScale <= 0 ||
+                LabSaveData.Orders is not { } orders || LabSaveData.Batches == null) return;
             _nextWorkerTick = now + .5f;
+            if (!GameBridge.IsHost) return;
             if (TimeManager.SleepInProgress || TimeManager.IsEndOfDay)
             {
                 foreach (string active in Trips.Keys.ToArray()) EndTrip(active);
+                MixerNotes.Clear();
                 return;
             }
-            var employees = DispatchNative.Employees().ToLookup(e => DispatchNative.ReadString(e, "ID"));
-            var assignments = orders.ToLookup(o => o.Chemist);
-            // A Chemist with only regular clipboard assignments has no LabOrder.
-            // Include active walks so firing, transfers and removal cancel them.
-            var ids = assignments.Select(g => g.Key).Union(Trips.Keys).Union(employees
-                .Where(g => GameBridge.GetMember(g.First(), "EmployeeType")?.ToString() == "Chemist")
-                .Select(g => g.Key)).ToArray();
-            foreach (string id in ids)
+            // Keep missing workers in this tick's snapshot so transfers and
+            // firing still cancel walks. Clipboard-only Chemists have no order.
+            var assignments = orders.Count == 0 ? null : orders.ToLookup(o => o.Chemist);
+            var crew = new Dictionary<string, object?>();
+            if (assignments != null)
+                foreach (var jobs in assignments) crew.Add(jobs.Key, null);
+            foreach (string id in Trips.Keys) crew.TryAdd(id, null);
+            foreach (string id in MixerNotes.Keys) crew.TryAdd(id, null);
+            bool mixersOnly = crew.Count == 0;
+            if (mixersOnly && !MixingStations.Ready) return;
+            foreach (var employee in DispatchNative.Employees())
             {
-                var group = assignments[id];
+                string? id = mixersOnly ? null : DispatchNative.ReadString(employee, "ID");
+                if (id != null && crew.TryGetValue(id, out var found))
+                {
+                    if (found == null) crew[id] = employee;
+                    continue;
+                }
+                if (GameBridge.GetMember(employee, "EmployeeType")?.ToString() == "Chemist")
+                    crew.TryAdd(id ?? DispatchNative.ReadString(employee, "ID"), employee);
+            }
+            foreach (var (id, employee) in crew)
+            {
+                var group = assignments?[id] ?? Array.Empty<LabOrder>();
+                bool hasOrders = assignments?.Contains(id) == true;
                 try
                 {
-                    var employee = employees[id].FirstOrDefault();
                     if (employee != null && GameBridge.GetMember(employee, "Fired") is true)
                     {
                         EndTrip(id);
+                        MixerNotes.Remove(id);
                         foreach (var job in group) { orders.Remove(job); Forget(job); }
                         continue;
                     }
                     var worker = employee == null ? null : AsChemist(employee);
                     if (worker != null && !worker.gameObject.activeInHierarchy) worker = null;
                     var mixers = worker == null ? Array.Empty<Component>() : AssignedMixers(worker).ToArray();
-                    if (mixers.Length == 0 && !assignments.Contains(id)) { EndTrip(id); continue; }
-                    var tasks = group.Select(o => Benches.TryGetValue(o.Id, out var b) ? b :
-                        Benches[o.Id] = new Bench(o)).ToList();
+                    if (mixers.Length == 0) MixerNotes.Remove(id);
+                    if (mixers.Length == 0 && !hasOrders) { EndTrip(id); continue; }
+                    var tasks = hasOrders ? group.Select(o => Benches.TryGetValue(o.Id, out var b) ? b :
+                        Benches[o.Id] = new Bench(o)).ToArray() : Array.Empty<Bench>();
                     var wait = worker == null ? ("Waiting for Chemist", false) : WaitReason(worker);
                     if (worker == null || wait.Item1 != null)
                     {
                         EndTrip(id);
+                        if (mixers.Length != 0) ReportMixer(id, wait.Item1 ?? "Waiting for Chemist", wait.Item2);
                         foreach (var bench in tasks) bench.Report(wait.Item1 ?? "Waiting for Chemist", wait.Item2);
                         continue;
                     }
                     // Mixers are already counted in used. Only extra lab orders
                     // need a free slot.
-                    var (used, limit) = tasks.Count > 0 ? NativeSlots(worker) : (0, 0);
-                    int slots = Math.Clamp(limit - used, 0, tasks.Count);
-                    foreach (var excess in tasks.Skip(slots)) excess.Report("Free a station slot on the clipboard.", true);
+                    var (used, limit) = hasOrders ? NativeSlots(worker) : (0, 0);
+                    int slots = Math.Clamp(limit - used, 0, tasks.Length);
+                    for (int i = slots; i < tasks.Length; i++)
+                        tasks[i].Report("Free a station slot on the clipboard.", true);
                     if (Trips.TryGetValue(id, out var trip))
                     {
-                        if (trip.Worker != worker || trip is BenchTrip lab && !tasks.Take(slots).Contains(lab.Job) ||
-                            trip is MixerTrip mix && !mixers.Any(m => m == mix.Machine) || trip.Advance())
+                        if (!MixingStations.SameSlot(trip.Worker, worker) ||
+                            trip is BenchTrip lab && Array.IndexOf(tasks, lab.Job, 0, slots) < 0 ||
+                            trip is MixerTrip mix && !mixers.Any(m => MixingStations.SameSlot(m, mix.Machine)) || trip.Advance())
                             EndTrip(id);
                         continue;
                     }
@@ -145,25 +170,45 @@ namespace Schedule2.Products
                         for (int i = 0; i < count; i++)
                             if ((i < slots ? tasks[i].Order.Id : DispatchNative.ReadString(mixers[i - slots], "GUID")) == last)
                                 start = i + 1;
+                    string? blocked = null;
                     for (int i = 0; i < count; i++)
                     {
                         int index = (start + i) % count;
                         Trip? next = index < slots ? BenchTrip.TryCreate(worker, tasks[index]) :
-                            MixerTrip.TryCreate(worker, mixers[index - slots]);
+                            MixerTrip.TryCreate(worker, mixers[index - slots], id, ref blocked);
                         if (next == null) continue;
-                        Trips[id] = next;
-                        if (next.Advance()) EndTrip(id);
+                        blocked = null;
+                        StartTrip(id, next);
                         break;
                     }
+                    if (blocked != null) ReportMixer(id, blocked, true);
                 }
                 catch (Exception e)
                 {
                     EndTrip(id);
+                    if (!hasOrders || MixerNotes.ContainsKey(id))
+                        ReportMixer(id, "Check the station and assignment.", true);
                     foreach (var o in group)
                         if (Benches.TryGetValue(o.Id, out var job)) job.Report("Check station and shelf access.", true);
                     ClinicUI.ReportFailure("Running Chemist assignment", e);
                 }
             }
+        }
+
+        private static void StartTrip(string id, Trip trip)
+        {
+            Trips[id] = trip;
+            if (trip.Advance()) EndTrip(id);
+        }
+
+        // These methods can be protected on a base type. Cache the binding,
+        // but always query the current employee before a handoff or walk.
+        private static object? CallWorker(Component worker, string name)
+        {
+            var type = worker.GetType();
+            if (!WorkerMethods.TryGetValue((type, name), out var method))
+                WorkerMethods[(type, name)] = method = AccessTools.Method(type, name, Type.EmptyTypes);
+            return method?.Invoke(worker, null);
         }
 
         private static (string? Note, bool Issue) WaitReason(Component worker)
@@ -173,12 +218,15 @@ namespace Schedule2.Products
             if (GameBridge.GetMember(worker, "PaidForToday") is not true)
                 return ("Waiting for today's wages.", true);
             if (GameBridge.GetMember(worker, "IsConscious") is false ||
-                GameBridge.GetMember(worker, "IsPanicked") is true || GameBridge.GetMember(worker, "IsInVehicle") is true ||
-                GameBridge.GetMember(worker, "DialogueHandler") is { } dialogue &&
-                GameBridge.GetMember(dialogue, "IsDialogueInProgress") is true ||
-                AccessTools.Method(worker.GetType(), "CanWork", Type.EmptyTypes)?.Invoke(worker, null) is not true ||
-                AccessTools.Method(worker.GetType(), "IsAnyWorkInProgress", Type.EmptyTypes)?.Invoke(worker, null) is true)
+                GameBridge.GetMember(worker, "IsPanicked") is true || GameBridge.GetMember(worker, "IsInVehicle") is true)
                 return ("Waiting for the Chemist to be free.", false);
+            if (GameBridge.GetMember(worker, "DialogueHandler") is { } dialogue &&
+                GameBridge.GetMember(dialogue, "IsDialogueInProgress") is true)
+                return ("Waiting for conversation to end.", false);
+            if (CallWorker(worker, "CanWork") is not true)
+                return ("Waiting for work hours or availability.", false);
+            if (CallWorker(worker, "IsAnyWorkInProgress") is true)
+                return ("Finishing another job.", false);
             return (null, false);
         }
 
@@ -191,11 +239,16 @@ namespace Schedule2.Products
             internal LabStep Step;
             internal LabBatch? Batch;
             private float _retry, _rescan;
+            private string? _lastInfo;
             internal Bench(LabOrder order) { Order = order; }
 
             internal LabStep Report(string info, bool issue = false)
             {
-                Status = (Order.Equipment == PillPress ? "Pill Press" : "Blotter Station") + " · " + info;
+                if (info != _lastInfo)
+                {
+                    Status = (Order.Equipment == PillPress ? "Pill Press" : "Blotter Station") + " · " + info;
+                    _lastInfo = info;
+                }
                 Issue = issue;
                 return LabStep.Busy;
             }
@@ -217,22 +270,26 @@ namespace Schedule2.Products
                     !Placed(Machine, o.Station, o.Site)) return Report("Station missing. Reassign this job.", true);
                 var batches = LabSaveData.Batches!;
                 batches.TryGetValue(o.Station, out Batch);
-                Step = o.Next(Batch, ClinicModule.Now, Reserved(o.Station) || PressLever.Using(station.Target));
+                int now = ClinicModule.Now;
+                Step = o.Next(Batch, now, Reserved(o.Station) || PressLever.Using(station.Target));
                 if (Step == LabStep.Busy) return Report("In use by a player.");
                 if (Step == LabStep.Manual || Batch == null && FindBatchKey(station, batches) != null)
                     return Report("Collect the existing batch by hand.", true);
                 if (Step == LabStep.Running)
-                    return Report(ClinicMemory.FormatRemaining(Batch!.ReadyAt - ClinicModule.Now) + " left");
-                if ((!Placed(Source, o.Source, o.Site) || !Placed(Output, o.Destination, o.Site)) && Time.time >= _rescan)
+                    return Report(ClinicMemory.FormatRemaining(Batch!.ReadyAt - now) + " left");
+                bool sourceReady = Step != LabStep.Load || Placed(Source, o.Source, o.Site);
+                bool outputReady = Placed(Output, o.Destination, o.Site);
+                if ((!sourceReady || !outputReady) && Time.time >= _rescan)
                 {
                     _rescan = Time.time + 4f;
                     foreach (var (id, rack) in Racks(worker))
                     {
-                        if (id == o.Source) Source = rack;
-                        if (id == o.Destination) Output = rack;
+                        if (id == o.Source) { Source = rack; sourceReady = Placed(rack, id, o.Site); }
+                        if (id == o.Destination) { Output = rack; outputReady = Placed(rack, id, o.Site); }
+                        if (sourceReady && outputReady) break;
                     }
                 }
-                if (!Placed(Output, o.Destination, o.Site) || Step == LabStep.Load && !Placed(Source, o.Source, o.Site))
+                if (!outputReady || Step == LabStep.Load && !sourceReady)
                     return Report("Shelf missing. Reassign this job.", true);
                 if (Step == LabStep.Load && !Input(out _, out _)) return LabStep.Busy;
                 if (Step == LabStep.Store && !CanStore(out _, out _, out _)) return LabStep.Busy;
@@ -279,15 +336,31 @@ namespace Schedule2.Products
 
             protected enum Visit { Walking, Blocked, Ready }
 
+            protected string WalkIssue => _npc.Agent == null ? "Chemist navigation unavailable." :
+                _npc.Agent is not { enabled: true, isOnNavMesh: true } ? "Chemist off the walking path." :
+                "Clear a path to the mixer.";
+
             protected Visit Approach(Component item, float seconds)
             {
                 if (Time.time > _deadline) return Visit.Blocked;
-                AccessTools.Method(Worker.GetType(), "MarkIsWorking", Type.EmptyTypes)?.Invoke(Worker, null);
+                CallWorker(Worker, "MarkIsWorking");
                 var root = item.transform;
-                var access = DispatchNative.Members(item, "accessPoints").OfType<Transform>()
-                    .Where(t => t != null).Select(t => t.position).ToArray();
-                if (!DispatchNative.Courier.WithinReach(_npc.FootPosition, root.position, root) &&
-                    !access.Any(p => DispatchNative.Courier.WithinReach(_npc.FootPosition, p, root, 1.15f)))
+                var feet = _npc.FootPosition;
+                bool close = DispatchNative.Courier.WithinReach(feet, root.position, root);
+                var access = Array.Empty<Vector3>();
+                if (!close)
+                {
+                    access = (GameBridge.GetMember(item, "AccessPoints") is { } points
+                            ? DispatchNative.Items(points) : DispatchNative.Members(item, "accessPoints"))
+                        .OfType<Transform>().Where(t => t != null).Select(t => t.position).ToArray();
+                    foreach (var point in access)
+                    {
+                        if (!DispatchNative.Courier.WithinReach(feet, point, root, 1.15f)) continue;
+                        close = true;
+                        break;
+                    }
+                }
+                if (!close)
                 {
                     _arrived = -1;
                     if (Time.time < _retry) return Visit.Walking;

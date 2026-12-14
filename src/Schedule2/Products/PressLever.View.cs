@@ -17,6 +17,8 @@ namespace Schedule2.Products
         private Text _action = null!;
         private RectTransform _needle = null!;
         private string _pull = "";
+        private string? _hint;
+        private (float Pressure, float Travel, PressPhase Phase, bool InGreen)? _shown;
 
         private void Focus(GameObject station)
         {
@@ -52,6 +54,11 @@ namespace Schedule2.Products
                 .WithInitialCamera(from, rotation).WithFov(PressMachine.FieldOfView)
                 .WithCameraUpdate(frame =>
                 {
+                    if (frame.Elapsed >= .26f)
+                    {
+                        frame.Camera.SetPositionAndRotation(eye, look);
+                        return;
+                    }
                     float ease = Mathf.SmoothStep(0, 1, frame.Elapsed / .26f);
                     frame.Camera.SetPositionAndRotation(Vector3.Lerp(from, eye, ease),
                         Quaternion.Slerp(rotation, look, ease));
@@ -97,6 +104,10 @@ namespace Schedule2.Products
 
         private void Draw()
         {
+            // The pointer stays put during the return, but the ram keeps moving.
+            // Entering Returning can also trigger a strike at unchanged pressure.
+            var state = (_stroke.Pressure, _stroke.Travel, _stroke.Phase, _stroke.InGreen);
+            if (_shown is { } previous && previous == state) return;
             if (_machine != null)
             {
                 try { _machine.Move(_stroke); }
@@ -107,17 +118,20 @@ namespace Schedule2.Products
                     _machine = null;
                 }
             }
-            _needle.anchoredPosition = new Vector2(320 * (_stroke.Pressure - .5f), 0);
-            _action.color = _stroke.InGreen ? Green : Color.white;
-            _action.text = _stroke.Phase switch
+            if (_shown?.Pressure != state.Pressure)
+                _needle.anchoredPosition = new Vector2(320 * (state.Pressure - .5f), 0);
+            if (_shown?.InGreen != state.InGreen) _action.color = state.InGreen ? Green : Color.white;
+            string hint = state.Phase switch
             {
                 PressPhase.AwaitRelease => _keyboard ? "Release left mouse" : "Release Confirm",
                 PressPhase.Ready => _pull,
-                PressPhase.Returning => _stroke.InGreen ? "Perfect!   45 min" : "Pressed   60 min",
-                _ when _stroke.InGreen => "Release now!",
-                _ when _stroke.Pressure > PressStroke.GreenEnd => _keyboard ? "Drag up or release for 60 min" : "Release for 60 min",
+                PressPhase.Returning => state.InGreen ? "Perfect!   45 min" : "Pressed   60 min",
+                _ when state.InGreen => "Release now!",
+                _ when state.Pressure > PressStroke.GreenEnd => _keyboard ? "Drag up or release for 60 min" : "Release for 60 min",
                 _ => "Release in green for 45 min"
             };
+            if (_hint != hint) _action.text = _hint = hint;
+            _shown = state;
         }
 
         private static RectTransform Strip(string name, Transform parent, float x, float y,

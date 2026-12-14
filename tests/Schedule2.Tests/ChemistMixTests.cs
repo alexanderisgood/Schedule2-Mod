@@ -10,6 +10,16 @@ public sealed class ChemistMixTests
     private static readonly string Packet = BatchTransfer.DescriptorId(BatchTransfer.UnpressedPrefix, "2cb-banana");
     private static readonly string Other = BatchTransfer.DescriptorId(BatchTransfer.UnpressedPrefix, "2cb-cuke");
 
+    [Theory]
+    [InlineData(false, false, false, true)]
+    [InlineData(false, true, true, true)]
+    [InlineData(false, true, false, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(true, true, true, false)]
+    public void OnlyTheMachineCanUseItsOwnDepositProtectedOutput(bool locked, bool depositsBlocked,
+        bool machineOwned, bool allowed) =>
+        Assert.Equal(allowed, ChemistMix.OutputAvailable(locked, depositsBlocked, machineOwned));
+
     [Fact]
     public void AFullTwentyPairRunCanStartAtTheClipboardMinimum()
     {

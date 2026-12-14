@@ -18,6 +18,7 @@ namespace Schedule2.Growing
         private static readonly List<int> Finished = new();
         private static readonly Dictionary<string, int> Spraying = new();
         private static readonly Dictionary<string, (float Until, string Text)> Recent = new();
+        private static readonly Dictionary<Enum, bool> ExcludedRoles = new();
         internal static string? Activity(string id)
         {
             if (Spraying.TryGetValue(id, out int percent)) return $"Misting mushroom bed · {percent}% moisture";
@@ -97,10 +98,19 @@ namespace Schedule2.Growing
             GameBridge.GetMember(water, "_growContainer") is { } container
                 ? DispatchNative.Cast(container, _bed) as Component : null;
 
+        private static bool Excluded(Enum role)
+        {
+            // Read the current role each sample but only format each enum value once.
+            if (!ExcludedRoles.TryGetValue(role, out bool excluded))
+                ExcludedRoles[role] = excluded = role.ToString() is "Packager" or "Handler" or "Chemist" or "Cleaner";
+            return excluded;
+        }
+
         internal static void Tick()
         {
-            if (!_ready || Time.time < _next) return;
+            if (!_ready) return;
             float now = Time.time;
+            if (now < _next) return;
             _next = now + MistingProgress.Interval;
             try
             {
@@ -109,8 +119,7 @@ namespace Schedule2.Growing
                 foreach (var spray in Sprays.Values) spray.Active = false;
                 foreach (var employee in DispatchNative.Employees())
                 {
-                    if (GameBridge.GetMember(employee, "EmployeeType") is Enum role &&
-                        role.ToString() is "Packager" or "Handler" or "Chemist" or "Cleaner") continue;
+                    if (GameBridge.GetMember(employee, "EmployeeType") is Enum role && Excluded(role)) continue;
                     if (GameBridge.GetMember(employee, "Behaviour") is not { } control ||
                         GameBridge.GetMember(control, "activeBehaviour") is not { } action ||
                         DispatchNative.Cast(action, _water) is not Component water || water == null ||
@@ -119,12 +128,18 @@ namespace Schedule2.Growing
                     if (bed == null || _atContainer?.Invoke(water, null) is false) continue;
                     int id = water.GetInstanceID();
                     string? staffId = GameBridge.GetMember(employee, "ID") as string;
-                    if (staffId != null &&
-                        GameBridge.GetMember(bed, "NormalizedMoistureAmount") is float moisture &&
-                        moisture is >= 0 and <= 1)
+                    var normalized = GameBridge.GetMember(bed, "NormalizedMoistureAmount") as float?;
+                    if (staffId != null && normalized is float moisture && moisture is >= 0 and <= 1)
                         Spraying[staffId] = Mathf.RoundToInt(moisture * 100);
-                    var reading = Read(bed);
-                    if (!Sprays.TryGetValue(id, out var spray) || spray.Bed != bed)
+                    if (Sprays.TryGetValue(id, out var spray) && spray.Bed == bed && spray.Done)
+                    {
+                        // A completed or cancelled job can stay in PerformingAction.
+                        // Keep its live display without repeatedly inspecting the colony.
+                        spray.Active = true;
+                        continue;
+                    }
+                    var reading = Read(bed, normalized);
+                    if (spray == null || spray.Bed != bed)
                     {
                         Sprays.Remove(id);
                         if (!reading.NeedsMisting) continue;
@@ -191,12 +206,15 @@ namespace Schedule2.Growing
                 Bed != null && Before.StillDryWithoutGain(Read(Bed));
         }
 
-        private static MushroomBedReading Read(Component bed)
+        private static MushroomBedReading Read(Component bed) =>
+            Read(bed, GameBridge.GetMember(bed, "NormalizedMoistureAmount") as float?);
+
+        private static MushroomBedReading Read(Component bed, float? normalized)
         {
             var player = GameBridge.GetMember(bed, "PlayerUserObject");
             if (player != null && (player is not UnityEngine.Object user || user != null)) return default;
-            if (GameBridge.GetMember(bed, "NormalizedMoistureAmount") is not float moisture ||
-                GameBridge.GetMember(bed, "MoistureCapacity") is not float capacity) return default;
+            if (normalized is not float moisture || GameBridge.GetMember(bed, "MoistureCapacity") is not float capacity)
+                return default;
             if (GameBridge.GetMember(bed, "CurrentColony") is Component colony && colony != null)
             {
                 return GameBridge.GetMember(colony, "IsFullyGrown") is false

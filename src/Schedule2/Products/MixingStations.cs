@@ -99,8 +99,7 @@ namespace Schedule2.Products
             GameBridge.GetMember(a, "Pointer") is IntPtr address && address != IntPtr.Zero &&
             GameBridge.GetMember(b, "Pointer") is IntPtr other && other == address;
 
-        private static bool IsSpecial(string id) => id == OpioidCatalog.CuttingAgentId ||
-            ItemManager.GetDefinition(id) is ProductDefinition && BatchProducts.Composition(id) != null;
+        private static bool IsSpecial(string id) => id == OpioidCatalog.CuttingAgentId || BatchProducts.CanMix(id);
 
         // A slot returns the base ItemInstance wrapper even for packaged products.
         private static object ProductItem(object item) =>
@@ -135,8 +134,8 @@ namespace Schedule2.Products
             // A packet isn't a native ProductItemInstance, even with the other slot empty.
             if (source?.StartsWith(PillBatches.Prefix, StringComparison.Ordinal) == true) return true;
             return SlotId(station, "MixerSlot") is { } id && (IsSpecial(id) ||
-                source != null && BatchProducts.Composition(source) is { } composition &&
-                (composition.Primary == LabProducts.Mdma || PillBatches.UnpressedName(composition.Primary) != null));
+                source != null && BatchProducts.Primary(source) is { } primary &&
+                (primary == LabProducts.Mdma || PillBatches.UnpressedName(primary) != null));
         }
 
         private static string PressHint(BatchProducts.Recipe recipe) =>
@@ -409,11 +408,19 @@ namespace Schedule2.Products
                 Find(slot.GetType(), "GetCapacityForItem").Invoke(slot, new[] { sample, (object)true }) is int space && space >= count;
         }
 
-        private static string? StationId(object station) =>
-            Guid.TryParse(GameBridge.GetMember(station, "GUID")?.ToString(), out var id) && id != Guid.Empty ? id.ToString() : null;
+        private static string? StationId(object station)
+        {
+            var value = GameBridge.GetMember(station, "GUID");
+            if (value is Guid guid) return guid != Guid.Empty ? guid.ToString() : null;
+            return Guid.TryParse(value?.ToString(), out var id) && id != Guid.Empty ? id.ToString() : null;
+        }
 
-        private static Job? CurrentJob(object station) => StationId(station) is { } key &&
-            (GameBridge.IsHost ? MarketSaveData.MixerJobs : GuestJobs)?.TryGetValue(key, out var job) == true ? job : null;
+        private static Job? CurrentJob(object station)
+        {
+            var jobs = GameBridge.IsHost ? MarketSaveData.MixerJobs : GuestJobs;
+            return jobs is { Count: > 0 } && StationId(station) is { } key && jobs.TryGetValue(key, out var job)
+                ? job : null;
+        }
 
         private static Plan? ReadPlan(object station)
         {

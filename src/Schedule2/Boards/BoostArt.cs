@@ -17,7 +17,7 @@ namespace Schedule2.Boards
         private readonly Transform? _engine, _jet, _charge;
         private readonly Light? _glow;
         private Vector3 _lastPoint;
-        private float _tilt;
+        private float _tilt = -1f, _shownCharge;
         private bool _burning;
 
         internal BoostArt(Transform anchor, bool ride)
@@ -63,7 +63,6 @@ namespace Schedule2.Boards
                 _glow.shadows = LightShadows.None;
                 _glow.range = 2.4f;
                 _glow.color = new Color(1, .41f, .09f);
-                _glow.transform.localPosition = Vector3.back * .22f;
                 _jet.gameObject.SetActive(false);
 
                 // Leave old points in world space to fade after the flame cuts out.
@@ -176,31 +175,43 @@ namespace Schedule2.Boards
 
         internal void Step(bool boosting, float charge, float lift = 0f)
         {
-            if (_root == null || _engine == null || _jet == null || _charge == null || _glow == null) return;
-            // Slide the pivot past the kick before pointing the bell at the ground.
             float target = Mathf.Clamp01(lift);
-            _tilt = boosting || target >= _tilt ? target : Mathf.MoveTowards(_tilt, target, Time.deltaTime * 5f);
-            _engine.localPosition = Nozzle - Pivot + Vector3.back * (.107f * _tilt);
-            _engine.localRotation = Quaternion.Euler(-90f * _tilt, 0, 0);
-            _charge.localScale = new Vector3(1, 1, Mathf.Clamp(charge, .001f, 1f));
-            var point = _engine.position;
-            if (boosting != _burning || (point - _lastPoint).sqrMagnitude > 36f)
+            float scale = Mathf.Clamp(charge, .001f, 1f);
+            // The deck follows its parent. At rest even the native transform
+            // reads can sleep while Unity fades the last points of the trail.
+            if (!boosting && !_burning && target == _tilt && scale == _shownCharge) return;
+            if (_root == null || _engine == null || _jet == null || _charge == null || _glow == null) return;
+            if (target != _tilt)
+            {
+                // Slide the pivot past the kick before pointing the bell at the ground.
+                _tilt = boosting || target >= _tilt ? target : Mathf.MoveTowards(_tilt, target, Time.deltaTime * 5f);
+                _engine.localPosition = Nozzle - Pivot + Vector3.back * (.107f * _tilt);
+                _engine.localRotation = Quaternion.Euler(-90f * _tilt, 0, 0);
+                _glow.transform.localPosition = Vector3.back * Mathf.Lerp(.22f, .038f, _tilt);
+            }
+            if (scale != _shownCharge)
+            {
+                _charge.localScale = new Vector3(1, 1, scale);
+                _shownCharge = scale;
+            }
+            if (boosting)
+            {
+                var point = _engine.position;
+                if (!_burning || (point - _lastPoint).sqrMagnitude > 36f)
+                    foreach (var line in _trails) line.Clear();
+                _lastPoint = point;
+            }
+            if (boosting != _burning)
             {
                 _jet.gameObject.SetActive(boosting);
-                foreach (var line in _trails)
-                {
-                    if (boosting) line.Clear();
-                    line.emitting = boosting;
-                }
+                foreach (var line in _trails) line.emitting = boosting;
                 _burning = boosting;
             }
-            _lastPoint = point;
             if (!boosting) return;
             float t = Time.time;
             float flicker = Mathf.Sin(t * 63f) * .14f + Mathf.Sin(t * 37f) * .12f;
             _jet.localScale = new Vector3(1 - flicker * .6f, 1 - flicker * .6f, 1 + flicker);
             _jet.localRotation = Quaternion.Euler(Mathf.Sin(t * 33f) * 4f, Mathf.Sin(t * 47f) * 3f, t * 320f);
-            _glow.transform.localPosition = Vector3.back * Mathf.Lerp(.22f, .038f, _tilt);
             _glow.intensity = 1.9f + flicker * 2f;
         }
 

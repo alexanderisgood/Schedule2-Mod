@@ -89,7 +89,7 @@ namespace Schedule2.Properties
                 foreach (var light in _entranceLights) light.enabled = nearEntrance;
             }
         }
-        internal void Tick() => _lift.Tick(Time.deltaTime);
+        internal void Tick() => _lift.Tick();
         internal void Remember(Object resource) => _resources.Add(resource);
 
         public void Dispose()

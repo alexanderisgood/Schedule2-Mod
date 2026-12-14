@@ -92,9 +92,13 @@ namespace Schedule2.Logistics
                 if (FlatDistanceSquared(position, target) > .34f * .34f)
                 {
                     if (!FinishBayTurn(driver, parking: true)) return false;
-                    var aisle = _bayTurn != null ? new List<Vector3>() : AislePath(site, position, target, inShaft);
-                    aisle.Add(target);
-                    if (!FollowGaragePath(driver, aisle, 1.30f, $"Driving to {stop.BayName}.")) return false;
+                    if (_garagePath == null)
+                    {
+                        _garagePath = _bayTurn != null ? new Queue<Vector3>() :
+                            new Queue<Vector3>(AislePath(site, position, target, inShaft));
+                        _garagePath.Enqueue(target);
+                    }
+                    if (!FollowGaragePath(driver, 1.30f, $"Driving to {stop.BayName}.")) return false;
                 }
                 Arrive();
                 garage.Lift.Release(Car);
@@ -140,18 +144,22 @@ namespace Schedule2.Logistics
                     var approach = site.LiftPoint(1, side * 6.70f);
                     if (!_alignedForLift && !inShaft)
                     {
-                        var direction = Vector3.ProjectOnPlane(position - site.Floor, Vector3.up);
-                        var angle = Vector3.Angle(direction, staging - site.Floor);
-                        // A lift-facing bay can be angled away from the B1 passage.
-                        // Going round the aisle first makes a short approach double back.
-                        bool direct = angle <= GarageLayout.DirectApproachAngle;
-                        if (!direct && _garagePath == null) _bayTurn ??= StartBayTurn(site, side);
-                        if (!FinishBayTurn(driver)) return false;
-                        direct |= _bayTurn != null;
-                        var path = direct ? new List<Vector3>() : AislePath(site, position, staging, false);
-                        if (!direct) path.Add(staging);
-                        path.Add(approach);
-                        if (!FollowGaragePath(driver, path, .52f, "Lining up with the lower lift door.")) return false;
+                        if (_garagePath == null)
+                        {
+                            var direction = Vector3.ProjectOnPlane(position - site.Floor, Vector3.up);
+                            var angle = Vector3.Angle(direction, staging - site.Floor);
+                            // A lift-facing bay can be angled away from the B1 passage.
+                            // Going round the aisle first makes a short approach double back.
+                            bool direct = angle <= GarageLayout.DirectApproachAngle;
+                            if (!direct) _bayTurn ??= StartBayTurn(site, side);
+                            if (!FinishBayTurn(driver)) return false;
+                            direct |= _bayTurn != null;
+                            _garagePath = direct ? new Queue<Vector3>() :
+                                new Queue<Vector3>(AislePath(site, position, staging, false));
+                            if (!direct) _garagePath.Enqueue(staging);
+                            _garagePath.Enqueue(approach);
+                        }
+                        if (!FollowGaragePath(driver, .52f, "Lining up with the lower lift door.")) return false;
                         _alignedForLift = true;
                     }
                     BoardAndSend(garage, driver, from: 1);
@@ -275,8 +283,8 @@ namespace Schedule2.Logistics
                         // Already pointed into (or reversing into) the driveway.
                         if (Mathf.Abs(Vector3.Dot(position - site.Surface, right)) < .65f &&
                             Mathf.Abs(alongStreet) < .28f) return true;
-                        return FollowGaragePath(driver, new[] { site.Approach }, .55f,
-                            "Lining up with the driveway.");
+                        _garagePath ??= new Queue<Vector3>(new[] { site.Approach });
+                        return FollowGaragePath(driver, .55f, "Lining up with the driveway.");
                     }
 
                     Vector3 back = -Mathf.Sign(alongStreet) * right;
@@ -448,13 +456,11 @@ namespace Schedule2.Logistics
                 return points;
             }
 
-            private bool FollowGaragePath(DispatchSaveData.DeliveryDriver driver, IEnumerable<Vector3> points,
-                float finalTolerance, string status)
+            private bool FollowGaragePath(DispatchSaveData.DeliveryDriver driver, float finalTolerance, string status)
             {
-                _garagePath ??= new Queue<Vector3>(points);
                 BeginGarageCreep();
                 Vector3 position = Car.transform.position;
-                while (_garagePath.Count > 0)
+                while (_garagePath!.Count > 0)
                 {
                     float tolerance = _garagePath.Count == 1 ? finalTolerance : 1.42f;
                     if (FlatDistanceSquared(position, _garagePath.Peek()) > tolerance * tolerance) break;

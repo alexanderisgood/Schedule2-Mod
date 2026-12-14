@@ -109,12 +109,10 @@ namespace Schedule2.Clinic
             base.OnDestroyed();
         }
 
-        internal static void Refresh()
-        {
-            if (_instance is { } app && app.IsOpen()) app.RefreshStatus();
-        }
+        internal static ClinicPhoneApp? Visible => !Market.MarketMessages.PhoneClosed &&
+            _instance is { } app && app.IsOpen() ? app : null;
 
-        private void RefreshStatus()
+        internal void RefreshStatus()
         {
             if (_address == null || _hours == null || _open == null || _quota == null || _shared == null || _pickup == null ||
                 _trust == null || _heat == null || _mapButton == null || _mapLabel == null) return;

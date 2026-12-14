@@ -14,6 +14,7 @@ namespace Schedule2.Market
         private static readonly Dictionary<int, float> LastReply = new();
         private static GroupTransfer? _pending;
         private static GroupFeed? _guest;
+        private static string? _guestPayload;
         private static float _next, _retry;
 
         internal static GroupFeed? View => !GameBridge.IsHost ? _guest :
@@ -54,14 +55,21 @@ namespace Schedule2.Market
             }
 
             if (_pending == null || CoopLink.Read<GroupTransfer.Part>(body) is not { } block ||
-                _pending.Receive(block) is not { } payload || CoopLink.Read<GroupFeed>(payload) is not { } feed ||
-                feed.Reputation is < 0 or > 100 || feed.MemberCount < 0 || feed.Day < 0 ||
-                feed.GroupName == null || feed.Joined && string.IsNullOrWhiteSpace(feed.GroupName) ||
-                feed.Reviews is not { Length: <= 12 } || feed.Listings == null ||
-                feed.Reviews.Any(r => r?.Text == null || string.IsNullOrEmpty(r.Sender)) ||
-                feed.Listings.Any(i => i?.Name == null || i.Available < 0 || !float.IsFinite(i.Price))) return;
+                _pending.Receive(block) is not { } payload) return;
+            // Still verify each ticket and complete every transfer. Unchanged polls
+            // can reuse the last validated view without rebuilding every row.
+            if (payload != _guestPayload)
+            {
+                if (CoopLink.Read<GroupFeed>(payload) is not { } feed ||
+                    feed.Reputation is < 0 or > 100 || feed.MemberCount < 0 || feed.Day < 0 ||
+                    feed.GroupName == null || feed.Joined && string.IsNullOrWhiteSpace(feed.GroupName) ||
+                    feed.Reviews is not { Length: <= 12 } || feed.Listings == null ||
+                    feed.Reviews.Any(r => r?.Text == null || string.IsNullOrEmpty(r.Sender)) ||
+                    feed.Listings.Any(i => i?.Name == null || i.Available < 0 || !float.IsFinite(i.Price))) return;
+                _guest = feed;
+                _guestPayload = payload;
+            }
             _pending = null;
-            _guest = feed;
             _next = Time.unscaledTime + (MarketMessages.ViewingMessages ? 2f : 12f);
             MarketMessages.Refresh();
         }
@@ -70,6 +78,7 @@ namespace Schedule2.Market
         {
             _pending = null;
             _guest = null;
+            _guestPayload = null;
             _next = _retry = 0;
             LastReply.Clear();
         }

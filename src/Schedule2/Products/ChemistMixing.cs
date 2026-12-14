@@ -12,6 +12,7 @@ namespace Schedule2.Products
 {
     internal static partial class MixingStations
     {
+        internal const string MixerInUse = "Station in use.";
         // Keep CanStartMix false for these inputs. The native task would spend
         // them on a discovered product instead of the unpressed packet.
         internal static bool HasChemistInput(object station) =>
@@ -31,55 +32,75 @@ namespace Schedule2.Products
             GameBridge.GetMember(station, "CurrentMixOperation") != null || GameBridge.GetMember(station, "IsOpen") is true ||
             InUse(station, "NPCUserObject") || InUse(station, "PlayerUserObject") || InUse(station, "CurrentPlayerConfigurer");
 
-        internal static ChemistMix? OfferMix(Component worker, Component station) =>
-            ReadChemistMix(worker, station, out _);
+        internal static ChemistMix? OfferMix(Component worker, Component station, out string reason) =>
+            ReadChemistMix(worker, station, out _, out reason);
 
-        private static ChemistMix? ReadChemistMix(Component worker, Component station, out Plan? plan)
+        private static ChemistMix? ReadChemistMix(Component worker, Component station, out Plan? plan, out string reason)
         {
             plan = null;
+            reason = "Waiting for the loaded station.";
             if (!GameBridge.IsHost || !ClinicModule.Ready || _transferring || !HasChemistInput(station) ||
-                StationId(station) is not { } key || MarketSaveData.MixerJobs == null || MixerOccupied(station) ||
-                GameBridge.GetMember(station, "OutputSlot") is not { } output ||
-                GameBridge.GetMember(output, "IsLocked") is true || GameBridge.GetMember(output, "IsAddLocked") is true)
-                return null;
+                StationId(station) is not { } key || MarketSaveData.MixerJobs == null) return null;
+            reason = MixerInUse;
+            if (MixerOccupied(station)) return null;
+            reason = "Output slot reserved.";
+            if (GameBridge.GetMember(station, "OutputSlot") is not { } output ||
+                !ChemistMix.OutputAvailable(GameBridge.GetMember(output, "IsLocked") is true,
+                    GameBridge.GetMember(output, "IsAddLocked") is true,
+                    GameBridge.GetMember(output, "SlotOwner") is { } owner && SameSlot(owner, station))) return null;
 
+            reason = "Check the station configuration.";
             var config = GameBridge.GetMember(station, "stationConfiguration") ?? GameBridge.GetMember(station, "Configuration");
             if (config == null) return null;
             if (GameBridge.GetGameType("ScheduleOne.Management.MixingStationConfiguration") is { } type)
                 config = DispatchNative.Cast(config, type) ?? config;
-            // The worker's clipboard list is checked on every tick. A station
-            // may lack the reverse link, but must never name a different owner.
+            // A missing reverse link is fine. A different owner is not.
+            reason = "Assigned to another Chemist.";
             if (GameBridge.GetMember(config, "AssignedChemist") is { } field &&
                 GameBridge.GetMember(field, "SelectedNPC") is { } selected && !SameSlot(selected, worker)) return null;
-            // The game spells this field StartThrehold in the station configuration.
+
+            reason = "Check the start threshold.";
             var minimum = GameBridge.GetMember(config, "StartThrehold") ?? GameBridge.GetMember(config, "StartThreshold");
             if (minimum == null || GameBridge.GetMember(minimum, "Value") is not { } value) return null;
             float threshold = Convert.ToSingle(value);
-            // Avoid calculating effects every half second while a handler
-            // is still filling the machine.
             if (GameBridge.GetMember(station, "ProductSlot") is not { } product || Quantity(product) < threshold ||
-                GameBridge.GetMember(station, "MixerSlot") is not { } mixer || Quantity(mixer) < threshold) return null;
+                GameBridge.GetMember(station, "MixerSlot") is not { } mixer || Quantity(mixer) < threshold)
+            {
+                reason = $"Needs {threshold:0.##} in each input.";
+                return null;
+            }
+            reason = "Input slot reserved.";
+            if (InputLocked(product) || InputLocked(mixer) || SameSlot(product, output) || SameSlot(mixer, output))
+                return null;
+            reason = "Check loose 2C-B and the additive.";
             plan = ReadPlan(station);
             if (plan == null || plan.Recipe.UnpressedName == null ||
-                plan.Recipe.Descriptor.Composition.Primary != LabProducts.TwoCb ||
-                InputLocked(plan.ProductSlot) || InputLocked(plan.MixerSlot) ||
-                SameSlot(plan.ProductSlot, output) || SameSlot(plan.MixerSlot, output)) return null;
+                plan.Recipe.Descriptor.Composition.Primary != LabProducts.TwoCb) return null;
+            if (plan.InputUnits < threshold)
+            {
+                reason = $"Batch limit {plan.InputUnits} below threshold {threshold:0.##}.";
+                return null;
+            }
 
             string packet = BatchTransfer.DescriptorId(PillBatches.Prefix,
                 JsonConvert.SerializeObject(plan.Recipe.Descriptor, Formatting.None));
+            if (packet == plan.Source.ID) return null;
+            reason = "Clear the output slot.";
             var offer = ChemistMix.Offer(key, Inputs(plan), threshold, plan.InputUnits, packet, plan.OutputUnits,
                 SlotId(station, "OutputSlot"), Quantity(output));
-            if (offer == null || packet == plan.Source.ID) return null;
-            // Do not register a new batch on a scan. StartJob checks the actual
-            // slot capacity again after creating the definition at the station.
-            return ItemManager.GetDefinition(packet) is { } known && !Fits(output, known, plan.OutputUnits)
-                ? null : offer;
+            // Only StartJob can register a new packet. It also checks real capacity
+            // before spending either stack, including on a first-time recipe.
+            if (offer == null || ItemManager.GetDefinition(packet) is { } known && !Fits(output, known, plan.OutputUnits))
+                return null;
+            reason = "";
+            return offer;
         }
 
-        internal static bool StartChemistMix(Component worker, Component station, ChemistMix expected)
+        internal static string StartChemistMix(Component worker, Component station, ChemistMix expected)
         {
-            var current = ReadChemistMix(worker, station, out var plan);
-            return plan != null && expected.Matches(current) && StartJob(station, expected.Station, plan).Length == 0;
+            var current = ReadChemistMix(worker, station, out var plan, out string reason);
+            if (current == null || plan == null) return reason;
+            return expected.Matches(current) ? StartJob(station, expected.Station, plan) : "Inputs changed. Checking again.";
         }
     }
 }

@@ -22,12 +22,12 @@ namespace Schedule2.Clinic
 
         internal static void Reset() => Quest = null;
 
-        internal static void Refresh()
+        internal static void Refresh(DrVanceNPC? doctor = null)
         {
             if (!GameBridge.IsHost) return;
             if (State.SecondOpinion)
             {
-                var supplier = NPC.Get(DrVanceNPC.Id)?.Supplier;
+                var supplier = (doctor ?? NPC.Get(DrVanceNPC.Id))?.Supplier;
                 if (supplier != null && !supplier.DeliveriesEnabled)
                     supplier.Unlock();
             }
@@ -126,7 +126,7 @@ namespace Schedule2.Clinic
             State.DropId = drop?.GUID;
             State.DropReady = Now + (meetup ? 20 : 60);
             State.NextOrder = Now + ClinicMemory.SupplierInterval;
-            ClinicLocation.Refresh();
+            ClinicLocation.RefreshDrop();
             return meetup ? "Meet Vance at the back window in 20 minutes." : $"Pickup in 1 hour at {DropLabel(drop!)}.";
         }
 
@@ -167,7 +167,7 @@ namespace Schedule2.Clinic
             State.DropId = null;
             State.VanceTrust = Math.Min(100, State.VanceTrust + 4);
             ClinicModule.UpdateProgression();
-            ClinicLocation.Refresh();
+            ClinicLocation.RefreshDrop();
             return $"Collected {amount} × {OrderLabel(tier)}.";
         }
 

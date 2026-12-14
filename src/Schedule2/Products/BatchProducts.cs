@@ -56,14 +56,36 @@ namespace Schedule2.Products
         {
             if (MarketSaveData.Compositions?.TryGetValue(id, out var composition) == true) return composition;
             if (ItemManager.GetDefinition(id) is not ProductDefinition product) return null;
+            var substance = Substance(product, out int cuts);
+            return substance == null ? null : BatchComposition.Single(substance, cuts);
+        }
+
+        // Every inventory slot can ask about the same item. The filter only needs
+        // eligibility, never a new single-substance composition and its dictionary.
+        internal static bool CanMix(string id) => ItemManager.GetDefinition(id) is ProductDefinition product &&
+            (MarketSaveData.Compositions?.TryGetValue(id, out var saved) == true
+                ? saved != null : Substance(product, out _) != null);
+
+        internal static string? Primary(string id)
+        {
+            if (MarketSaveData.Compositions?.TryGetValue(id, out var saved) == true) return saved?.Primary;
+            return ItemManager.GetDefinition(id) is ProductDefinition product ? Substance(product, out _) : null;
+        }
+
+        private static string? Substance(ProductDefinition product, out int cuts)
+        {
+            cuts = 0;
             if (product is CustomProductDefinition custom)
             {
                 if (custom.ProductKind.Id == OpioidCatalog.ProductKindId &&
-                    OpioidCatalog.TryGetProduct(custom.ID, custom.Name, out var opioid, out int cuts))
-                    return BatchComposition.Single(opioid.ProductId, cuts);
-                return LabProducts.SubstanceId(custom) is { } lab ? BatchComposition.Single(lab) : null;
+                    OpioidCatalog.TryGetProduct(custom.ID, custom.Name, out var opioid, out int depth))
+                {
+                    cuts = depth;
+                    return opioid.ProductId;
+                }
+                return LabProducts.SubstanceId(custom);
             }
-            string? substance = product.PrimaryDrugType switch
+            return product.PrimaryDrugType switch
             {
                 DrugType.Marijuana => "weed",
                 DrugType.Methamphetamine => "meth",
@@ -71,7 +93,6 @@ namespace Schedule2.Products
                 DrugType.Shrooms => "shrooms",
                 _ => null
             };
-            return substance == null ? null : BatchComposition.Single(substance);
         }
 
         internal static string Name(string id) => BatchIdentity.Name(id);
@@ -174,6 +195,10 @@ namespace Schedule2.Products
             return ProductEconomy.Bound(composition, price);
         }
 
+        // A preview can run several times for the same pair. Cache only the
+        // overload metadata, and always recalculate against the live inputs.
+        private static readonly Dictionary<(Type Calculator, Type Effect), (MethodInfo Method, Type List)> MixMethods = new();
+
         private static object? NativeMixerProperties(ProductDefinition source, ItemDefinition ingredient, BatchDescriptor? packet)
         {
             if (GameBridge.NativeProduct(source) is not { } product ||
@@ -186,15 +211,26 @@ namespace Schedule2.Products
                 GameBridge.GetGameType("ScheduleOne.Effects.EffectMixCalculator") is not { } calculator)
                 return null;
 
-            var mix = calculator.GetMethods().FirstOrDefault(method => method.IsStatic && method.Name == "MixProperties" &&
-                method.GetParameters().Length == 3 && method.GetParameters()[1].ParameterType.IsInstanceOfType(effect));
-            if (mix == null) return null;
+            var key = (calculator, effect.GetType());
+            if (!MixMethods.TryGetValue(key, out var mix))
+            {
+                foreach (var method in calculator.GetMethods())
+                {
+                    if (!method.IsStatic || method.Name != "MixProperties" ||
+                        method.GetParameters() is not { Length: 3 } args ||
+                        !args[1].ParameterType.IsInstanceOfType(effect)) continue;
+                    mix = (method, args[0].ParameterType);
+                    MixMethods.Add(key, mix);
+                    break;
+                }
+                if (mix.Method == null) return null;
+            }
             if (packet != null)
             {
-                if (PacketProperties(packet, mix.GetParameters()[0].ParameterType) is not { } saved) return null;
+                if (PacketProperties(packet, mix.List) is not { } saved) return null;
                 properties = saved;
             }
-            return mix.Invoke(null, new[] { properties, effect, drugType });
+            return mix.Method.Invoke(null, new[] { properties, effect, drugType });
         }
 
         // Use S1API's save resolver, including custom properties. It returns a

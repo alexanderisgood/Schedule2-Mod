@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using HarmonyLib;
@@ -17,7 +16,7 @@ namespace Schedule2
     // S1API 3.2.5 doesn't expose a public server state or player-inventory wrapper.
     internal static class GameBridge
     {
-        private static readonly ConcurrentDictionary<string, Type> GameTypes = new ConcurrentDictionary<string, Type>();
+        private static readonly ConcurrentDictionary<Type, MethodInfo> ComponentMethods = new();
         private static readonly Lazy<Func<bool>?> ServerState = new Lazy<Func<bool>?>(() =>
         {
             Type? instanceFinder = GetGameType("FishNet.InstanceFinder");
@@ -149,22 +148,26 @@ namespace Schedule2
                 (GetMember(slot, "Quantity") ?? GetMember(remaining, "Quantity")) is int after && after == count - quantity;
         }
 
-        internal static object? GetMember(object target, string name)
-        {
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-            for (Type? type = target.GetType(); type != null; type = type.BaseType)
-            {
-                if (type.GetProperty(name, flags) is { } property) return property.GetValue(target);
-                if (type.GetField(name, flags) is { } field) return field.GetValue(target);
-            }
-            return null;
-        }
+        internal static object? GetMember(object target, string name) =>
+            Schedule2.Core.Performance.NativeMetadata.Read(target, name);
 
         internal static IEnumerable<Transform> Hierarchy(Transform root)
         {
             yield return root;
-            for (int index = 0; index < root.childCount; index++)
-                foreach (var child in Hierarchy(root.GetChild(index))) yield return child;
+            if (root.childCount == 0) yield break;
+            // Depth-first, in sibling order. One stack per walk instead of a
+            // recursive iterator and nested MoveNext calls for every bone.
+            var stack = new Stack<(Transform Parent, int Next)>(12);
+            stack.Push((root, 0));
+            while (stack.Count > 0)
+            {
+                var (parent, index) = stack.Pop();
+                if (index >= parent.childCount) continue;
+                var child = parent.GetChild(index);
+                stack.Push((parent, index + 1));
+                yield return child;
+                if (child.childCount > 0) stack.Push((child, 0));
+            }
         }
 
         // Unity's generated IL2CPP bindings return a different array type from the Mono API.
@@ -206,28 +209,11 @@ namespace Schedule2
         internal static object? GetNativeComponent(GameObject target, string monoName)
         {
             var type = GetGameType(monoName);
-            return type == null ? null : GetComponent.MakeGenericMethod(type).Invoke(target, null);
+            return type == null ? null : ComponentMethods.GetOrAdd(type,
+                static t => GetComponent.MakeGenericMethod(t)).Invoke(target, null);
         }
 
-        internal static Type? GetGameType(string monoName)
-        {
-            if (GameTypes.TryGetValue(monoName, out Type? cached)) return cached;
-            string il2CppName = "Il2Cpp" + monoName;
-            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                try
-                {
-                    Type? type = assembly.GetType(il2CppName, false) ?? assembly.GetType(monoName, false);
-                    if (type != null) return GameTypes.GetOrAdd(monoName, type);
-                }
-                catch (Exception exception) when (exception is TypeLoadException || exception is ReflectionTypeLoadException ||
-                    exception is FileNotFoundException || exception is FileLoadException || exception is BadImageFormatException)
-                {
-                    // A separate mod can have unresolved dependencies. Continue checking loaded assemblies.
-                }
-            }
-            return null;
-        }
+        internal static Type? GetGameType(string monoName) => Core.Performance.NativeMetadata.GameType(monoName);
 
         internal static void OnButtonClick(Button button, Action callback) =>
             button.onClick.AddListener(UnityListener.Value(callback));
@@ -274,15 +260,7 @@ namespace Schedule2
             return true;
         }
 
-        internal static object? NativeSingleton(string name)
-        {
-            for (var type = GetGameType(name); type != null; type = type.BaseType)
-            {
-                var instance = type.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly);
-                if (instance != null)
-                    return instance.GetValue(null);
-            }
-            return null;
-        }
+        internal static object? NativeSingleton(string name) =>
+            Core.Performance.NativeMetadata.Singleton(GetGameType(name));
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using HarmonyLib;
 using MelonLoader;
 using S1API.Economy;
@@ -24,10 +25,16 @@ namespace Schedule2.Market
     {
         private static readonly Log Logger = new Log("Schedule2.Market");
         private static readonly Dictionary<string, NPC> Buyers = new Dictionary<string, NPC>();
+        private static readonly List<KeyValuePair<string, string>> BuyerNames = new();
+        private static readonly Dictionary<string, (string Name, bool Visitor)> Identities = new();
         private static readonly HashSet<string> PromptedReservations = new HashSet<string>();
+        private static readonly Dictionary<Type, MethodInfo?> TotalAmountMethods = new();
+        private static PropertyInfo? _registryProperty;
+        private static FieldInfo? _registryField;
         private static object? _update;
         private static int _lastMinute = -1;
         private static int _npcRegistryCount;
+        private static int _buyerRevision;
         private static bool _nativeContractsReady;
         private static bool _reportedFailure;
         private static bool _reportedReady;
@@ -69,9 +76,13 @@ namespace Schedule2.Market
 
         public void OnPreLoad()
         {
+            if (_update != null) MelonCoroutines.Stop(_update);
+            _update = null;
             PlaytestActions.Reset();
             GroupSync.Reset();
+            DependenceSync.Reset();
             MarketMessages.Reset();
+            ResetBuyers();
             _lastMinute = -1;
             _sleepPending = false;
             _reportedReady = false;
@@ -89,8 +100,7 @@ namespace Schedule2.Market
             PlaytestActions.Reset();
             if (_update != null) MelonCoroutines.Stop(_update);
             _update = null;
-            Buyers.Clear();
-            _npcRegistryCount = 0;
+            ResetBuyers();
             _lastMinute = -1;
             _lastReferralDay = -1;
             MarketMessages.Reset();
@@ -100,11 +110,20 @@ namespace Schedule2.Market
             WeedCuts.Reset();
         }
 
+        private static void ResetBuyers()
+        {
+            _buyerRevision++;
+            Buyers.Clear();
+            BuyerNames.Clear();
+            Identities.Clear();
+            _npcRegistryCount = 0;
+        }
+
         private static HarmonyMethod Patch(string name) => new HarmonyMethod(typeof(CustomerMarket), name);
 
         private static bool NativeSchedule(object __instance, ref bool __result)
         {
-            if (!Ready || Group is not { Joined: true } group ||
+            if (Group is not { Joined: true } group || !Ready ||
                 GameBridge.GetMember(__instance, "NPC") is not { } npc ||
                 GameBridge.GetMember(npc, "ID") is not string id || !group.IsMember(id))
                 return true;
@@ -310,8 +329,14 @@ namespace Schedule2.Market
 
         private static IEnumerator Update()
         {
+            const int perFrame = 32;
+            var roster = new List<NPC>();
+            var staged = new List<(NPC Buyer, string Id, string Name)>();
             while (true)
             {
+                float due = Time.unscaledTime + 1f;
+                MarketState? preparing = null;
+                int day = -1, revision = _buyerRevision;
                 try
                 {
                     if (ClinicModule.Ready && Player.Local != null)
@@ -320,8 +345,48 @@ namespace Schedule2.Market
                         MarketMessages.CheckApp();
                         DealerSync.Check();
                         BatchCatalog.Check();
-                        WeedCuts.CheckStock();
+                        if (GameBridge.IsHost && Group is { Joined: true } group &&
+                            ClinicModule.Now != _lastMinute && !WaitingForSleep())
+                        {
+                            LoadBuiltInBuyers();
+                            roster.AddRange(NPC.All);
+                            day = ClinicModule.Now / 1440;
+                            preparing = group;
+                        }
                     }
+                }
+                catch (Exception error) { ReportUpdate(error); }
+
+                // Each customer and relationship lookup crosses into the game.
+                // Keep the current membership intact until a complete pass is ready.
+                for (int first = 0; preparing != null && first < roster.Count; first += perFrame)
+                {
+                    yield return null;
+                    try
+                    {
+                        if (!Ready || !ReferenceEquals(preparing, Group) || revision != _buyerRevision)
+                        {
+                            preparing = null;
+                            break;
+                        }
+                        int end = Math.Min(first + perFrame, roster.Count);
+                        for (int i = first; i < end; i++)
+                        {
+                            var npc = roster[i];
+                            if (!npc.Customer.IsCustomer) continue;
+                            // Leave a place for contacts unlocked before commit.
+                            staged.Add(npc.Relationship.IsUnlocked ? (npc, npc.ID, npc.FullName) : (npc, "", ""));
+                        }
+                    }
+                    catch (Exception error)
+                    {
+                        preparing = null;
+                        ReportUpdate(error);
+                    }
+                }
+                yield return null;
+                try
+                {
                     if (Ready && !WaitingForSleep())
                     {
                         if (!_reportedReady)
@@ -335,28 +400,51 @@ namespace Schedule2.Market
                             if (!group.Joined)
                             {
                                 RivalMarket.HideInactive();
-                                if (CanJoin && !MarketSaveData.Invited) Invite(group);
+                                if (!MarketSaveData.Invited && CanJoin) Invite(group);
                             }
-                            if (ClinicModule.Now != _lastMinute)
+                            int now = ClinicModule.Now;
+                            if (now != _lastMinute)
                             {
                                 bool firstTick = _lastMinute < 0;
-                                _lastMinute = ClinicModule.Now;
+                                _lastMinute = now;
                                 CustomerSales.FlushReactions();
-                                if (group.Joined) Tick(group, _lastMinute, firstTick);
+                                if (group.Joined)
+                                {
+                                    if (ReferenceEquals(preparing, group) && revision == _buyerRevision &&
+                                        day == now / 1440 && SameRoster(roster))
+                                        ApplyBuyers(group, CurrentBuyers(staged));
+                                    else SyncBuyers(group);
+                                    Tick(group, _lastMinute, firstTick);
+                                }
                             }
                         }
                     }
                 }
-                catch (Exception exception)
-                {
-                    if (!_reportedFailure)
-                    {
-                        _reportedFailure = true;
-                        Logger.Warning($"Customer market update failed: {exception.GetBaseException()}");
-                    }
-                }
-                yield return new WaitForSecondsRealtime(1f);
+                catch (Exception error) { ReportUpdate(error); }
+                roster.Clear();
+                staged.Clear();
+                yield return null;
+                try { if (ClinicModule.Ready && Player.Local != null) WeedCuts.CheckStock(); }
+                catch (Exception error) { ReportUpdate(error); }
+                float left = due - Time.unscaledTime;
+                yield return left > 0 ? new WaitForSecondsRealtime(left) : null;
             }
+        }
+
+        private static bool SameRoster(List<NPC> roster)
+        {
+            LoadBuiltInBuyers();
+            if (roster.Count != NPC.All.Count) return false;
+            for (int i = 0; i < roster.Count; i++)
+                if (!ReferenceEquals(roster[i], NPC.All[i])) return false;
+            return true;
+        }
+
+        private static void ReportUpdate(Exception exception)
+        {
+            if (_reportedFailure) return;
+            _reportedFailure = true;
+            Logger.Warning($"Customer market update failed: {exception.GetBaseException()}");
         }
 
         // Don't add a new invitation, order, or rival encounter between a
@@ -387,7 +475,6 @@ namespace Schedule2.Market
 
         private static void Tick(MarketState group, int now, bool firstTick)
         {
-            SyncBuyers(group);
             group.Advance(now);
             // Earlier builds could save today's post with every selected product omitted.
             bool restoreEmptyPost = firstTick && group.PostDay == now / 1440 && group.Listings.Count == 0;
@@ -395,7 +482,7 @@ namespace Schedule2.Market
             SynchronizeNativeOrders(group, now);
 
             if (Rivals is { } rivals)
-                RivalMarket.Tick(now, group, rivals, Buyers.Values.ToList());
+                RivalMarket.Tick(now, group, rivals, Buyers.Values);
 
             if (ProductManager.IsAcceptingOrders)
             {
@@ -413,32 +500,68 @@ namespace Schedule2.Market
             MarketMessages.Refresh();
         }
 
-        private static void SyncBuyers(MarketState group)
+        private static void SyncBuyers(MarketState group) => ApplyBuyers(group, UnlockedBuyers());
+
+        private static void ApplyBuyers(MarketState group, IEnumerable<(NPC Buyer, string Id, string Name)> rows)
         {
+            _buyerRevision++;
             Buyers.Clear();
-            foreach (var npc in UnlockedBuyers()) Buyers[npc.ID] = npc;
-            group.SyncMembers(Buyers.Select(entry => new KeyValuePair<string, string>(entry.Key, entry.Value.FullName)));
+            BuyerNames.Clear();
+            foreach (var (npc, id, name) in rows)
+            {
+                Buyers[id] = npc;
+                BuyerNames.Add(new KeyValuePair<string, string>(id, name));
+            }
+            group.SyncMembers(BuyerNames);
         }
 
         // Opening the phone must not require joining the group chat or changing its members.
-        internal static IEnumerable<NPC> UnlockedBuyers()
+        internal static IEnumerable<(NPC Buyer, string Id, string Name)> UnlockedBuyers()
         {
             LoadBuiltInBuyers();
             foreach (var npc in NPC.All)
+                if (npc.Relationship.IsUnlocked && npc.Customer.IsCustomer &&
+                    ReadBuyer(npc, npc.ID, npc.FullName) is { } row) yield return row;
+        }
+
+        private static IEnumerable<(NPC Buyer, string Id, string Name)> CurrentBuyers(
+            List<(NPC Buyer, string Id, string Name)> staged)
+        {
+            // Check unlocks and visitor presence at publication, not at the
+            // start of the scan. Read the identity of a newly unlocked buyer.
+            foreach (var (npc, id, name) in staged)
             {
-                if (!npc.Relationship.IsUnlocked || !npc.Customer.IsCustomer || string.IsNullOrEmpty(npc.ID)) continue;
-                if (HippieVisitors.Includes(npc.ID, npc.FullName) &&
-                    (npc.Transform == null || !npc.Transform.gameObject.activeInHierarchy)) continue;
-                yield return npc;
+                if (!npc.Relationship.IsUnlocked) continue;
+                var current = string.IsNullOrEmpty(id) ? ReadBuyer(npc, npc.ID, npc.FullName) : ReadBuyer(npc, id, name);
+                if (current.HasValue) yield return current.Value;
             }
+        }
+
+        private static (NPC Buyer, string Id, string Name)? ReadBuyer(NPC npc, string id, string name)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            // Unlocks, customer components and travelling customers' presence
+            // can change without a registry resize.
+            if (!Identities.TryGetValue(id, out var identity) || identity.Name != name)
+                Identities[id] = identity = (name, HippieVisitors.Includes(id, name));
+            if (identity.Visitor)
+            {
+                var transform = npc.Transform;
+                if (transform == null || !transform.gameObject.activeInHierarchy) return null;
+            }
+            return (npc, id, name);
         }
 
         private static void LoadBuiltInBuyers()
         {
-            var manager = GameBridge.GetGameType("ScheduleOne.NPCs.NPCManager");
-            if (manager == null) return;
-            var registry = AccessTools.Property(manager, "NPCRegistry")?.GetValue(null) ??
-                AccessTools.Field(manager, "NPCRegistry")?.GetValue(null);
+            if (_registryProperty == null && _registryField == null)
+            {
+                var manager = GameBridge.GetGameType("ScheduleOne.NPCs.NPCManager");
+                if (manager == null) return;
+                _registryProperty = AccessTools.Property(manager, "NPCRegistry");
+                _registryField = AccessTools.Field(manager, "NPCRegistry");
+            }
+            var registry = _registryProperty?.GetValue(null) ?? _registryField?.GetValue(null);
             if (registry == null || GameBridge.GetMember(registry, "Count") is not int count ||
                 count == _npcRegistryCount) return;
             var indexer = registry.GetType().GetProperty("Item", new[] { typeof(int) });
@@ -446,9 +569,11 @@ namespace Schedule2.Market
 
             // NPC.All only contains wrappers S1API has already created. Resolve the
             // native IDs so base-game customers can join even on an existing save.
+            var args = new object[1];
             for (int index = 0; index < count; index++)
             {
-                if (indexer.GetValue(registry, new object[] { index }) is { } npc &&
+                args[0] = index;
+                if (indexer.GetValue(registry, args) is { } npc &&
                     GameBridge.GetMember(npc, "ID") is string id)
                     NPC.Get(id);
             }
@@ -458,6 +583,8 @@ namespace Schedule2.Market
         private static void RefreshStock(MarketState group, bool manual, bool allowEarlyPost = false)
         {
             int now = ClinicModule.Now;
+            // Between edits only existing listings can change quantity.
+            if (!manual && group.PostDay == now / 1440 && group.Listings.Count == 0) return;
             if (!group.RefreshPost(now, ReadListings(), manual, allowEarlyPost)) return;
             if (Rivals is { } rivals)
                 RivalMarket.RefreshPublicPrices(group, rivals, now);
@@ -474,26 +601,33 @@ namespace Schedule2.Market
                 if (GameBridge.GetMember(slot, "IsRemovalLocked") is true ||
                     GameBridge.GetMember(slot, "ItemInstance") is not { } item ||
                     CustomerSales.PackagedProduct(item) is not { } product) continue;
-                var total = AccessTools.Method(product.GetType(), "GetTotalAmount", Type.EmptyTypes);
+                var type = product.GetType();
+                if (!TotalAmountMethods.TryGetValue(type, out var total))
+                    TotalAmountMethods[type] = total = AccessTools.Method(type, "GetTotalAmount", Type.EmptyTypes);
                 if (total?.Invoke(product, null) is not int units || units <= 0) continue;
                 string listing = WeedCuts.Labels.Listing(id);
                 stock.TryGetValue(listing, out int existing);
                 stock[listing] = existing + units;
             }
 
-            foreach (var product in ProductManager.ListedProducts.Where(p => !WeedCuts.Labels.Hidden(p.ID)))
+            foreach (var product in ProductManager.ListedProducts)
+            {
+                string id = product.ID;
+                if (WeedCuts.Labels.Hidden(id)) continue;
                 yield return new MarketListing
                 {
-                    ProductId = product.ID,
+                    ProductId = id,
                     Name = product.Name,
                     Price = product.Price,
-                    Stock = stock.TryGetValue(product.ID, out int count) ? count : 0
+                    Stock = stock.TryGetValue(id, out int count) ? count : 0
                 };
+            }
         }
 
         internal static bool IsAvailable(string id)
         {
-            if (!Buyers.TryGetValue(id, out NPC buyer) || !buyer.IsConscious || !CanText(buyer) ||
+            if (!Buyers.TryGetValue(id, out NPC buyer) || !buyer.Relationship.IsUnlocked ||
+                !buyer.IsConscious || !CanText(buyer) ||
                 BuyerScare.IsBlocked(id) ||
                 GameBridge.GetMember(buyer.Customer, "Component") is not { } native)
                 return false;
@@ -563,33 +697,36 @@ namespace Schedule2.Market
         {
             int day = now / 1440;
             int minuteOfDay = now % 1440;
-            PromptedReservations.RemoveWhere(id => !group.Orders.Any(order =>
-                order.Id == id && order.Status == MarketOrderStatus.Pending));
+            if (PromptedReservations.Count != 0)
+                PromptedReservations.RemoveWhere(id => !group.Orders.Any(order =>
+                    order.Id == id && order.Status == MarketOrderStatus.Pending));
+            if (!group.Orders.Exists(order => order.Status == MarketOrderStatus.Pending ||
+                order.Reservation && order.Status == MarketOrderStatus.Accepted)) return;
+            // Keep the snapshot for callbacks that can modify Orders. Completed
+            // orders stay in history for days but need no native customer lookup.
             foreach (var order in group.Orders.ToArray())
             {
-                if (!Buyers.TryGetValue(order.CustomerId, out NPC buyer) ||
+                if (order.Reservation)
+                {
+                    if (order.Status == MarketOrderStatus.Pending)
+                    {
+                        if (!PromptedReservations.Contains(order.Id) && IsAvailable(order.CustomerId))
+                            AskForReservation(Buyers[order.CustomerId], order);
+                    }
+                    else if (order.Status == MarketOrderStatus.Accepted && order.DueDay == day &&
+                        minuteOfDay >= MarketState.ReservationStart && minuteOfDay < MarketState.ReservationEnd &&
+                        order.NativeOfferMinute < 0 && IsAvailable(order.CustomerId) &&
+                        OfferNativeOrder(Buyers[order.CustomerId], order, now))
+                        order.NativeOfferMinute = now;
+                    continue;
+                }
+                if (order.Status != MarketOrderStatus.Pending || RivalMarket.IsContested(order.Id) ||
+                    !Buyers.TryGetValue(order.CustomerId, out NPC buyer) ||
                     GameBridge.GetMember(buyer.Customer, "Component") is not { } native) continue;
-
-                if (order.Reservation && order.Status == MarketOrderStatus.Pending)
-                {
-                    if (!PromptedReservations.Contains(order.Id) && IsAvailable(order.CustomerId))
-                        AskForReservation(buyer, order);
-                }
-                else if (!order.Reservation && order.Status == MarketOrderStatus.Pending && !RivalMarket.IsContested(order.Id))
-                {
-                    if (HasNativeAssignment(native))
-                        order.Status = MarketOrderStatus.Accepted;
-                    else if (!HasNativeOffer(native) && now > order.CreatedMinute + 1)
-                        order.Status = MarketOrderStatus.Expired;
-                }
-                else if (order.Reservation && order.Status == MarketOrderStatus.Accepted &&
-                    order.DueDay == day && minuteOfDay >= MarketState.ReservationStart &&
-                    minuteOfDay < MarketState.ReservationEnd &&
-                    !HasNativeOffer(native) && !HasNativeAssignment(native) && order.NativeOfferMinute < 0 &&
-                    IsAvailable(order.CustomerId) && OfferNativeOrder(buyer, order, now))
-                {
-                    order.NativeOfferMinute = now;
-                }
+                if (HasNativeAssignment(native))
+                    order.Status = MarketOrderStatus.Accepted;
+                else if (now > order.CreatedMinute + 1 && !HasNativeOffer(native))
+                    order.Status = MarketOrderStatus.Expired;
             }
         }
 

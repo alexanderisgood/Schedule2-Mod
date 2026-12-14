@@ -84,13 +84,14 @@ namespace Schedule2.Products
         {
             if (GameBridge.GetGameType(brick ? BrickStation : Station) is not { } type || player.IsDead || player.IsUnconscious ||
                 player.IsSleeping || player.IsReadyToSleep) return null;
+            var position = player.Position;
             foreach (var property in PropertyManager.GetOwnedProperties())
             {
                 var native = GameBridge.GetMember(property, "InnerProperty");
                 foreach (var item in DispatchNative.Members(native, "BuildableItems").OfType<Component>())
                 {
-                    if (item == null || !item.gameObject.activeInHierarchy ||
-                        (item.transform.position - player.Position).sqrMagnitude > 25f ||
+                    if (item == null || (item.transform.position - position).sqrMagnitude > 25f ||
+                        !item.gameObject.activeInHierarchy ||
                         StationId(item) != key || DispatchNative.Cast(item, type) is not { } station) continue;
                     return station;
                 }
@@ -193,10 +194,12 @@ namespace Schedule2.Products
 
         internal static void TickGuest()
         {
-            if (GameBridge.IsHost || !Ready || _pending == null && _watching == null) return;
+            if (!Ready || _pending == null && _watching == null) return;
             try
             {
                 float now = Time.unscaledTime;
+                if ((_pending == null || now < _deadline) && (_watching == null || now < _nextQuery)) return;
+                if (GameBridge.IsHost) return;
                 if (_pending != null && now >= _deadline)
                 {
                     var key = _pending.Station;

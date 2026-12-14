@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using S1API.Cutscenes;
 using S1API.Entities;
 using S1API.Entities.NPCs.PoliceOfficers;
@@ -23,7 +24,18 @@ namespace Schedule2.Market
             NPC.Get<OfficerHoward>, NPC.Get<OfficerJackson>, NPC.Get<OfficerLee>,
             NPC.Get<OfficerLopez>, NPC.Get<OfficerMurphy>, NPC.Get<OfficerOakley>
         };
+        private struct SeenOfficer
+        {
+            internal NPC? Wrapper;
+            internal SkinnedMeshRenderer? Body;
+            internal float ResolveAt;
+        }
+
+        private static readonly SeenOfficer[] Seen = new SeenOfficer[Officers.Length];
+        private static readonly FieldInfo? Native = typeof(NPC).GetField("S1NPC",
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
         private static bool _running, _warned, _refreshLogged;
+        private static int _index;
         private static float _next;
 
         public int Order => 33;
@@ -40,61 +52,88 @@ namespace Schedule2.Market
         internal static void Stop()
         {
             _running = _warned = _refreshLogged = false;
+            _index = 0;
             _next = 0;
+            Array.Clear(Seen, 0, Seen.Length);
             Recovery.Reset();
         }
 
         // Local rendering must keep sampling independently of game-time tick delivery.
         internal static void Tick()
         {
-            if (!_running || Time.unscaledTime < _next) return;
-            _next = Time.unscaledTime + .75f;
-            Recovery.BeginSample();
+            if (!_running) return;
+            float now = Time.unscaledTime;
+            if (now < _next) return;
+            // One slot per frame at most, even after a long frame. An unseen or
+            // obstructed officer still misses that round of consecutive samples.
+            float interval = .75f / Officers.Length;
+            if (now - _next >= interval) _next = now;
+            _next += interval;
+            int index = _index;
+            _index = (index + 1) % Officers.Length;
+            if (index == 0) Recovery.BeginSample();
             try
             {
-                var finder = GameBridge.GetGameType("FishNet.InstanceFinder");
-                if (finder == null || finder.GetProperty("IsServer")?.GetValue(null) is not false ||
-                    finder.GetProperty("IsClient")?.GetValue(null) is not true ||
-                    Time.timeScale <= 0 || TimeManager.SleepInProgress || TimeManager.IsEndOfDay || CutsceneManager.IsPlaying ||
-                    Player.Local is not { } player || player.IsSleeping || player.IsDead || player.IsArrested ||
-                    player.IsUnconscious || player.IsRagdolled) return;
-                var camera = Camera.main;
-                if (camera == null || !camera.isActiveAndEnabled) return;
-
-                Vector3 position = player.Position;
-                foreach (var resolve in Officers)
+                if (Time.timeScale <= 0 || !VisibilityClient.IsRemote()) return;
+                ref var seen = ref Seen[index];
+                if (seen.Wrapper == null || now >= seen.ResolveAt)
                 {
-                    try
-                    {
-                        if (resolve() is { } officer && GameBridge.GetMember(officer, "S1NPC") is Behaviour npc &&
-                            npc != null && npc.isActiveAndEnabled) Inspect(officer, npc, camera, position);
-                    }
-                    catch (Exception error) { Warn(error); }
+                    var current = Officers[index]();
+                    if (!ReferenceEquals(seen.Wrapper, current)) seen.Body = null;
+                    seen.Wrapper = current;
+                    seen.ResolveAt = now + 5;
                 }
+                var officer = seen.Wrapper;
+                if (officer == null || (Native?.GetValue(officer) ?? GameBridge.GetMember(officer, "S1NPC")) is not Behaviour npc ||
+                    npc == null || !npc.isActiveAndEnabled)
+                {
+                    seen = default;
+                    return;
+                }
+                Inspect(officer, npc, ref seen);
             }
-            catch (Exception error) { Warn(error); }
+            catch (Exception error)
+            {
+                Seen[index] = default;
+                Warn(error);
+            }
         }
 
-        private static void Inspect(NPC officer, Behaviour npc, Camera camera, Vector3 player)
+        private static void Inspect(NPC officer, Behaviour npc, ref SeenOfficer seen)
         {
-            Vector3 point = npc.transform.position + Vector3.up;
-            if ((point - player).sqrMagnitude > 18 * 18 || npc.gameObject.scene.name != "Main") return;
+            var parent = npc.transform;
+            Vector3 point = parent.position + Vector3.up;
+            if (Player.Local is not { } player || (point - player.Position).sqrMagnitude > 18 * 18) return;
+            var camera = Camera.main;
+            if (camera == null || !camera.isActiveAndEnabled) return;
             Vector3 screen = camera.WorldToViewportPoint(point);
             if (screen.z <= 0 || screen.z > 18 || screen.x < 0 || screen.x > 1 || screen.y < 0 || screen.y > 1) return;
 
-            if (GameBridge.GetMember(npc, "NetworkObject") is not Component network || network == null ||
+            if (GameBridge.GetMember(npc, "Avatar") is not Behaviour avatar || avatar == null || !avatar.enabled) return;
+            var root = avatar.transform;
+            // Only a confirmed healthy sample supplies this shortcut. Any lost,
+            // detached or disabled body goes through a fresh inspection below.
+            var body = seen.Body;
+            if (body != null && body.enabled && body.gameObject.activeInHierarchy && body.sharedMesh != null &&
+                body.transform.IsChildOf(root) && body.rootBone is { } bone && bone != null &&
+                bone.gameObject.activeInHierarchy && bone.IsChildOf(root) && !body.forceRenderingOff &&
+                (camera.cullingMask & (1 << body.gameObject.layer)) != 0) return;
+            seen.Body = null;
+            if (TimeManager.SleepInProgress || TimeManager.IsEndOfDay || CutsceneManager.IsPlaying ||
+                player.IsSleeping || player.IsDead || player.IsArrested || player.IsUnconscious || player.IsRagdolled ||
+                npc.gameObject.scene.name != "Main" ||
+                GameBridge.GetMember(npc, "NetworkObject") is not Component network || network == null ||
                 GameBridge.GetMember(network, "IsSpawned") is not true ||
                 GameBridge.GetMember(network, "IsDeinitializing") is true ||
                 !officer.IsVisible || !officer.IsConscious || officer.IsInBuilding || officer.IsInVehicle ||
                 GameBridge.GetMember(npc, "IsCulled") is true || GameBridge.GetMember(npc, "IsRagdolled") is true ||
-                GameBridge.GetMember(npc, "Avatar") is not Behaviour avatar || avatar == null || !avatar.enabled ||
-                avatar.transform == npc.transform || !avatar.transform.IsChildOf(npc.transform) ||
-                !avatar.transform.parent.gameObject.activeInHierarchy || !HasRig(avatar)) return;
+                root == parent || !root.IsChildOf(parent) || !root.parent.gameObject.activeInHierarchy || !HasRig(avatar)) return;
 
             if (Physics.Linecast(camera.transform.position, point, out var hit, Physics.DefaultRaycastLayers,
-                    QueryTriggerInteraction.Ignore) && (hit.transform == null || !hit.transform.IsChildOf(npc.transform))) return;
+                    QueryTriggerInteraction.Ignore) && (hit.transform == null || !hit.transform.IsChildOf(parent))) return;
 
-            var state = ReadState(avatar, camera);
+            var state = ReadState(root, camera, out var enabledBody);
+            if (state == GuestOfficerState.Healthy) seen.Body = enabledBody;
             if (!Recovery.ShouldRefresh(avatar.GetInstanceID(), state)) return;
 
             var show = avatar.GetType().GetMethod("SetVisible", new[] { typeof(bool) })
@@ -106,7 +145,7 @@ namespace Schedule2.Market
             show.Invoke(avatar, new object[] { true });
             if (!_refreshLogged)
             {
-                Logger.Msg($"Refreshed a guest officer avatar. Before={state}, after={ReadState(avatar, camera)}.");
+                Logger.Msg($"Refreshed a guest officer avatar. Before={state}, after={ReadState(root, camera, out _)}.");
                 _refreshLogged = true;
             }
         }
@@ -134,20 +173,33 @@ namespace Schedule2.Market
             return false;
         }
 
-        private static GuestOfficerState ReadState(Behaviour avatar, Camera camera)
+        private static GuestOfficerState ReadState(Transform root, Camera camera, out SkinnedMeshRenderer? enabledBody)
         {
             // Use the project's per-node lookup instead of IL2CPP's generic
             // GetComponentInChildren. Renderer.isVisible also includes ordinary occlusion.
             var skins = new GuestOfficerSkins();
-            var root = avatar.transform;
-            foreach (var skin in GameBridge.ComponentsInHierarchy<SkinnedMeshRenderer>(root))
+            enabledBody = null;
+            ObserveBranch(root, root, camera.cullingMask, ref skins, ref enabledBody);
+            return skins.State(root.gameObject.activeSelf);
+        }
+
+        // Visit the rig directly so the initial sample and fault checks don't
+        // allocate a nested iterator for every bone and attachment.
+        private static void ObserveBranch(Transform node, Transform root, int mask,
+            ref GuestOfficerSkins skins, ref SkinnedMeshRenderer? enabledBody)
+        {
+            var skin = node.GetComponent<SkinnedMeshRenderer>();
+            if (skin != null && skin.sharedMesh != null && skin.rootBone is { } bone && bone != null &&
+                ActiveUnder(node, root) && ActiveUnder(bone, root))
             {
-                if (skin.sharedMesh == null || skin.rootBone == null ||
-                    !ActiveUnder(skin.transform, root) || !ActiveUnder(skin.rootBone, root)) continue;
-                skins.Observe(skin.name, skin.enabled,
-                    !skin.forceRenderingOff && (camera.cullingMask & (1 << skin.gameObject.layer)) != 0);
+                string name = skin.name;
+                bool enabled = skin.enabled;
+                if (enabled && (name == "Body" || name.StartsWith("Body_LOD", StringComparison.Ordinal))) enabledBody = skin;
+                skins.Observe(name, enabled, !skin.forceRenderingOff && (mask & (1 << skin.gameObject.layer)) != 0);
             }
-            return skins.State(avatar.gameObject.activeSelf);
+            int count = node.childCount;
+            for (int i = 0; i < count; i++)
+                ObserveBranch(node.GetChild(i), root, mask, ref skins, ref enabledBody);
         }
 
         private static void Warn(Exception error)

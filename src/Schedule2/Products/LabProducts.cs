@@ -46,6 +46,7 @@ namespace Schedule2.Products
         private static ProductKind? _kind;
         private static ChemistryStationRecipe? _mdmaRecipe;
         private static bool _metadataRegistered;
+        private static bool _readDiscoveries, _mdmaKnown, _twoCbKnown;
 
         internal static string? HeldProduct(string? itemId, string? visualName) =>
             Products.FirstOrDefault(spec => string.Equals(spec.Id, itemId, StringComparison.OrdinalIgnoreCase) ||
@@ -151,30 +152,45 @@ namespace Schedule2.Products
             Presentations.Add(outputId);
         }
 
+        // S1API wraps every entry in DiscoveredProducts on each read. Remember
+        // only confirmed discoveries for this save, never a pending request.
+        private static void ReadDiscoveries()
+        {
+            foreach (var definition in ProductManager.DiscoveredProducts)
+            {
+                string id = definition.ID;
+                if (id == Mdma) _mdmaKnown = true;
+                else if (id == TwoCb) _twoCbKnown = true;
+                if (_mdmaKnown && _twoCbKnown) break;
+            }
+            _readDiscoveries = true;
+        }
+
         private static void DiscoverCarriedProduct()
         {
-            if (LabSaveData.Batches == null || !GameBridge.IsHost) return;
-            var discovered = ProductManager.DiscoveredProducts;
-            bool mdmaKnown = discovered.Any(definition => definition.ID == Mdma);
-            bool checkTwoCb = !discovered.Any(definition => definition.ID == TwoCb) && LabRecipe.TwoCb.Available(ClinicModule.Rank);
-            if (mdmaKnown && !checkTwoCb) return;
+            if (_mdmaKnown && _twoCbKnown || LabSaveData.Batches == null || !GameBridge.IsHost) return;
+            bool first = !_readDiscoveries;
+            if (first) ReadDiscoveries();
+            bool checkTwoCb = !_twoCbKnown && LabRecipe.TwoCb.Available(ClinicModule.Rank);
+            if (_mdmaKnown && !checkTwoCb) return;
+            bool hasMdma = false, hasTwoCb = false;
             foreach (var (_, id) in GameBridge.CarriedItems())
             {
-                if (id == Mdma && !mdmaKnown && ItemManager.GetDefinition(id) is CustomProductDefinition mdma)
-                {
-                    mdma.Discover();
-                    mdmaKnown = true;
-                }
-                if (id == TwoCb && checkTwoCb && ItemManager.GetDefinition(id) is CustomProductDefinition twoCb)
-                {
-                    twoCb.Discover();
-                    checkTwoCb = false;
-                }
+                if (id == Mdma && !_mdmaKnown) hasMdma = true;
+                if (id == TwoCb && checkTwoCb) hasTwoCb = true;
+                if ((hasMdma || _mdmaKnown) && (hasTwoCb || !checkTwoCb)) break;
             }
+            if (!hasMdma && !hasTwoCb) return;
+            if (!first) ReadDiscoveries();
+            if (hasMdma && !_mdmaKnown && ItemManager.GetDefinition(Mdma) is CustomProductDefinition mdma)
+                mdma.Discover();
+            if (hasTwoCb && !_twoCbKnown && ItemManager.GetDefinition(TwoCb) is CustomProductDefinition twoCb)
+                twoCb.Discover();
         }
 
         internal static void Register()
         {
+            _readDiscoveries = _mdmaKnown = _twoCbKnown = false;
             if (SupplyPresentation.LoadIcon("lsd_blotter") is not { } kindIcon) return;
             _kind ??= new ProductKindBuilder(KindId).WithCompatibilityDrugType(DrugType.MDMA).Build();
             if (!_metadataRegistered)

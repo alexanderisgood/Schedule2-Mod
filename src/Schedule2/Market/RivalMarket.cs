@@ -99,13 +99,13 @@ namespace Schedule2.Market
                 buyer.SendTextMessage($"Heard {NicoCruz.DisplayName} is setting up in {rivals.Cartel.District}. Check the map for his name.");
         }
 
-        internal static void Tick(int now, MarketState market, RivalMarketState rivals, IReadOnlyList<NPC> buyers)
+        internal static void Tick(int now, MarketState market, RivalMarketState rivals, IEnumerable<NPC> buyers)
         {
             if (!market.Joined || !GameBridge.IsHost) return;
             var west = Spawned<EllisWard>();
             var cartel = Spawned<NicoCruz>();
             UpdateRoute(now, rivals.Westville, west, Region.Westville, ref _westMarker);
-            if (!Enum.TryParse(rivals.Cartel.District, out Region district))
+            if (string.IsNullOrEmpty(rivals.Cartel.District) || !Enum.TryParse(rivals.Cartel.District, out Region district))
                 SetVisible(cartel, false);
             else UpdateRoute(now, rivals.Cartel, cartel, district, ref _cartelMarker);
 
@@ -126,13 +126,22 @@ namespace Schedule2.Market
                 ?.Invoke(native, new object[] { visible, true });
         }
 
-        private static NPC? SharedBuyer(MarketState market, RivalDealer dealer, IEnumerable<NPC> buyers) =>
-            buyers.FirstOrDefault(buyer => buyer.Region.ToString() == dealer.District &&
-                market.IsMember(buyer.ID) && !market.Members[buyer.ID].Lost);
+        private static NPC? SharedBuyer(MarketState market, RivalDealer dealer, IEnumerable<NPC> buyers)
+        {
+            if (!Enum.TryParse(dealer.District, out Region district) || district.ToString() != dealer.District)
+                return null;
+            foreach (var buyer in buyers)
+            {
+                if (buyer.Region == district && market.Members.TryGetValue(buyer.ID, out var member) &&
+                    member.Unlocked && !member.Lost) return buyer;
+            }
+            return null;
+        }
 
         internal static void RefreshPublicPrices(MarketState market, RivalMarketState rivals, int now)
         {
-            if (!market.Joined || !market.ShowPrices || market.PostDay != now / 1440) return;
+            if (!market.Joined || !market.ShowPrices || market.PostDay != now / 1440 ||
+                !market.Listings.Exists(listing => listing.Stock > 0)) return;
             foreach (var dealer in new[] { rivals.Westville, rivals.Cartel })
             {
                 if (dealer.District.Length == 0 || SharedBuyer(market, dealer, NPC.All) is not { } shared) continue;
@@ -152,11 +161,11 @@ namespace Schedule2.Market
             return new RivalProduct(listing, value, title);
         }
 
-        private static void Report(MarketState market, RivalDealer dealer, IReadOnlyList<NPC> buyers, int day, NPC? seller)
+        private static void Report(MarketState market, RivalDealer dealer, IEnumerable<NPC> buyers, int day, NPC? seller)
         {
-            if (seller == null || !seller.IsVisible || !seller.IsConscious ||
-                DealerPin(seller) is not { IsRemoved: false } || dealer.Contest != null ||
-                day - dealer.LastReportDay < 3 || SharedBuyer(market, dealer, buyers) is not { } shared) return;
+            if (dealer.Contest != null || day - dealer.LastReportDay < 3 || seller == null ||
+                !market.Listings.Exists(listing => listing.Stock > 0) || !seller.IsVisible || !seller.IsConscious ||
+                DealerPin(seller) is not { IsRemoved: false } || SharedBuyer(market, dealer, buyers) is not { } shared) return;
             var item = market.Listings.Where(x => market.AvailableStock(x.ProductId) > 0)
                 .OrderBy(x => dealer.Reports.TryGetValue(x.ProductId, out var seen) ? seen.Day : -1).FirstOrDefault();
             if (item == null) return;

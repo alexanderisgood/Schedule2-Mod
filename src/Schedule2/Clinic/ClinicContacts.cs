@@ -22,27 +22,27 @@ namespace Schedule2.Clinic
         // pending NPC can also keep the global readiness flag false after ours are ready.
         internal static T? Spawned<T>() where T : NPC
         {
-            if (NPC.Get<T>() is not T npc || npc.gameObject == null || !npc.gameObject.activeInHierarchy)
-                return null;
+            if (NPC.Get<T>() is not T npc) return null;
+            var obj = npc.gameObject;
+            if (obj == null || !obj.activeInHierarchy) return null;
             if (NPC.CustomNpcsReady) return npc;
             return GameBridge.GetMember(npc, "S1NPC") is { } native &&
                 GameBridge.GetMember(native, "NetworkObject") is { } network &&
                 GameBridge.GetMember(network, "IsSpawned") is true ? npc : null;
         }
 
-        internal static void Refresh()
+        internal static void Refresh(DrVanceNPC? doctor, SeedDealer? mara, int rank)
         {
             if (!GameBridge.IsHost || Player.Local == null) return;
 
             var state = ClinicModule.State;
-            if (ClinicModule.SeedsUnlocked && Spawned<SeedDealer>() is { } mara && MakeKnown(mara) && !state.MaraTextSent)
+            if (mara != null && state.SeedsAvailable(rank) && MakeKnown(mara) && !state.MaraTextSent)
             {
                 state.MaraTextSent = Send(mara, "Mara here. I sell three kinds of poppy seeds from my stand outside " +
                     "Vance Walk-In in Westville. Look for my name on the map. For Pharmaceutical Cut, ask Oscar at the warehouse after 6 PM.");
             }
 
-            if (ClinicModule.Rank < OpioidCatalog.Codeine.RequiredRankIndex ||
-                Spawned<DrVanceNPC>() is not { } doctor || !MakeKnown(doctor)) return;
+            if (rank < OpioidCatalog.Codeine.RequiredRankIndex || doctor == null || !MakeKnown(doctor)) return;
             if (!state.VanceTextSent)
             {
                 state.VanceTextSent = Send(doctor, "Dr. Vance here. If you need a walk-in appointment, check " +
@@ -57,9 +57,10 @@ namespace Schedule2.Clinic
 
         private static bool MakeKnown(NPC npc)
         {
-            if (!npc.Relationship.IsUnlocked)
-                npc.Relationship.Unlock(NPCRelationship.UnlockType.DirectApproach, notify: false);
-            return npc.Relationship.IsUnlocked;
+            var relationship = npc.Relationship;
+            if (relationship.IsUnlocked) return true;
+            relationship.Unlock(NPCRelationship.UnlockType.DirectApproach, notify: false);
+            return relationship.IsUnlocked;
         }
 
         private static bool Send(NPC npc, string text)

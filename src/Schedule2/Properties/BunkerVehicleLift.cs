@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using S1API.Entities;
 using S1API.Interaction;
 using S1API.Vehicles;
@@ -49,6 +48,7 @@ namespace Schedule2.Properties
         private int _stop;
         private float _elapsed;
         private Motion _motion;
+        private (bool Owned, Motion Phase, int Stop, bool Reserved, bool Blocked)? _panelState;
 #if GARAGE_PLAYTEST
         internal string BoardingCheck { get; private set; } = "No vehicle checked yet.";
 #endif
@@ -275,6 +275,11 @@ namespace Schedule2.Properties
             }
             _owned = owned;
             bool blocked = owned && Time.unscaledTime < _blockedUntil;
+            // Include both timers in the snapshot so a stationary lift still
+            // becomes callable when a reservation or obstruction expires.
+            bool reserved = Reserved;
+            var stateNow = (owned, _motion, _stop, reserved, blocked);
+            if (_panelState is { } previous && previous == stateNow) return;
             for (int i = 0; i < _controls.Length; i++)
             {
                 int level = i == 0 ? 0 : 1;
@@ -282,13 +287,13 @@ namespace Schedule2.Properties
                     .WithDisplayLocation(_promptAnchors[i])
                     .WithMessage("Vehicle lift").WithRange(2.75f).WithPriority(8).WithoutAngleLimit()
                     .OnInteractionStarted(() => Call(level)).Build();
-                string action = !owned ? "Motor pool locked" : Reserved ? "Delivery driver using lift" : _motion != Motion.Idle ? "Vehicle lift in use" :
+                string action = !owned ? "Motor pool locked" : reserved ? "Delivery driver using lift" : _motion != Motion.Idle ? "Vehicle lift in use" :
                     _stop != level ? "Call vehicle lift" : "Vehicle lift ready";
                 if (prompt.Message != action) prompt.SetMessage(action);
-                var state = owned && _motion == Motion.Idle && !Reserved && _stop != level
+                var state = owned && _motion == Motion.Idle && !reserved && _stop != level
                     ? InteractionPromptState.Default : InteractionPromptState.Label;
                 if (prompt.State != state) prompt.SetState(state);
-                UpdateIndicators(i, level, blocked);
+                UpdateIndicators(i, level, blocked, reserved);
             }
             var cabin = _onboardControl ??= InteractionPrompt.CreateBuilder(_onboardPanel)
                 .WithDisplayLocation(_onboardAnchor)
@@ -296,28 +301,29 @@ namespace Schedule2.Properties
                 .OnInteractionStarted(() => Request(_stop)).Build();
             string cabinAction = _stop == 0 ? "Lower vehicle lift" : "Raise vehicle lift";
             if (cabin.Message != cabinAction) cabin.SetMessage(cabinAction);
-            var cabinState = owned && _motion == Motion.Idle && !Reserved ? InteractionPromptState.Default : InteractionPromptState.Disabled;
+            var cabinState = owned && _motion == Motion.Idle && !reserved ? InteractionPromptState.Default : InteractionPromptState.Disabled;
             if (cabin.State != cabinState) cabin.SetState(cabinState);
             if (_onboardDisplay != null)
             {
-                string caption = !owned ? "LOCKED" : blocked ? "BLOCKED" : Reserved ? "BUSY" :
+                string caption = !owned ? "LOCKED" : blocked ? "BLOCKED" : reserved ? "BUSY" :
                     _motion != Motion.Idle ? "WAIT" : _stop == 0 ? "B1" : "STREET";
                 if (_onboardCaption != caption) _onboardDisplay.text = _onboardCaption = caption;
             }
+            _panelState = stateNow;
         }
 
-        private void UpdateIndicators(int index, int level, bool blocked)
+        private void UpdateIndicators(int index, int level, bool blocked, bool reserved)
         {
             string caption = !_owned ? "LOCKED" : blocked ? "BLOCKED" : _motion switch
             {
                 Motion.Closing => _stop == level ? "CLOSING" : "WAIT",
                 Motion.Moving => _stop == 0 ? "DOWN" : "UP",
                 Motion.Opening => _stop == level ? "OPENING" : "WAIT",
-                _ => Reserved ? "BUSY" : _stop == level ? "READY" : "CALL"
+                _ => reserved ? "BUSY" : _stop == level ? "READY" : "CALL"
             };
             if (_captions[index] == caption) return;
             _captions[index] = caption;
-            var color = !_owned || blocked ? Locked : _motion != Motion.Idle || Reserved ? Busy :
+            var color = !_owned || blocked ? Locked : _motion != Motion.Idle || reserved ? Busy :
                 _stop == level ? Ready : Callable;
             SetLampColor(_signals[index], color);
             if (_displays[index] is { } display && display != null)
@@ -352,10 +358,12 @@ namespace Schedule2.Properties
             _motion = Motion.Closing;
         }
 
-        internal void Tick(float deltaTime)
+        internal void Tick()
         {
             if (!_owned || _motion == Motion.Idle) return;
-            _elapsed += Mathf.Min(deltaTime, .07f);
+            float dt = Mathf.Min(Time.deltaTime, .07f);
+            if (dt <= 0f) return;
+            _elapsed += dt;
             switch (_motion)
             {
                 case Motion.Closing:
@@ -425,9 +433,7 @@ namespace Schedule2.Properties
                     point.y < -.60f || point.y > 1.75f) continue;
                 var body = BodyOf(car);
                 if (body == null || body == approaching) continue;
-                var wheels = GameBridge.ComponentsInHierarchy<WheelCollider>(car.transform)
-                    .Select(wheel => _deck.InverseTransformPoint(wheel.transform.position)).ToArray();
-                Bounds footprint = wheels.Length >= 2 ? WheelFootprint(wheels) : VehicleFootprint(car, body);
+                var footprint = WheelFootprint(car, body, out int wheelCount);
                 if (footprint.min.x >= HalfWidth || footprint.max.x <= -HalfWidth ||
                     footprint.min.z >= HalfLength + .12f || footprint.max.z <= -HalfLength - .12f)
                     continue;
@@ -435,7 +441,7 @@ namespace Schedule2.Properties
                     footprint.min.z > -HalfLength && footprint.max.z < HalfLength;
                 float speed = Vector3.ProjectOnPlane(body.velocity, Vector3.up).magnitude;
 #if GARAGE_PLAYTEST
-                BoardingCheck = $"{car.name}: {wheels.Length} wheels, bounds {footprint.min:F2} to {footprint.max:F2}, " +
+                BoardingCheck = $"{car.name}: {wheelCount} wheels, bounds {footprint.min:F2} to {footprint.max:F2}, " +
                     $"speed {speed:F3}, contained {contained}, existing occupant {vehicle != null}.";
 #endif
                 // Dispatch applies its brake before requesting the lift. Secure its van at
@@ -448,10 +454,20 @@ namespace Schedule2.Properties
             return true;
         }
 
-        private static Bounds WheelFootprint(Vector3[] wheels)
+        private Bounds WheelFootprint(Component car, Rigidbody body, out int wheelCount)
         {
-            var footprint = new Bounds(wheels[0], Vector3.zero);
-            foreach (var wheel in wheels.Skip(1)) footprint.Encapsulate(wheel);
+            // Closing checks run every frame. Sample live wheel positions without
+            // constructing a temporary array or retaining a stale vehicle layout.
+            wheelCount = 0;
+            var footprint = new Bounds();
+            foreach (var wheel in GameBridge.ComponentsInHierarchy<WheelCollider>(car.transform))
+            {
+                var point = _deck.InverseTransformPoint(wheel.transform.position);
+                if (wheelCount == 0) footprint = new Bounds(point, Vector3.zero);
+                else footprint.Encapsulate(point);
+                wheelCount++;
+            }
+            if (wheelCount < 2) return VehicleFootprint(car, body);
             // Allow for the tyres and the body overhang beyond the two axles.
             footprint.Expand(new Vector3(.76f, 0f, 1.84f));
             return footprint;
@@ -464,9 +480,13 @@ namespace Schedule2.Properties
             {
                 if (!part.enabled || !part.gameObject.activeInHierarchy || part is ParticleSystemRenderer) continue;
                 var bounds = part.bounds;
-                foreach (float x in new[] { bounds.min.x, bounds.max.x })
-                foreach (float z in new[] { bounds.min.z, bounds.max.z })
-                    footprint.Encapsulate(_deck.InverseTransformPoint(new Vector3(x, bounds.center.y, z)));
+                var min = bounds.min;
+                var max = bounds.max;
+                float y = bounds.center.y;
+                footprint.Encapsulate(_deck.InverseTransformPoint(new Vector3(min.x, y, min.z)));
+                footprint.Encapsulate(_deck.InverseTransformPoint(new Vector3(min.x, y, max.z)));
+                footprint.Encapsulate(_deck.InverseTransformPoint(new Vector3(max.x, y, min.z)));
+                footprint.Encapsulate(_deck.InverseTransformPoint(new Vector3(max.x, y, max.z)));
             }
             return footprint;
         }
