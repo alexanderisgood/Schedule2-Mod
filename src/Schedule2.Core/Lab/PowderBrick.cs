@@ -18,6 +18,11 @@ namespace Schedule2.Core.Lab
         public string Fingerprint => BatchTransfer.DescriptorId("",
             FormattableString.Invariant($"{Packet}:{First}:{Second}:{Capacity}"));
 
+        // The product of a press goes into its dedicated tray. Its manual
+        // deposit filter is independent of occupancy and reservations.
+        public static bool CanUseTray(bool occupied, bool reserved, bool depositBlocked, bool pressOwned) =>
+            !occupied && !reserved && (!depositBlocked || pressOwned);
+
         private PowderBrick(string packet, string product, int first, int second, int capacity)
         {
             Packet = packet;

@@ -117,6 +117,7 @@ namespace Schedule2
                 }
             }
             ClinicCoop.Tick();
+            MixingStations.TickHandlerPresses();
             MixingStations.TickGuest();
             LabStations.Tick();
         }

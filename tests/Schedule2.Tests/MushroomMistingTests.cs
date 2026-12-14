@@ -75,6 +75,37 @@ namespace Schedule2.Tests
         }
 
         [Theory]
+        [InlineData(1f, 10f)]
+        [InlineData(2f, 5f)]
+        [InlineData(.5f, 20f)]
+        public void SustainedSprayWatersBeforeTheEndCallbackEvenIfThatCallbackNeverComes(float speed, float duration)
+        {
+            var progress = new MistingProgress(Read(), 5, 10, speed);
+            for (int i = 1; i <= duration * 4; ++i)
+            {
+                float elapsed = i * .25f;
+                float now = 5 + elapsed;
+                Assert.True(progress.Observe(Read(), now));
+                Assert.Equal(elapsed >= duration * 2 / 3, progress.Sustained(now));
+                Assert.False(progress.Sustained(now + .25f));
+            }
+        }
+
+        [Fact]
+        public void StoppedOrInterruptedSpraysCannotFinishByWaiting()
+        {
+            var progress = new MistingProgress(Read(), 0, 10, 1);
+            for (int i = 1; i <= 24; i++)
+            {
+                Assert.True(progress.Observe(Read(), i * .25f));
+                Assert.False(progress.Sustained(i * .25f));
+            }
+            Assert.False(progress.Sustained(7));
+            Assert.False(progress.Observe(Read(), 8));
+            Assert.False(progress.Sustained(8));
+        }
+
+        [Theory]
         [InlineData(10, 1, 10)]
         [InlineData(10, 2, 5)]
         [InlineData(6, 1.5f, 4)]

@@ -10,26 +10,37 @@ namespace Schedule2.Products
     internal static class MdmaRock
     {
         internal const string Asset = "mdma_rock";
-        private const string Resource = "Schedule2.Resources.Lab." + Asset;
         private static GameObject? _prefab;
 
-        internal static Sprite? LoadIcon() => S1API.Utils.ImageUtils.LoadImageFromResource(
-            typeof(MdmaRock).Assembly, Resource + ".png", 100f, FilterMode.Bilinear);
+        internal static Sprite? LoadIcon() => LabArt.Icon(Asset);
 
         internal static GameObject Model()
         {
             if (_prefab != null) return _prefab;
-            using var stream = typeof(MdmaRock).Assembly.GetManifestResourceStream(Resource + ".s2m")
-                ?? throw new FileNotFoundException("Missing Unpressed MDMA model.");
-            var art = new PaletteMesh(stream, Asset, .31f);
-            var root = new GameObject(Asset);
+            return _prefab = LabArt.Model(Asset, Asset, .31f);
+        }
+    }
+
+    internal static class LabArt
+    {
+        private const string Resource = "Schedule2.Resources.Lab.";
+
+        internal static Sprite? Icon(string asset) => S1API.Utils.ImageUtils.LoadImageFromResource(
+            typeof(LabArt).Assembly, Resource + asset + ".png", 100f, FilterMode.Bilinear);
+
+        internal static GameObject Model(string asset, string name, float smoothness)
+        {
+            using var stream = typeof(LabArt).Assembly.GetManifestResourceStream(Resource + asset + ".s2m")
+                ?? throw new FileNotFoundException($"Missing {asset} model.");
+            var art = new PaletteMesh(stream, name, smoothness);
+            var root = new GameObject(name);
             try
             {
                 // Only the interactive product gets a collider. Display copies inside
                 // the packaging, in the hand and on shelves must remain visual-only.
                 root.transform.SetParent(OpioidConsumption.PrefabStorage, false);
                 art.ApplyTo(root);
-                return _prefab = root;
+                return root;
             }
             catch
             {

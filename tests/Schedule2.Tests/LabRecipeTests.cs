@@ -9,6 +9,20 @@ namespace Schedule2.Tests;
 public sealed class LabRecipeTests
 {
     [Theory]
+    [InlineData(false, false, false, true, true)]
+    [InlineData(false, false, true, true, true)]
+    [InlineData(false, false, true, false, false)]
+    [InlineData(false, true, true, true, false)]
+    [InlineData(false, true, false, true, false)]
+    [InlineData(true, false, true, true, false)]
+    [InlineData(true, false, false, true, false)]
+    public void PressCanFillItsOwnDepositBlockedTrayButNeverAnOccupiedOrReservedSlot(
+        bool occupied, bool reserved, bool depositBlocked, bool pressOwned, bool accepted)
+    {
+        Assert.Equal(accepted, PowderBrick.CanUseTray(occupied, reserved, depositBlocked, pressOwned));
+    }
+
+    [Theory]
     [InlineData(20, 0, 20, 0, 0)]
     [InlineData(0, 20, 20, 0, 0)]
     [InlineData(12, 10, 20, 0, 2)]

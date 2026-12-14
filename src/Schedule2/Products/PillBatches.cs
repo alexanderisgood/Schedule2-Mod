@@ -16,11 +16,28 @@ namespace Schedule2.Products
     internal static class PillBatches
     {
         internal const int StackLimit = PowderBrick.StackLimit;
-        internal const string PowderBag = "baggie";
+        private const string PowderBag = "baggie", TwoCbMix = "two_cb_mix";
         internal const string Prefix = BatchTransfer.UnpressedPrefix;
         private static readonly Log Logger = new Log("Schedule2.PillPress");
         private static GameObject? _mdmaPouch;
         private static Sprite? _mdmaIcon;
+        private static GameObject? _mixModel, _mixPouch;
+        private static Sprite? _mixIcon;
+
+        internal static Sprite? PowderIcon(string primary)
+        {
+            if (primary == LabProducts.TwoCb)
+            {
+                if (_mixIcon == null) _mixIcon = LabArt.Icon(TwoCbMix);
+                return _mixIcon != null ? _mixIcon : ItemManager.GetDefinition(primary)?.Icon;
+            }
+            if (primary == LabProducts.Ecstasy)
+            {
+                if (_mdmaIcon == null) _mdmaIcon = SupplyPresentation.LoadIcon("mdma");
+                if (_mdmaIcon != null) return _mdmaIcon;
+            }
+            return ItemManager.GetDefinition(PowderBag)?.Icon;
+        }
 
         internal static string? UnpressedName(string substance) => substance switch
         {
@@ -76,18 +93,30 @@ namespace Schedule2.Products
                 return existing;
             if (UnpressedName(data.Composition.Primary) is not { } label) return null;
 
-            bool mdma = data.Composition.Primary == LabProducts.Ecstasy;
+            string primary = data.Composition.Primary;
             var bag = ItemManager.GetDefinition(PowderBag);
             var native = bag == null ? null : GameBridge.GetMember(bag, "S1ItemDefinition");
             var stored = native == null ? null : (GameBridge.GetMember(native, "StoredItem") as Component)?.gameObject;
-            Sprite? icon = bag?.Icon;
-            if (mdma)
+            Sprite? icon = PowderIcon(primary);
+            if (primary == LabProducts.TwoCb)
+            {
+                try
+                {
+                    if (_mixPouch == null && (SupplyPresentation.StoredItemTemplate() ?? stored) is { } template)
+                    {
+                        // Keep the packet distinct from the "two_cb" equipped tablet.
+                        if (_mixModel == null) _mixModel = LabArt.Model(TwoCbMix, "powder_2cb", .25f);
+                        _mixPouch = SupplyPresentation.TryReplaceMesh(template, _mixModel);
+                    }
+                    if (_mixPouch != null) stored = _mixPouch;
+                }
+                catch (Exception error) { Logger.Warning($"2C-B pouch: {error.GetBaseException().Message}"); }
+            }
+            else if (primary == LabProducts.Ecstasy)
             {
                 if (_mdmaPouch == null && SupplyPresentation.StoredItemTemplate() is { } template)
                     _mdmaPouch = SupplyPresentation.TryReplaceMesh(template, BundleLoader.LoadAuthoredPrefab("mdma"));
-                if (_mdmaIcon == null) _mdmaIcon = SupplyPresentation.LoadIcon("mdma");
                 stored = _mdmaPouch != null ? _mdmaPouch : stored;
-                icon = _mdmaIcon != null ? _mdmaIcon : icon;
             }
 
             string action = data.Composition.Primary == LabProducts.TwoCb

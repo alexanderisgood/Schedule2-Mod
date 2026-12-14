@@ -62,6 +62,11 @@ namespace Schedule2.Core.Growing
 
         public bool Expired(float now) => now < _last || now - _last > 1f;
 
+        // The last frame of a spray is not guaranteed to run on the host.
+        // Water during the final third, only on a fresh sample of sustained work.
+        public float ObservedSeconds => _last - _started;
+        public bool Sustained(float now) => now == _last && ObservedSeconds >= _duration * (2f / 3f);
+
         public bool Due(float now, bool active)
         {
             // Allow for the initial sample lag when the action ends, but

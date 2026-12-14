@@ -31,7 +31,7 @@ namespace Schedule2.Growing
         private static MethodInfo? _change, _duration, _atContainer;
         private static int _session;
         private static float _next;
-        private static bool _initialized, _ready, _warned, _reported, _observed;
+        private static bool _initialized, _ready, _warned, _reported, _observed, _dryExit;
 
         public int Order => 56;
         public void OnPreLoad() => OnPreSceneChange();
@@ -46,7 +46,7 @@ namespace Schedule2.Growing
             Recent.Clear();
             Finished.Clear();
             _next = 0;
-            _ready = _warned = _reported = _observed = false;
+            _ready = _warned = _reported = _observed = _dryExit = false;
         }
 
         public void Initialize()
@@ -73,13 +73,16 @@ namespace Schedule2.Growing
             // absent on a failed mist, so watch the actual action as well.
             try
             {
-                var start = AccessTools.Method(_water, "OnStartPerformAction", Type.EmptyTypes);
-                var stop = AccessTools.Method(_water, "OnStopPerformAction", Type.EmptyTypes);
+                var grow = RequiredType("ScheduleOne.NPCs.Behaviour.GrowContainerBehaviour");
+                var start = AccessTools.DeclaredMethod(grow, "OnStartPerformAction", Type.EmptyTypes);
+                var stop = AccessTools.DeclaredMethod(grow, "OnStopPerformAction", Type.EmptyTypes);
                 if (start != null && stop != null)
                 {
                     hooks.Patch(stop, prefix: new HarmonyMethod(typeof(MushroomMisting), nameof(StopSpray)));
                     hooks.Patch(start, prefix: new HarmonyMethod(typeof(MushroomMisting), nameof(StartSpray)));
                 }
+                if (AccessTools.DeclaredMethod(grow, "OnActiveTick", Type.EmptyTypes) is { } tick)
+                    hooks.Patch(tick, postfix: new HarmonyMethod(typeof(MushroomMisting), nameof(ActiveSpray)));
             }
             catch (Exception error) { Logger.Warning($"Misting animation hooks: {error.GetBaseException().Message}"); }
 
@@ -88,7 +91,7 @@ namespace Schedule2.Growing
             try
             {
                 var item = RequiredType("ScheduleOne.ItemFramework.ItemInstance");
-                var success = AccessTools.Method(_water, "OnActionSuccess", new[] { item })
+                var success = AccessTools.DeclaredMethod(_water, "OnActionSuccess", new[] { item })
                     ?? throw new MissingMethodException(_water.FullName, "OnActionSuccess");
                 hooks.Patch(success,
                     prefix: new HarmonyMethod(typeof(MushroomMisting), nameof(Before)),
@@ -108,7 +111,7 @@ namespace Schedule2.Growing
             internal readonly MistingProgress Progress;
             internal readonly string? Worker;
             internal readonly MushroomBedReading Start;
-            internal bool Active, Done;
+            internal bool Active, Done, Watered;
 
             internal Spray(Component bed, MistingProgress progress, string? worker) =>
                 (Bed, Progress, Worker, Start) = (bed, progress, worker, progress.Reading);
@@ -133,9 +136,28 @@ namespace Schedule2.Growing
                 if (!_ready || !GameBridge.IsHost || DispatchNative.Cast(__instance, _water) is not Component water ||
                     water == null || Target(water) is not { } bed || bed == null) return;
                 int id = water.GetInstanceID();
+                // Duplicate RPC/animation notifications for the same spray must
+                // not continually restart its clock. A real stop clears Started.
+                if (!Started.ContainsKey(id) || !Sprays.TryGetValue(id, out var running) || running.Bed != bed)
+                    Sprays.Remove(id);
                 Started[id] = water;
-                Sprays.Remove(id);
-                Observe(water, bed, GameBridge.GetMember(water, "_botanist"), Time.time);
+                var worker = GameBridge.GetMember(water, "_botanist");
+                if (InReach(water, bed, worker)) Observe(water, bed, worker, Time.time);
+            }
+            catch (Exception error) { Warn(error); }
+        }
+
+        // A co-op animation can already be running when the worker roster
+        // becomes available. Track the concrete action directly in that case.
+        private static void ActiveSpray(object __instance)
+        {
+            try
+            {
+                if (!_ready || !GameBridge.IsHost || __instance is not Component action || action == null ||
+                    Started.ContainsKey(action.GetInstanceID()) || DispatchNative.Cast(action, _water) is not Component water ||
+                    water == null || !Performing(water) || Target(water) is not { } bed || bed == null) return;
+                Started[action.GetInstanceID()] = water;
+                Sample(water, GameBridge.GetMember(water, "_botanist"), Time.time);
             }
             catch (Exception error) { Warn(error); }
         }
@@ -166,16 +188,24 @@ namespace Schedule2.Growing
                 state is 3 or "PerformingAction" || state == null && GameBridge.GetMember(water, "_performActionRoutine") != null;
         }
 
-        private static void Sample(Component water, object? employee, float now)
+        private static bool InReach(Component water, Component bed, object? employee)
         {
-            if (water == null || !Performing(water) || Target(water) is not { } bed || bed == null) return;
             // A navmesh arrival check can turn false while the botanist is
             // already spraying. Accept the animation only within reach.
             if (employee is Component worker && worker != null)
+                return (worker.transform.position - bed.transform.position).sqrMagnitude <= 9f;
+            return _atContainer?.Invoke(water, null) is true;
+        }
+
+        private static void Sample(Component water, object? employee, float now)
+        {
+            if (water == null || !Performing(water) || Target(water) is not { } bed || bed == null ||
+                !InReach(water, bed, employee)) return;
+            if (Sprays.TryGetValue(water.GetInstanceID(), out var prior) && prior.Bed != bed)
             {
-                if ((worker.transform.position - bed.transform.position).sqrMagnitude > 9f) return;
+                prior.Active = prior.Done = true;
+                return;
             }
-            else if (_atContainer?.Invoke(water, null) is false) return;
             Observe(water, bed, employee, now);
         }
 
@@ -209,7 +239,15 @@ namespace Schedule2.Growing
                 }
             }
             spray.Active = true;
-            if (!spray.Progress.Observe(reading, now)) spray.Done = true;
+            if (!spray.Progress.Observe(reading, now)) { spray.Done = true; return; }
+            // A native success event or a final polling sample can both be
+            // missed when the work routine exits between ticks. Commit while
+            // the same worker is still visibly misting this unchanged dry bed.
+            if (spray.Progress.Sustained(now))
+            {
+                spray.Watered = ApplyMoisture(new Mist(bed, reading));
+                spray.Done = spray.Watered;
+            }
         }
 
         private static void SampleWorker(object employee, float now)
@@ -270,7 +308,7 @@ namespace Schedule2.Growing
                     if (!spray.Active)
                     {
                         Finished.Add(pair.Key);
-                        if (!string.IsNullOrEmpty(spray.Worker))
+                        if (!_dryExit || spray.Watered || !string.IsNullOrEmpty(spray.Worker))
                             MelonCoroutines.Start(ReportChange(spray, _session));
                     }
                     if (spray.Done || !spray.Progress.Due(now, spray.Active)) continue;
@@ -284,14 +322,21 @@ namespace Schedule2.Growing
 
         private static IEnumerator ReportChange(Spray spray, int session)
         {
-            // Give the native write and the deferred recovery time to settle.
-            // This is a display reading only. It can never trigger watering.
+            // A late native snapshot can restore the old value when the NPC
+            // releases the bed. Recheck only a fill that we actually performed.
             for (int frame = 0; frame < 5; frame++) yield return null;
             try
             {
-                if (!_ready || session != _session || !GameBridge.IsHost || spray.Bed == null ||
-                    spray.Worker == null || Spraying.ContainsKey(spray.Worker)) yield break;
+                if (!_ready || session != _session || !GameBridge.IsHost || spray.Bed == null) yield break;
+                if (spray.Watered) ApplyMoisture(new Mist(spray.Bed, spray.Progress.Reading));
                 var after = Read(spray.Bed);
+                if (!_dryExit && spray.Start.StillDryWithoutGain(after))
+                {
+                    _dryExit = true;
+                    Logger.Msg($"Botanist stopped after {spray.Progress.ObservedSeconds:0.0}s of observed spray. " +
+                        $"Mushroom bed stayed at {after.Percent}% moisture.");
+                }
+                if (spray.Worker == null || Spraying.ContainsKey(spray.Worker)) yield break;
                 if (spray.Start.WasWatered(after) && after.Percent > spray.Start.Percent)
                     Recent[spray.Worker] = (Time.time + 30f, $"Mushroom bed · {spray.Start.Percent}% → {after.Percent}% moisture");
             }
@@ -350,8 +395,15 @@ namespace Schedule2.Growing
         {
             try
             {
-                if (__runOriginal && __state != null)
-                    MelonCoroutines.Start(Confirm(__state));
+                if (!__runOriginal || __state == null || !_ready || __state.Session != _session ||
+                    !GameBridge.IsHost || __state.Bed == null) return;
+                // A native success can add a small absolute amount to a large
+                // bed and leave it below the watering threshold. Only count a
+                // change inside that exact call, never a later player top-up.
+                var after = Read(__state.Bed);
+                if (after.NeedsMisting && __state.Before.WasWatered(after))
+                    __state = new Mist(__state.Bed, after);
+                MelonCoroutines.Start(Confirm(__state));
             }
             catch (Exception error) { Warn(error); }
         }
@@ -388,7 +440,7 @@ namespace Schedule2.Growing
                 if (!_reported)
                 {
                     _reported = true;
-                    Logger.Msg("Recovered and synced a botanist misting that left a mushroom bed dry.");
+                    Logger.Msg($"Botanist misted mushroom bed · {current.Percent}% → {Read(mist.Bed).Percent}% moisture, synced by host.");
                 }
                 return true;
             }

@@ -169,7 +169,13 @@ namespace Schedule2.Products
                 WatchStation(station);
                 if (CurrentJob(station) is { } active)
                 {
-                    SetText(__instance, "PreviewLabel", $"{active.Quantity} × {ItemManager.GetDefinition(active.ProductId)?.Name ?? "Mixed batch"}");
+                    var output = ItemManager.GetDefinition(active.ProductId);
+                    SetText(__instance, "PreviewLabel", $"{active.Quantity} × {output?.Name ?? "Mixed batch"}");
+                    if (output?.Icon != null && GameBridge.GetMember(__instance, "PreviewIcon") is Image current)
+                    {
+                        current.sprite = output.Icon;
+                        current.enabled = true;
+                    }
                     SetText(__instance, "PreviewPropertiesLabel", active.MinutesLeft is > 0
                         ? $"Mixing · {active.MinutesLeft} min left" : "Clear the output slot to collect");
                     return false;
@@ -195,10 +201,10 @@ namespace Schedule2.Products
                 SetText(__instance, "PreviewPropertiesLabel", composition);
                 if (GameBridge.GetMember(__instance, "PreviewIcon") is Image icon)
                 {
-                    var powder = unpressed == null ? null : ItemManager.GetDefinition(PillBatches.PowderBag);
+                    var powder = unpressed == null ? null : PillBatches.PowderIcon(batch.Primary);
                     var hybrid = BlendRecipe.SpecialName(batch) is { } name ? HybridArt.Icon(name) : null;
                     var accent = Core.Effects.EffectPlan.FromBatch(plan.Recipe.Descriptor.Composition);
-                    icon.sprite = powder?.Icon ?? hybrid ?? (accent == null ? null : ItemManager.GetDefinition(accent.Value.Main.Id)?.Icon)
+                    icon.sprite = powder ?? hybrid ?? (accent == null ? null : ItemManager.GetDefinition(accent.Value.Main.Id)?.Icon)
                         ?? plan.Source.Icon;
                     icon.enabled = icon.sprite != null;
                 }

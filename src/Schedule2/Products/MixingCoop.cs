@@ -234,6 +234,8 @@ namespace Schedule2.Products
             _brickStroke = null;
             BrickVisuals.Clear();
             HandlerStrokes.Clear();
+            _nextPressCheck = 0;
+            _pressReported = _finishReported = false;
             _watching = _errorKey = null;
             _deadline = _errorUntil = _nextQuery = 0;
         }
