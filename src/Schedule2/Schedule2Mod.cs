@@ -14,7 +14,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.145", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.146", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -74,6 +74,7 @@ namespace Schedule2
 
         public override void OnDeinitializeMelon()
         {
+            SteamGuestSessions.Unbind();
             UnsubscribeLifecycleEvents();
             CartelPresence.Stop();
             PatrolShift.Stop();
@@ -95,7 +96,11 @@ namespace Schedule2
         {
             // Subscribe before the property and product preload work can hold
             // up the first snapshot. OnPreLoad rechecks the live network manager.
-            if (sceneName == "Main") BunkerJoin.Begin();
+            if (sceneName == "Main")
+            {
+                SteamGuestSessions.Bind();
+                BunkerJoin.Begin();
+            }
             BunkerProperty.SceneLoaded(sceneName);
         }
 
@@ -225,6 +230,7 @@ namespace Schedule2
 
         private void HandlePreLoad()
         {
+            SteamGuestSessions.Bind();
             FrameTiming.Reset();
             foreach (ISchedule2Module module in _modules)
             {
@@ -241,6 +247,7 @@ namespace Schedule2
 
         private void HandleLoadComplete()
         {
+            SteamGuestSessions.Bind();
             foreach (ISchedule2Module module in _modules)
             {
                 try
