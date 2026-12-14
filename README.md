@@ -2,9 +2,9 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.139 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.139/Schedule2-v0.1.139-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.139)
+**[Download Schedule 2 v0.1.140 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.140/Schedule2-v0.1.140-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.140)
 
-For co-op, update the host and every joining player to v0.1.139 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Select a Chemist on the clipboard and choose **Lab jobs** to manage a Pill Press or Blotter Station. The same jobs are available under **Crew**. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
+For co-op, update the host and every joining player to v0.1.140 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Select a Chemist on the clipboard and choose **Lab jobs** to manage a Pill Press or Blotter Station. The same jobs are available under **Crew**. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
 
 ---
 
@@ -152,6 +152,8 @@ Both players can open **Phone → Dispatch**. The host sets driver routes on the
 
 ### Assigning a Chemist
 
+For **2C-B at a Mixing Station**, use the Chemist’s regular **Stations** list on the clipboard. Load loose tablets or **Unpressed 2C-B Mix** and a compatible additive, then close the station. Once both slots meet its start threshold, the Chemist can start the batch and return to other work. The output is the same unpressed mix you get by pressing **Begin**. This uses the existing station slot.
+
 1. Place a **Pill Press** or **Blotter Station** and storage shelves at the Chemist’s property. Assign a locker and leave wages as usual.
 2. As host, select one Chemist on the management clipboard and choose **Lab jobs → Assign station**. The regular **Stations** list stays available for base-game equipment. You can also use **Phone → Dispatch → Crew → tap the Chemist → Assign station**. Both menus manage the same jobs.
 3. Pick the station, supply shelf, recipe and output shelf. Check the details and tap **Assign Chemist**. Stock loose mixes on the supply shelf first so they appear in the recipe list.
@@ -195,7 +197,7 @@ Guest clients can load the item definitions in shared storage. Purchases, action
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.139/Schedule2-v0.1.139-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.140/Schedule2-v0.1.140-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

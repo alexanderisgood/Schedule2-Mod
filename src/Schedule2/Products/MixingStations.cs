@@ -183,7 +183,9 @@ namespace Schedule2.Products
                 if (batch.Substances.Count > 1 && batch.Cuts == 0)
                     composition += $"\n{BlendRecipe.CompatibilityFor(batch)} compatibility";
                 SetText(__instance, "PreviewLabel", $"{plan.OutputUnits} × {label}");
-                SetText(__instance, "PreviewPropertiesLabel", unpressed == null ? composition : $"{composition}\n{PressHint(plan.Recipe)}");
+                // The instruction above the slots already says how to finish a
+                // powder. Repeating it here draws the last line over Begin.
+                SetText(__instance, "PreviewPropertiesLabel", composition);
                 if (GameBridge.GetMember(__instance, "PreviewIcon") is Image icon)
                 {
                     var powder = unpressed == null ? null : ItemManager.GetDefinition(PillBatches.PowderBag);
@@ -291,7 +293,7 @@ namespace Schedule2.Products
             return false;
         }
 
-        // Local and remote clicks share one transaction. Only the host reads
+        // Players and Chemists share one transaction. Only the host reads
         // the live slots, computes yield, debits ingredients and creates output.
         private static string StartJob(object station, string key, Plan plan)
         {

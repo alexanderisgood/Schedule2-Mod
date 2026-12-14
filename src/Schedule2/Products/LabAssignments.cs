@@ -22,9 +22,16 @@ namespace Schedule2.Products
         private static string SiteCode(object item, string member) =>
             GameBridge.GetMember(item, member) is { } site ? DispatchNative.ReadString(site, "PropertyCode") : "";
 
-        private static (int Used, int Limit) NativeSlots(Component worker)
+        private static object? WorkerConfig(Component worker)
         {
             var config = GameBridge.GetMember(worker, "configuration") ?? GameBridge.GetMember(worker, "Configuration");
+            return config != null && GameBridge.GetGameType("ScheduleOne.Management.ChemistConfiguration") is { } type
+                ? DispatchNative.Cast(config, type) ?? config : config;
+        }
+
+        private static (int Used, int Limit) NativeSlots(Component worker)
+        {
+            var config = WorkerConfig(worker);
             if (config == null) return (0, 4);
             var stations = GameBridge.GetMember(config, "Stations");
             int used = GameBridge.GetMember(config, "TotalStations") as int? ?? 0;
