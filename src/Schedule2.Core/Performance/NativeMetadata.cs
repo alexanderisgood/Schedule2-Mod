@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -15,7 +16,7 @@ namespace Schedule2.Core.Performance
         private static readonly Accessor?[] Recent = new Accessor?[512];
         private static readonly ConcurrentDictionary<Type, PropertyInfo?> Instances = new();
         private static readonly ConcurrentDictionary<string, Type> Types = new();
-        private static readonly ConcurrentDictionary<string, (int Generation, int At)> Misses = new();
+        private static readonly ConcurrentDictionary<string, MissingType> Misses = new();
         private static int _generation;
 
         static NativeMetadata()
@@ -68,30 +69,58 @@ namespace Schedule2.Core.Performance
                 return null;
             })?.GetValue(null);
 
+        // Only Reflection.Emit assemblies can gain a type without an AssemblyLoad
+        // event. Keep them weak so an optional name cannot pin a collectible plugin.
+        private sealed class MissingType
+        {
+            internal readonly int Generation;
+            internal readonly string Interop;
+            internal readonly List<WeakReference<Assembly>>? Dynamic;
+            internal int CheckedAt;
+
+            internal MissingType(int generation, string interop, List<WeakReference<Assembly>>? dynamic)
+            {
+                Generation = generation;
+                Interop = interop;
+                Dynamic = dynamic;
+                CheckedAt = Environment.TickCount;
+            }
+        }
+
+        private static Type? Find(Assembly assembly, string name, string interop)
+        {
+            try { return assembly.GetType(interop, false) ?? assembly.GetType(name, false); }
+            catch (Exception e) when (e is TypeLoadException || e is ReflectionTypeLoadException ||
+                e is FileNotFoundException || e is FileLoadException || e is BadImageFormatException)
+            {
+                // Other mods can have unresolved dependencies.
+                return null;
+            }
+        }
+
         public static Type? GameType(string name)
         {
             if (Types.TryGetValue(name, out var cached)) return cached;
-            // Optional names differ between Mono and IL2CPP. A new assembly
-            // invalidates misses immediately. Retry generated types as well.
             int generation = Volatile.Read(ref _generation);
-            int now = Environment.TickCount;
-            if (Misses.TryGetValue(name, out var miss) && miss.Generation == generation &&
-                unchecked((uint)(now - miss.At)) < 1000u) return null;
+            if (Misses.TryGetValue(name, out var miss) && miss.Generation == generation)
+            {
+                int now = Environment.TickCount;
+                if (miss.Dynamic == null || unchecked((uint)(now - Volatile.Read(ref miss.CheckedAt))) < 1000u)
+                    return null;
+                Volatile.Write(ref miss.CheckedAt, now);
+                foreach (var weak in miss.Dynamic)
+                    if (weak.TryGetTarget(out var emitted) && Find(emitted, name, miss.Interop) is { } type)
+                        return Types.GetOrAdd(name, type);
+                return null;
+            }
             string interop = "Il2Cpp" + name;
+            List<WeakReference<Assembly>>? dynamic = null;
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
-                try
-                {
-                    var type = assembly.GetType(interop, false) ?? assembly.GetType(name, false);
-                    if (type != null) return Types.GetOrAdd(name, type);
-                }
-                catch (Exception e) when (e is TypeLoadException || e is ReflectionTypeLoadException ||
-                    e is FileNotFoundException || e is FileLoadException || e is BadImageFormatException)
-                {
-                    // Other mods can have unresolved dependencies.
-                }
+                if (Find(assembly, name, interop) is { } type) return Types.GetOrAdd(name, type);
+                if (assembly.IsDynamic) (dynamic ??= new()).Add(new WeakReference<Assembly>(assembly));
             }
-            Misses[name] = (generation, now);
+            Misses[name] = new MissingType(generation, interop, dynamic);
             return null;
         }
     }

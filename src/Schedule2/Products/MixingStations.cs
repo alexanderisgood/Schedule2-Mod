@@ -87,10 +87,13 @@ namespace Schedule2.Products
                 else return true;
                 return false;
             }
-            if (!IsSpecial(id) || Packaged(__0)) return true;
+            // This prefix runs for every inventory slot. Only the viewed mixer
+            // can accept a non-packet override, so skip registry and packaging
+            // lookups for ordinary storage and transfer probes.
             var ui = GameBridge.NativeSingleton(Interface);
             if (ui == null || GameBridge.GetMember(ui, "Station") is not { } station ||
                 GameBridge.GetMember(station, "MixerSlot") is not { } mixer || !SameSlot(mixer, __instance)) return true;
+            if (!IsSpecial(id) || Packaged(__0)) return true;
             __result = true;
             return false;
         }
@@ -347,8 +350,9 @@ namespace Schedule2.Products
 
         private static void Finish(object __instance)
         {
-            if (!Ready || !GameBridge.IsHost || !ClinicModule.Ready || _transferring ||
-                CurrentJob(__instance) is not { } job) return;
+            // Every placed mixer gets OnMinPass, including idle stations.
+            if (!Ready || !ClinicModule.Ready || _transferring || MarketSaveData.MixerJobs is not { Count: > 0 } ||
+                !GameBridge.IsHost || CurrentJob(__instance) is not { } job) return;
             object? ui = GameBridge.NativeSingleton(Interface);
             if (ui == null || GameBridge.GetMember(ui, "Station") is not { } viewed || !SameSlot(viewed, __instance))
                 ui = null;

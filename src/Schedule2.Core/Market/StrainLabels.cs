@@ -26,6 +26,13 @@ namespace Schedule2.Core.Market
         }
 
         public bool Hidden(string id) => _labels.ContainsKey(id);
+        public bool AnyListed(ISet<string> listings)
+        {
+            foreach (var strain in _labels.Values)
+                if (listings.Contains(strain)) return true;
+            return false;
+        }
+
         public string Listing(string id) => _labels.TryGetValue(id, out string? strain) ? strain : id;
         public void Reset() => _labels.Clear();
 

@@ -43,7 +43,7 @@ namespace Schedule2.Products
                 var listed = new HashSet<string>(ProductManager.ListedProducts.Select(p => p.ID),
                     StringComparer.OrdinalIgnoreCase);
                 HideOldRows(listed);
-                if (!GameBridge.IsHost || listed.Count == 0) return;
+                if (!GameBridge.IsHost || listed.Count == 0 || !Labels.AnyListed(listed)) return;
                 foreach (var npc in DispatchNative.Dealers())
                 {
                     CheckSlots(DispatchNative.DealerInventory(npc));

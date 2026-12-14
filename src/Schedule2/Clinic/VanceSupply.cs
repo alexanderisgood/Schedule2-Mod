@@ -17,19 +17,27 @@ namespace Schedule2.Clinic
         private static int Now => ClinicModule.Now;
         private static int Rank => ClinicModule.Rank;
         private const string QuestId = "a130a5e4-5da8-4f09-b20e-0cec234cce56";
+        private static NPCSupplier? _restoredSupplier;
 
         internal static SecondOpinionQuest? Quest { get; private set; }
 
-        internal static void Reset() => Quest = null;
+        internal static void Reset()
+        {
+            _restoredSupplier = null;
+            Quest = null;
+        }
 
         internal static void Refresh(DrVanceNPC? doctor = null)
         {
             if (!GameBridge.IsHost) return;
-            if (State.SecondOpinion)
+            // Unlock sends a network request. Native deliveries have their own
+            // relationship gate and can stay disabled after the supplier unlock.
+            // Restore once per spawned Vance, retrying if his component isn't ready.
+            if (State.SecondOpinion && doctor?.Supplier is { } supplier &&
+                !ReferenceEquals(_restoredSupplier, supplier) && supplier.IsSupplier)
             {
-                var supplier = (doctor ?? NPC.Get(DrVanceNPC.Id))?.Supplier;
-                if (supplier != null && !supplier.DeliveriesEnabled)
-                    supplier.Unlock();
+                if (!supplier.DeliveriesEnabled) supplier.Unlock();
+                _restoredSupplier = supplier;
             }
 
             if (!State.SecondOpinion && !State.QuestOffered && !SecondOpinionQuest.Eligible(State, Rank)) return;
@@ -66,6 +74,7 @@ namespace Schedule2.Clinic
 
             Refresh();
             supplier.Unlock();
+            _restoredSupplier = supplier;
             State.SecondOpinion = true;
             State.VanceTrust = Math.Min(100, State.VanceTrust + 10);
             Quest?.Conclude();

@@ -7,6 +7,7 @@ using MelonLoader;
 using S1API.Entities;
 using S1API.Logging;
 using S1API.Vehicles;
+using Schedule2.Core.Performance;
 using Schedule2.Properties;
 using UnityEngine;
 using UnityEngine.AI;
@@ -216,6 +217,7 @@ namespace Schedule2.Logistics
             float nextJobUpdate = 0f;
             while (true)
             {
+                var timing = FrameTiming.Measure(FrameArea.Dispatch);
                 bool updateJobs = Time.unscaledTime >= nextJobUpdate;
                 bool steering = false;
                 if (Time.timeScale > 0f && GameBridge.IsHost && DispatchSaveData.Drivers is { } drivers)
@@ -248,6 +250,7 @@ namespace Schedule2.Logistics
                     DispatchClipboard.Refresh();
                     nextJobUpdate = Time.unscaledTime + .65f;
                 }
+                timing.Dispose();
                 yield return steering ? maneuverWait : wait;
             }
         }

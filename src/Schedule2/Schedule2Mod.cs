@@ -8,12 +8,13 @@ using S1API.Logging;
 using Schedule2.Arcade;
 using Schedule2.Assets;
 using Schedule2.Config;
+using Schedule2.Core.Performance;
 using Schedule2.Market;
 using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.142", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.143", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -100,30 +101,48 @@ namespace Schedule2
 
         public override void OnUpdate()
         {
+            FrameTiming.BeginFrame(Logger);
             // The local press must release its camera even while the connection
             // or the clinic is changing state.
-            PressLever.Tick();
-            BunkerJoin.Tick();
-            CoopLink.Tick();
-            Boards.BoostBoard.Tick();
-            Growing.MushroomMisting.Tick();
-            DrugScreenEffects.RestoreCamera();
-            MarketMessages.UpdateNameInput();
-            MixingJournalApp.Tick();
-            CustomerPhoneApp.Tick();
-            Logistics.DispatchPhoneApp.Tick();
-            ProductRecipePanel.Tick();
-            RegionInfluence.Tick();
-            CustomerAddictionUI.UpdateHover();
-            BunkerProperty.Tick();
-            NelsonCall.Tick();
-            ArcadeModule.Tick();
+            using (FrameTiming.Measure(FrameArea.Gameplay)) PressLever.Tick();
+            using (FrameTiming.Measure(FrameArea.Coop))
+            {
+                BunkerJoin.Tick();
+                CoopLink.Tick();
+            }
+            using (FrameTiming.Measure(FrameArea.Gameplay))
+            {
+                Boards.BoostBoard.Tick();
+                Growing.MushroomMisting.Tick();
+                DrugScreenEffects.RestoreCamera();
+            }
+            using (FrameTiming.Measure(FrameArea.Phone))
+            {
+                MarketMessages.UpdateNameInput();
+                MixingJournalApp.Tick();
+                CustomerPhoneApp.Tick();
+                Logistics.DispatchPhoneApp.Tick();
+                ProductRecipePanel.Tick();
+                RegionInfluence.Tick();
+                CustomerAddictionUI.UpdateHover();
+            }
+            using (FrameTiming.Measure(FrameArea.Bunker)) BunkerProperty.Tick();
+            using (FrameTiming.Measure(FrameArea.Gameplay))
+            {
+                NelsonCall.Tick();
+                ArcadeModule.Tick();
+            }
         }
 
-        public override void OnFixedUpdate() => Boards.BoostBoard.PhysicsTick();
+        public override void OnFixedUpdate()
+        {
+            using var timing = FrameTiming.Measure(FrameArea.BoardPhysics);
+            Boards.BoostBoard.PhysicsTick();
+        }
 
         public override void OnLateUpdate()
         {
+            using var timing = FrameTiming.Measure(FrameArea.LateUpdate);
             PlaytestSettings.LateUpdate();
             DrugScreenEffects.LateUpdate();
             MarketMessages.KeepGroupPinned();
@@ -206,6 +225,7 @@ namespace Schedule2
 
         private void HandlePreLoad()
         {
+            FrameTiming.Reset();
             foreach (ISchedule2Module module in _modules)
             {
                 try
@@ -232,10 +252,12 @@ namespace Schedule2
                     Logger.Error($"Module '{module.GetType().Name}' failed during OnLoadComplete(): {ex}");
                 }
             }
+            FrameTiming.Reset(loaded: true);
         }
 
         private void HandlePreSceneChange()
         {
+            FrameTiming.Reset();
             ProductRecipePanel.Reset();
             CoopLink.Reset();
             NelsonCall.Reset();

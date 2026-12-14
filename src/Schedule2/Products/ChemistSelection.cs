@@ -39,9 +39,13 @@ namespace Schedule2.Products
             id = DispatchNative.ReadString(worker, "ID");
             return _workersEnabled && id.Length != 0 && !Trips.ContainsKey(id) && worker.gameObject.activeInHierarchy &&
                 GameBridge.GetMember(worker, "Fired") is not true && Time.timeScale > 0 &&
-                !TimeManager.SleepInProgress && !TimeManager.IsEndOfDay &&
                 LabSaveData.Orders != null && LabSaveData.Batches != null;
         }
+
+        // Both time checks cross into native singletons. Only query them for
+        // an eligible mixer, then check again when the worker claims it.
+        private static bool CanVisitMixer(Component worker) =>
+            !TimeManager.SleepInProgress && !TimeManager.IsEndOfDay && WaitReason(worker).Note == null;
 
         // CanStartMix must stay false for a special recipe. Extend only the
         // Chemist's ready list, keeping all vanilla choices in their own order.
@@ -57,7 +61,7 @@ namespace Schedule2.Products
                 {
                     if (Retrying(machine) || DispatchNative.Items(__result).Any(m => MixingStations.SameSlot(m, machine)))
                         continue;
-                    if (!checkedWork && WaitReason(worker).Note != null) return;
+                    if (!checkedWork && !CanVisitMixer(worker)) return;
                     checkedWork = true;
                     if (MixingStations.OfferMix(worker, machine, out _) == null) continue;
                     DispatchNative.Method(__result, "Add", 1)?.Invoke(__result, new object[] { machine });
@@ -74,7 +78,7 @@ namespace Schedule2.Products
             {
                 if (!MixingStations.HasChemistInput(__0)) return true;
                 if (!ClinicModule.Ready || AsChemist(__instance) is not { } worker ||
-                    !CanSelectMixer(worker, out id) || WaitReason(worker).Note != null) return false;
+                    !CanSelectMixer(worker, out id) || !CanVisitMixer(worker)) return false;
 
                 // Re-read the clipboard. A selector call never reserves stock
                 // or a worker, and the player may have reassigned the machine.

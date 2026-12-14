@@ -22,6 +22,7 @@ namespace Schedule2.Products
         private static readonly Dictionary<string, string> LastServed = new();
         private static readonly Dictionary<string, float> MixerRetry = new();
         private static readonly Dictionary<(Type, string), MethodInfo?> WorkerMethods = new();
+        private static readonly Dictionary<Enum, bool> ChemistRoles = new();
 
         private static void InstallWorkers()
         {
@@ -87,6 +88,17 @@ namespace Schedule2.Products
         internal static string JobNote(LabOrder order) =>
             Benches.TryGetValue(order.Id, out var b) ? b.Status : "Waiting for the next shift";
 
+        // The roster exposes EEmployeeType even through base Employee wrappers.
+        // Re-read each worker's role, but resolve each enum name only once.
+        private static bool HasChemistRole(object employee)
+        {
+            var value = GameBridge.GetMember(employee, "EmployeeType");
+            if (value is not Enum role) return value?.ToString() == "Chemist";
+            if (!ChemistRoles.TryGetValue(role, out bool chemist))
+                ChemistRoles[role] = chemist = role.ToString() == "Chemist";
+            return chemist;
+        }
+
         private static void TickWorkers(float now)
         {
             if (Strokes.Count != 0) UpdateStrokes();
@@ -118,7 +130,7 @@ namespace Schedule2.Products
                     if (found == null) crew[id] = employee;
                     continue;
                 }
-                if (GameBridge.GetMember(employee, "EmployeeType")?.ToString() == "Chemist")
+                if (HasChemistRole(employee))
                     crew.TryAdd(id ?? DispatchNative.ReadString(employee, "ID"), employee);
             }
             foreach (var (id, employee) in crew)

@@ -7,6 +7,7 @@ using S1API.Entities;
 using S1API.Logging;
 using S1API.Products;
 using Schedule2.Core.Opioids;
+using Schedule2.Core.Performance;
 using UnityEngine;
 
 namespace Schedule2.Products
@@ -77,6 +78,7 @@ namespace Schedule2.Products
             while (true)
             {
                 yield return wait;
+                using var timing = FrameTiming.Measure(FrameArea.Equipment);
                 float now = Time.unscaledTime;
                 if (now < nextCheck) continue;
                 wait = idle;

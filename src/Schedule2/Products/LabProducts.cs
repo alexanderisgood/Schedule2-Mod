@@ -14,6 +14,7 @@ using Schedule2.Clinic;
 using Schedule2.Core.Effects;
 using Schedule2.Core.Lab;
 using Schedule2.Core.Market;
+using Schedule2.Core.Performance;
 using Schedule2.Logistics;
 using UnityEngine;
 using ItemCreator = S1API.Items.Storable.ItemCreator;
@@ -168,6 +169,7 @@ namespace Schedule2.Products
 
         private static void DiscoverCarriedProduct()
         {
+            using var timing = FrameTiming.Measure(FrameArea.Discovery);
             if (_mdmaKnown && _twoCbKnown || LabSaveData.Batches == null || !GameBridge.IsHost) return;
             bool first = !_readDiscoveries;
             if (first) ReadDiscoveries();

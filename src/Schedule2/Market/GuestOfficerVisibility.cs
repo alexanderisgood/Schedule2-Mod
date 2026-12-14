@@ -1,8 +1,6 @@
 using System;
-using System.Reflection;
 using S1API.Cutscenes;
 using S1API.Entities;
-using S1API.Entities.NPCs.PoliceOfficers;
 using S1API.GameTime;
 using S1API.Logging;
 using Schedule2.Core.Market;
@@ -16,24 +14,13 @@ namespace Schedule2.Market
     {
         private static readonly Log Logger = new("Schedule2.Officers");
         private static readonly GuestOfficerRecovery Recovery = new();
-        // Built-in wrappers resolve the canonical NPC from NPCManager.NPCRegistry.
-        // A client need not have populated the police simulation's active list.
-        private static readonly Func<NPC?>[] Officers =
-        {
-            NPC.Get<OfficerBailey>, NPC.Get<OfficerCooper>, NPC.Get<OfficerGreen>,
-            NPC.Get<OfficerHoward>, NPC.Get<OfficerJackson>, NPC.Get<OfficerLee>,
-            NPC.Get<OfficerLopez>, NPC.Get<OfficerMurphy>, NPC.Get<OfficerOakley>
-        };
         private struct SeenOfficer
         {
             internal NPC? Wrapper;
             internal SkinnedMeshRenderer? Body;
-            internal float ResolveAt;
         }
 
-        private static readonly SeenOfficer[] Seen = new SeenOfficer[Officers.Length];
-        private static readonly FieldInfo? Native = typeof(NPC).GetField("S1NPC",
-            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        private static readonly SeenOfficer[] Seen = new SeenOfficer[PatrolShift.OfficerCount];
         private static bool _running, _warned, _refreshLogged;
         private static int _index;
         private static float _next;
@@ -66,30 +53,24 @@ namespace Schedule2.Market
             if (now < _next) return;
             // One slot per frame at most, even after a long frame. An unseen or
             // obstructed officer still misses that round of consecutive samples.
-            float interval = .75f / Officers.Length;
+            float interval = .75f / Seen.Length;
             if (now - _next >= interval) _next = now;
             _next += interval;
             int index = _index;
-            _index = (index + 1) % Officers.Length;
+            _index = (index + 1) % Seen.Length;
             if (index == 0) Recovery.BeginSample();
             try
             {
                 if (Time.timeScale <= 0 || !VisibilityClient.IsRemote()) return;
                 ref var seen = ref Seen[index];
-                if (seen.Wrapper == null || now >= seen.ResolveAt)
-                {
-                    var current = Officers[index]();
-                    if (!ReferenceEquals(seen.Wrapper, current)) seen.Body = null;
-                    seen.Wrapper = current;
-                    seen.ResolveAt = now + 5;
-                }
-                var officer = seen.Wrapper;
-                if (officer == null || (Native?.GetValue(officer) ?? GameBridge.GetMember(officer, "S1NPC")) is not Behaviour npc ||
-                    npc == null || !npc.isActiveAndEnabled)
+                var officer = PatrolShift.ResolveOfficer(index, now, out var npc);
+                if (officer == null || npc == null || !npc.isActiveAndEnabled)
                 {
                     seen = default;
                     return;
                 }
+                if (!ReferenceEquals(seen.Wrapper, officer)) seen.Body = null;
+                seen.Wrapper = officer;
                 Inspect(officer, npc, ref seen);
             }
             catch (Exception error)

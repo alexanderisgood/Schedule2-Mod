@@ -17,6 +17,7 @@ namespace Schedule2
     internal static class GameBridge
     {
         private static readonly ConcurrentDictionary<Type, MethodInfo> ComponentMethods = new();
+        private static readonly ConcurrentDictionary<Type, MethodInfo?> InventoryMethods = new();
         private static readonly Lazy<Func<bool>?> ServerState = new Lazy<Func<bool>?>(() =>
         {
             Type? instanceFinder = GetGameType("FishNet.InstanceFinder");
@@ -100,7 +101,8 @@ namespace Schedule2
         {
             object? inventory = NativeSingleton("ScheduleOne.PlayerScripts.PlayerInventory");
             if (inventory == null) yield break;
-            object? slots = AccessTools.Method(inventory.GetType(), "GetAllInventorySlots", Type.EmptyTypes)
+            object? slots = InventoryMethods.GetOrAdd(inventory.GetType(),
+                static type => AccessTools.Method(type, "GetAllInventorySlots", Type.EmptyTypes))
                 ?.Invoke(inventory, null) ?? GetMember(inventory, "hotbarSlots");
             if (slots == null) yield break;
 

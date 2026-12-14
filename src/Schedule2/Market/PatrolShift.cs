@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using S1API.Entities;
+using S1API.Entities.NPCs.PoliceOfficers;
 using S1API.GameTime;
 using S1API.Items;
 using S1API.Logging;
 using Schedule2.Core.Market;
+using Schedule2.Core.Performance;
 using Schedule2.Logistics;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -14,15 +16,18 @@ namespace Schedule2.Market
 {
     public sealed class PatrolShift : ISchedule2Module
     {
-        private static readonly string[] Roster =
+        private static readonly Func<NPC?>[] Roster =
         {
-            "officerbailey", "officercooper", "officergreen", "officerhoward", "officerjackson",
-            "officerlee", "officerlopez", "officermurphy", "officeroakley"
+            NPC.Get<OfficerBailey>, NPC.Get<OfficerCooper>, NPC.Get<OfficerGreen>,
+            NPC.Get<OfficerHoward>, NPC.Get<OfficerJackson>, NPC.Get<OfficerLee>,
+            NPC.Get<OfficerLopez>, NPC.Get<OfficerMurphy>, NPC.Get<OfficerOakley>
         };
         private static readonly string[] StandardItems = { "m1911", "revolver" };
         private static readonly Log Logger = new("Schedule2.Patrol");
         private static readonly Dictionary<int, GameObject> Props = new();
-        private static readonly NPC?[] Officers = new NPC?[Roster.Length];
+        private static readonly (NPC? Wrapper, Behaviour? Native, float ResolveAt)[] Officers =
+            new (NPC?, Behaviour?, float)[Roster.Length];
+        internal static int OfficerCount => Roster.Length;
         private static GameObject? _model;
         private static Material[]? _paint;
         private static bool _running, _warned;
@@ -53,17 +58,52 @@ namespace Schedule2.Market
             _warned = false;
         }
 
+        // The guest and the game tick share one lookup. A missing ID would otherwise
+        // make S1API inspect every NPC's data and search every built-in wrapper type.
+        internal static NPC? ResolveOfficer(int index, float now, out Behaviour? native)
+        {
+            ref var entry = ref Officers[index];
+            native = entry.Native;
+            if (now < entry.ResolveAt && (entry.Wrapper == null || native != null)) return entry.Wrapper;
+
+            // Retry a destroyed object immediately. Stagger subsequent retries, including
+            // failed constructors, while inactive live objects can wake at any time.
+            entry = (null, null, now + 5f + index * .15f);
+            native = null;
+            var wrapper = Roster[index]();
+            if (wrapper == null) return null;
+            native = GameBridge.GetMember(wrapper, "S1NPC") as Behaviour;
+            if (native == null)
+            {
+                // Get<T> can still return the first wrapper while it is being retired.
+                foreach (var replacement in NPC.All)
+                {
+                    if (replacement == null || replacement.GetType() != wrapper.GetType() ||
+                        GameBridge.GetMember(replacement, "S1NPC") is not Behaviour live || live == null) continue;
+                    native = live;
+                    wrapper = replacement;
+                    break;
+                }
+                if (native == null) return null;
+            }
+            entry.Wrapper = wrapper;
+            entry.Native = native;
+            return wrapper;
+        }
+
         private static void Tick()
         {
+            using var timing = FrameTiming.Measure(FrameArea.Patrol);
             if (!_running || Player.Local == null || TimeManager.SleepInProgress || TimeManager.IsEndOfDay) return;
             int day = TimeManager.ElapsedDays;
+            float now = Time.unscaledTime;
             var hands = new Transform?[Roster.Length];
             for (int i = 0; i < Roster.Length; i++)
             {
                 try
                 {
-                    var officer = Officers[i] ??= NPC.Get(Roster[i]);
-                    if (officer == null || officer.Transform == null) { Officers[i] = null; continue; }
+                    var officer = ResolveOfficer(i, now, out _);
+                    if (officer == null) continue;
                     if (GameBridge.IsHost) Refresh(officer, day, i);
                     if (!officer.IsVisible || !officer.IsConscious || officer.IsInBuilding || officer.IsInVehicle ||
                         officer.IsPanicking || !officer.Transform.gameObject.activeInHierarchy) continue;

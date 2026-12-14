@@ -6,6 +6,7 @@ using S1API.Logging;
 using S1API.Map;
 using Schedule2.Clinic;
 using Schedule2.Core.Market;
+using Schedule2.Core.Performance;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -51,6 +52,7 @@ namespace Schedule2.Market
 
         private static void Tick()
         {
+            using var timing = FrameTiming.Measure(FrameArea.Cartel);
             try
             {
                 if (!_running || !GameBridge.IsHost || Player.Local == null) return;

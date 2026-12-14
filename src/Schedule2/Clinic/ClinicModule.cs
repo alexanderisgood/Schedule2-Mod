@@ -10,6 +10,7 @@ using Schedule2.Config;
 using Schedule2.Core.Clinic;
 using Schedule2.Core.Minigame;
 using Schedule2.Core.Opioids;
+using Schedule2.Core.Performance;
 using Schedule2.Minigame;
 using Schedule2.Products;
 using UnityEngine;
@@ -205,6 +206,7 @@ namespace Schedule2.Clinic
             {
                 try
                 {
+                    using var timing = FrameTiming.Measure(refreshCuts ? FrameArea.Recipes : FrameArea.Clinic);
                     ClinicLocation.TickPlacement();
                     float now = Time.unscaledTime;
                     bool refreshed = false;

@@ -93,6 +93,17 @@ public class NativeMetadataTests
     }
 
     [Fact]
+    public void AnAlreadyLoadedDynamicAssemblyCanGainAnOptionalType()
+    {
+        string name = "Fixtures.GeneratedType" + Guid.NewGuid().ToString("N");
+        var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName(name), AssemblyBuilderAccess.Run);
+        var module = assembly.DefineDynamicModule("Fixture");
+        Assert.Null(NativeMetadata.GameType(name));
+        var type = module.DefineType(name, TypeAttributes.Public).CreateType();
+        Assert.True(SpinWait.SpinUntil(() => NativeMetadata.GameType(name) == type, TimeSpan.FromSeconds(4)));
+    }
+
+    [Fact]
     public void AnAssemblyLoadInvalidatesMissesAndInteropWinsWithinAnAssembly()
     {
         Assert.Same(typeof(Owner), NativeMetadata.GameType(typeof(Owner).FullName!));

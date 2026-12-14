@@ -11,6 +11,22 @@ public sealed class StrainAndSaleTests
     private static readonly Dictionary<string, int> Order = new() { [Gdp] = 7 };
 
     [Fact]
+    public void DealerStockScanOnlyNeedsCurrentlyAdvertisedStrains()
+    {
+        var labels = new StrainLabels();
+        Assert.True(labels.Register(Cut, BatchComposition.Single("weed", 1), Gdp, null));
+        var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Cut, "ogkush" };
+        Assert.False(labels.AnyListed(listed));
+        listed.Add(Gdp.ToUpperInvariant());
+        Assert.True(labels.AnyListed(listed));
+        listed.Remove(Gdp);
+        Assert.False(labels.AnyListed(listed));
+        listed.Add(Gdp);
+        labels.Reset();
+        Assert.False(labels.AnyListed(listed));
+    }
+
+    [Fact]
     public void OldSingleCutsAndNewRecutsKeepOneLabel()
     {
         var labels = new StrainLabels();

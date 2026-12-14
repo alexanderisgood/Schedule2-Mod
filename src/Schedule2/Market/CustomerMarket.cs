@@ -15,6 +15,7 @@ using S1API.Messaging;
 using S1API.Products;
 using Schedule2.Clinic;
 using Schedule2.Core.Market;
+using Schedule2.Core.Performance;
 using Schedule2.Playtest;
 using Schedule2.Products;
 using UnityEngine;
@@ -339,6 +340,7 @@ namespace Schedule2.Market
                 int day = -1, revision = _buyerRevision;
                 try
                 {
+                    using var timing = FrameTiming.Measure(FrameArea.MarketScan);
                     if (ClinicModule.Ready && Player.Local != null)
                     {
                         GroupSync.Request();
@@ -359,23 +361,29 @@ namespace Schedule2.Market
 
                 // Each customer and relationship lookup crosses into the game.
                 // Keep the current membership intact until a complete pass is ready.
-                for (int first = 0; preparing != null && first < roster.Count; first += perFrame)
+                // Stop early on expensive native lookups. The lower bound keeps
+                // an ordinary town roster moving even on a very slow machine.
+                int minimum = Math.Clamp((roster.Count + 15) / 16, 4, perFrame);
+                for (int next = 0; preparing != null && next < roster.Count;)
                 {
                     yield return null;
                     try
                     {
+                        using var timing = FrameTiming.Measure(FrameArea.MarketScan);
                         if (!Ready || !ReferenceEquals(preparing, Group) || revision != _buyerRevision)
                         {
                             preparing = null;
                             break;
                         }
-                        int end = Math.Min(first + perFrame, roster.Count);
-                        for (int i = first; i < end; i++)
+                        int start = next, end = Math.Min(start + perFrame, roster.Count);
+                        while (next < end)
                         {
-                            var npc = roster[i];
+                            int done = next - start;
+                            if (done >= minimum && done % 4 == 0 && timing.OverBudget) break;
+                            var npc = roster[next++];
                             if (!npc.Customer.IsCustomer) continue;
                             // Leave a place for contacts unlocked before commit.
-                            staged.Add(npc.Relationship.IsUnlocked ? (npc, npc.ID, npc.FullName) : (npc, "", ""));
+                            staged.Add(npc.Relationship.IsUnlocked ? (npc, npc.ID, BuyerName(npc)) : (npc, "", ""));
                         }
                     }
                     catch (Exception error)
@@ -385,6 +393,9 @@ namespace Schedule2.Market
                     }
                 }
                 yield return null;
+                // Avoid piling the complete membership check and order work on
+                // a game tick. The usual validation below also covers this wait.
+                if (preparing != null && FrameTiming.Busy) yield return null;
                 try
                 {
                     if (Ready && !WaitingForSleep())
@@ -410,11 +421,15 @@ namespace Schedule2.Market
                                 CustomerSales.FlushReactions();
                                 if (group.Joined)
                                 {
-                                    if (ReferenceEquals(preparing, group) && revision == _buyerRevision &&
-                                        day == now / 1440 && SameRoster(roster))
-                                        ApplyBuyers(group, CurrentBuyers(staged));
-                                    else SyncBuyers(group);
-                                    Tick(group, _lastMinute, firstTick);
+                                    using (FrameTiming.Measure(FrameArea.MarketCommit))
+                                    {
+                                        if (ReferenceEquals(preparing, group) && revision == _buyerRevision &&
+                                            day == now / 1440 && SameRoster(roster))
+                                            ApplyBuyers(group, CurrentBuyers(staged));
+                                        else SyncBuyers(group);
+                                    }
+                                    using (FrameTiming.Measure(FrameArea.MarketOrders))
+                                        Tick(group, _lastMinute, firstTick);
                                 }
                             }
                         }
@@ -424,7 +439,11 @@ namespace Schedule2.Market
                 roster.Clear();
                 staged.Clear();
                 yield return null;
-                try { if (ClinicModule.Ready && Player.Local != null) WeedCuts.CheckStock(); }
+                try
+                {
+                    using var timing = FrameTiming.Measure(FrameArea.DealerStock);
+                    if (ClinicModule.Ready && Player.Local != null) WeedCuts.CheckStock();
+                }
                 catch (Exception error) { ReportUpdate(error); }
                 float left = due - Time.unscaledTime;
                 yield return left > 0 ? new WaitForSecondsRealtime(left) : null;
@@ -521,7 +540,7 @@ namespace Schedule2.Market
             LoadBuiltInBuyers();
             foreach (var npc in NPC.All)
                 if (npc.Relationship.IsUnlocked && npc.Customer.IsCustomer &&
-                    ReadBuyer(npc, npc.ID, npc.FullName) is { } row) yield return row;
+                    ReadBuyer(npc, npc.ID, BuyerName(npc)) is { } row) yield return row;
         }
 
         private static IEnumerable<(NPC Buyer, string Id, string Name)> CurrentBuyers(
@@ -532,9 +551,29 @@ namespace Schedule2.Market
             foreach (var (npc, id, name) in staged)
             {
                 if (!npc.Relationship.IsUnlocked) continue;
-                var current = string.IsNullOrEmpty(id) ? ReadBuyer(npc, npc.ID, npc.FullName) : ReadBuyer(npc, id, name);
+                var current = string.IsNullOrEmpty(id) ? ReadBuyer(npc, npc.ID, BuyerName(npc)) : ReadBuyer(npc, id, name);
                 if (current.HasValue) yield return current.Value;
             }
+        }
+
+        // S1API 3.2.5 searches the entire native base chain for a field before
+        // finding the fullName property on every read. Cache only its metadata.
+        private static readonly System.Reflection.FieldInfo? NativeNpc = typeof(NPC).GetField("S1NPC",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        private static readonly System.Reflection.PropertyInfo? FullName = NativeNpc?.FieldType.GetProperty("fullName");
+
+        private static string BuyerName(NPC npc)
+        {
+            if (FullName != null && NativeNpc?.GetValue(npc) is { } native && native.GetType() == NativeNpc.FieldType)
+            {
+                try
+                {
+                    if (FullName.GetValue(native) is string name && !string.IsNullOrWhiteSpace(name)) return name;
+                }
+                catch (System.Reflection.TargetInvocationException) { }
+            }
+            // Retain S1API's handling of derived types and missing or blank names.
+            return npc.FullName;
         }
 
         private static (NPC Buyer, string Id, string Name)? ReadBuyer(NPC npc, string id, string name)
@@ -569,12 +608,16 @@ namespace Schedule2.Market
 
             // NPC.All only contains wrappers S1API has already created. Resolve the
             // native IDs so base-game customers can join even on an existing save.
+            // NPC.Get(string) scans All and reads each wrapper's live ID. Skip
+            // that repeated search for IDs already present when the registry grew.
+            var wrapped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var wrapper in NPC.All) wrapped.Add(wrapper.ID);
             var args = new object[1];
             for (int index = 0; index < count; index++)
             {
                 args[0] = index;
                 if (indexer.GetValue(registry, args) is { } npc &&
-                    GameBridge.GetMember(npc, "ID") is string id)
+                    GameBridge.GetMember(npc, "ID") is string id && !wrapped.Contains(id))
                     NPC.Get(id);
             }
             _npcRegistryCount = count;
@@ -584,15 +627,16 @@ namespace Schedule2.Market
         {
             int now = ClinicModule.Now;
             // Between edits only existing listings can change quantity.
-            if (!manual && group.PostDay == now / 1440 && group.Listings.Count == 0) return;
-            if (!group.RefreshPost(now, ReadListings(), manual, allowEarlyPost)) return;
+            bool quantitiesOnly = !manual && group.PostDay == now / 1440;
+            if (quantitiesOnly && group.Listings.Count == 0) return;
+            if (!group.RefreshPost(now, ReadListings(quantitiesOnly), manual, allowEarlyPost)) return;
             if (Rivals is { } rivals)
                 RivalMarket.RefreshPublicPrices(group, rivals, now);
             if (group.Listings.Count > 0)
                 Logger.Msg($"Customer group stock post for day {group.PostDay} contains {group.Listings.Count} products.");
         }
 
-        private static IEnumerable<MarketListing> ReadListings()
+        private static IEnumerable<MarketListing> ReadListings(bool quantitiesOnly)
         {
             // Only stock the player can use in a handover counts as immediately available.
             var stock = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -610,16 +654,20 @@ namespace Schedule2.Market
                 stock[listing] = existing + units;
             }
 
+            // RefreshPost zeros missing quantities. With no packaged stock we
+            // can skip S1API's array copy and wrapper creation for every listing.
+            if (quantitiesOnly && stock.Count == 0) yield break;
             foreach (var product in ProductManager.ListedProducts)
             {
                 string id = product.ID;
                 if (WeedCuts.Labels.Hidden(id)) continue;
+                if (!stock.TryGetValue(id, out int count) && quantitiesOnly) continue;
                 yield return new MarketListing
                 {
                     ProductId = id,
-                    Name = product.Name,
+                    Name = quantitiesOnly ? "" : product.Name,
                     Price = product.Price,
-                    Stock = stock.TryGetValue(id, out int count) ? count : 0
+                    Stock = count
                 };
             }
         }

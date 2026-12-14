@@ -34,7 +34,7 @@ namespace Schedule2.Products
                 slot = batch = null!;
                 if (InUse(Source, out var storage))
                 { Report("Waiting for the supply shelf to close."); return false; }
-                foreach (var stack in DispatchNative.Stocks(storage, false))
+                foreach (var stack in DispatchNative.Stocks(storage, false, requiredId: Order.Input))
                 {
                     if (stack.Id != Order.Input || MixingStations.Packaged(stack.Item) ||
                         GameBridge.GetMember(stack.Slot, "IsLocked") is true) continue;
