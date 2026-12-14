@@ -6,6 +6,7 @@ using S1API.Items;
 using S1API.Logging;
 using S1API.Products;
 using Schedule2.Clinic;
+using Schedule2.Core.Lab;
 using Schedule2.Core.Market;
 using Schedule2.Core.Opioids;
 using Schedule2.Logistics;
@@ -44,9 +45,13 @@ namespace Schedule2.Products
                 Prefix(station, "CanStartMix", nameof(CanStartNativeMix));
                 Prefix(station, "CanBeDestroyed", nameof(CanRemove));
                 Prefix(slot, "DoesItemMatchHardFilters", nameof(MixerInput));
-                harmony.Patch(Find(station, "OnMinPass"),postfix: new HarmonyMethod(typeof(MixingStations), nameof(Finish)));
+                harmony.Patch(Find(station, "OnMinPass"), postfix: new HarmonyMethod(typeof(MixingStations), nameof(Finish)));
                 Ready = true;
                 InstallBrickPress(harmony);
+                // Sleep and time skips can go straight to OnTimePass. A duplicate
+                // callback at the same game minute cannot advance a batch twice.
+                if (AccessTools.Method(station, "OnTimePass", new[] { typeof(int) }) is { } skip)
+                    harmony.Patch(skip, postfix: new HarmonyMethod(typeof(MixingStations), nameof(Finish)));
                 Logger.Msg("Cuts and blends attached to the game's Mixing Station.");
             }
             catch (Exception error)
@@ -165,8 +170,8 @@ namespace Schedule2.Products
                 if (CurrentJob(station) is { } active)
                 {
                     SetText(__instance, "PreviewLabel", $"{active.Quantity} × {ItemManager.GetDefinition(active.ProductId)?.Name ?? "Mixed batch"}");
-                    SetText(__instance, "PreviewPropertiesLabel", active.ReadyAt <= ClinicModule.Now
-                        ? "Clear the output slot to collect" : $"Mixing · {active.ReadyAt - ClinicModule.Now} min left");
+                    SetText(__instance, "PreviewPropertiesLabel", active.MinutesLeft is > 0
+                        ? $"Mixing · {active.MinutesLeft} min left" : "Clear the output slot to collect");
                     return false;
                 }
                 if (!SpecialInput(station)) return true;
@@ -213,7 +218,7 @@ namespace Schedule2.Products
             {
                 if (CurrentJob(station) is { } active)
                 {
-                    int remaining = active.ReadyAt - ClinicModule.Now;
+                    int remaining = active.MinutesLeft ?? 0;
                     SetText(__instance, "InstructionLabel", remaining > 0
                         ? $"Mixing {active.Quantity} {(active.Quantity == 1 ? "unit" : "units")} · {remaining} min left"
                         : "Clear the output slot to collect the batch");
@@ -318,9 +323,9 @@ namespace Schedule2.Products
             int mixerLeft = Quantity(plan.MixerSlot) - plan.InputUnits;
             var leftoverSource = Copy(plan.Product, sourceLeft);
             var leftoverMixer = Copy(plan.Ingredient, mixerLeft);
-            int minutes = GameBridge.GetMember(station, "MixTimePerItem") is int time ? Math.Max(1, time) : 5;
+            int minutes = MixDuration(station, plan.InputUnits);
             var job = new Job { ProductId = output.ID, Quantity = plan.OutputUnits,
-                ReadyAt = ClinicModule.Now + minutes * plan.InputUnits,
+                ReadyAt = MixerClock.Deadline(ClinicModule.Now, minutes), MinutesLeft = minutes,
                 Descriptor = Newtonsoft.Json.JsonConvert.SerializeObject(plan.Recipe.Descriptor, Newtonsoft.Json.Formatting.None) };
             jobs.Add(key, job);
             _transferring = true;
@@ -356,14 +361,26 @@ namespace Schedule2.Products
             object? ui = GameBridge.NativeSingleton(Interface);
             if (ui == null || GameBridge.GetMember(ui, "Station") is not { } viewed || !SameSlot(viewed, __instance))
                 ui = null;
-            if (ui != null) RefreshInstruction(ui);
-            if (ClinicModule.Now < job.ReadyAt ||
+            if (ui != null)
+            {
+                RefreshInstruction(ui);
+                ShowPreview(ui);
+            }
+            if (job.MinutesLeft != 0 ||
                 StationId(__instance) is not { } key || MarketSaveData.MixerJobs is not { } jobs ||
-                ItemManager.GetDefinition(job.ProductId) is not { } output ||
                 GameBridge.GetMember(__instance, "OutputSlot") is not { } slot) return;
             try
             {
-                if (!Fits(slot, output, job.Quantity)) return;
+                // An in-flight packet can load before its saved item definition.
+                // Rebuild only from the matching hash-checked recipe, with no
+                // second input transaction.
+                var output = ItemManager.GetDefinition(job.ProductId);
+                bool powder = job.ProductId.StartsWith(PillBatches.Prefix, StringComparison.Ordinal);
+                if (powder && (output == null || PillBatches.Packet(job.ProductId) == null) &&
+                    job.Descriptor != null && BatchProducts.RestoreFromHost(job.ProductId, job.Descriptor))
+                    output = ItemManager.GetDefinition(job.ProductId);
+                if (output == null || powder && PillBatches.Packet(job.ProductId) == null ||
+                    !Fits(slot, output, job.Quantity)) return;
                 _transferring = true;
                 int total = Quantity(slot) + job.Quantity;
                 var product = Native(output.CreateInstance(total));
@@ -377,7 +394,7 @@ namespace Schedule2.Products
                 }
                 jobs.Remove(key);
                 NotifyGuests(key, null);
-                if (job.ProductId.StartsWith(PillBatches.Prefix, StringComparison.Ordinal)) Replicate(slot);
+                if (powder) Replicate(slot);
                 if (output is CustomProductDefinition custom && !WeedCuts.Labels.Hidden(output.ID) &&
                     !ProductManager.DiscoveredProducts.Any(item => item.ID == output.ID))
                     custom.Discover();
@@ -419,11 +436,26 @@ namespace Schedule2.Products
             return Guid.TryParse(value?.ToString(), out var id) && id != Guid.Empty ? id.ToString() : null;
         }
 
+        private static int MixDuration(object station, int pairs) =>
+            MixerClock.Duration(pairs, GameBridge.GetMember(station, "MixTimePerItem") is int time ? time : 5);
+
         private static Job? CurrentJob(object station)
         {
             var jobs = GameBridge.IsHost ? MarketSaveData.MixerJobs : GuestJobs;
-            return jobs is { Count: > 0 } && StationId(station) is { } key && jobs.TryGetValue(key, out var job)
-                ? job : null;
+            if (jobs is not { Count: > 0 } || StationId(station) is not { } key ||
+                !jobs.TryGetValue(key, out var job)) return null;
+            if (ClinicModule.Ready)
+            {
+                // Old saves only have a deadline and output quantity. Output
+                // count bounds the input pairs even for a double-yield cut.
+                int now = ClinicModule.Now;
+                int limit = job.MinutesLeft == null ? MixDuration(station, job.Quantity) : MixerClock.Duration(job.Quantity, 5);
+                int left = MixerClock.Remaining(now, job.ReadyAt, limit, job.MinutesLeft);
+                if ((long)job.ReadyAt - now > left)
+                    job.ReadyAt = MixerClock.Deadline(now, left);
+                job.MinutesLeft = left;
+            }
+            return job;
         }
 
         private static Plan? ReadPlan(object station)
@@ -467,6 +499,7 @@ namespace Schedule2.Products
             public string ProductId { get; set; } = "";
             public int Quantity { get; set; }
             public int ReadyAt { get; set; }
+            public int? MinutesLeft { get; set; }
             public string? Descriptor { get; set; }
         }
 

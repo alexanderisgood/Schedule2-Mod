@@ -2,11 +2,13 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.143 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.143/Schedule2-v0.1.143-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.143)
+**[Download Schedule 2 v0.1.144 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.144/Schedule2-v0.1.144-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.144)
 
-For co-op, update the host and every joining player to v0.1.143 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Select a Chemist on the clipboard and choose **Lab jobs** to manage a Pill Press or Blotter Station. The same jobs are available under **Crew**. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
+For co-op, update the host and every joining player to v0.1.144 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Select a Chemist on the clipboard and choose **Lab jobs** to manage a Pill Press or Blotter Station. The same jobs are available under **Crew**. Back up your save before updating. Co-op checks used simulated players. Live play is still unverified.
 
-This update targets a recurring hitch during co-op. It cuts repeat clinic requests and missing NPC lookups, and breaks up slower customer scans. Game graphics and weather settings stay unchanged.
+**Production in v0.1.144** · Assign your Chemist to the Mixing Station and a Handler to the Brick Press on the clipboard. Put each Unpressed 2C-B Mix back into the first mixer slot for the next step. When you finish mixing, load 20 units of the same powder into the press, clear its output and close the screen. The Handler can finish the brick directly. Use your usual routes to move stock between stations.
+
+Mix timers now count only the pairs in the current step, at most five game minutes per pair. Older jobs with an excessive time left are capped when the station resumes. Botanists now track the actual misting animation and check the bed again after watering.
 
 For performance reports, look for `Frame pacing` in `MelonLoader/Latest.log` on each machine. The first summary appears roughly 25 seconds after loading. Longer sessions log at most one further summary per minute when repeated hitches occur. Timings cover selected mod callbacks. A long frame can also include unmeasured work. The mod keeps these summaries local.
 
@@ -43,7 +45,7 @@ For performance reports, look for `Frame pacing` in `MelonLoader/Latest.log` on 
   - **Pill Press** uses a physical lever. Select the loose input and interact once (**E** by default). Hold the **left mouse button** to pull, or hold **Confirm** on a controller. Drag down to speed up or up to ease off. Release in green for a 45-minute batch. Other pulls take an hour. **Esc** cancels before the stroke finishes and keeps the input.
   - **Hustler I** unlocks 2C-B at the Pill Press. Select one Pulse Base for two tablets. Package loose 2C-B in baggies or jars at either Packaging Station. Oscar no longer sells finished tablets.
   - **Unpressed 2C-B Mix** goes back into the first slot of the Mixing Station. Add the next ingredient or Pharmaceutical Cut in the second slot. Repeat with the new packet, then use the Pill Press once to finish the stack. Ordinary ingredients keep the count. A cut doubles the units and halves their strength. Use finished tablets for blends with another product.
-  - **Brick Press** can finish a full brick of the same Unpressed 2C-B, MDMA or Hyland Percs Mix directly. Fill one or both input slots, clear the output slot and complete the usual press task. A full brick keeps the batch’s effects, strength and quality. Any extra powder stays in the press. Use the Pill Press for loose tablets or smaller amounts.
+  - **Brick Press** can finish a full brick of the same Unpressed 2C-B, MDMA or Hyland Percs Mix directly. Fill one or both input slots, clear the output slot and complete the usual press task or leave it to the assigned Handler. A full brick keeps the batch’s effects, strength and quality. Any extra powder stays in the press. Use the Pill Press for loose tablets or smaller amounts.
   - **Bagman I** unlocks the LSD equipment. Load one Blotter Cartridge at the Blotter Station for three blotters in two game hours.
 - **Cartel influence** appears at the bottom of the Contacts map. Each paid customer deal takes one percentage point off influence in the buyer’s home region, down to zero. A bulk handover counts once.
 - **Customer groups** appear in Messages for guests too. Everyone can read reviews and check the daily stock list. The host controls posting and price visibility.
@@ -203,7 +205,7 @@ Guest clients can load the item definitions in shared storage. Purchases, action
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.143/Schedule2-v0.1.143-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.144/Schedule2-v0.1.144-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

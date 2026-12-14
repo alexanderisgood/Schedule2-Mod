@@ -96,6 +96,21 @@ namespace Schedule2.Tests
         }
 
         [Fact]
+        public void AGapInObservationRequiresANewFullSprayWindow()
+        {
+            var progress = new MistingProgress(Read(), 0, 2, 1);
+            Assert.True(progress.Observe(Read(), .5f));
+            Assert.False(progress.Expired(.8f));
+            Assert.True(progress.Expired(2));
+            Assert.False(progress.Due(2, false));
+            Assert.True(progress.Expired(.4f));
+            progress = new MistingProgress(Read(), 2, 2, 1);
+            for (int i = 1; i <= 8; i++)
+                Assert.True(progress.Observe(Read(), 2 + i * .25f));
+            Assert.True(progress.Due(4, false));
+        }
+
+        [Fact]
         public void NoCreditForCancelledReassignedOrStaleJob()
         {
             var progress = new MistingProgress(Read(), 0, 10, 1);

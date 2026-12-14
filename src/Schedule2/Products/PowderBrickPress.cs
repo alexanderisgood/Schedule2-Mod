@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
 using S1API.Items;
@@ -16,7 +17,8 @@ namespace Schedule2.Products
         private static string _brickCanvas = "ScheduleOne.UI.Stations.BrickPressInterface";
         private static bool _brickReady;
         private static (string Key, string Inputs, object Preview, bool Finished)? _brickStroke;
-        private static (BatchProducts.BatchDescriptor Batch, int Capacity, object Preview)? _brickVisual;
+        private static readonly Dictionary<string, (BatchProducts.BatchDescriptor Batch, int Capacity, object Preview)>
+            BrickVisuals = new();
 
         private static void InstallBrickPress(HarmonyLib.Harmony harmony)
         {
@@ -25,19 +27,26 @@ namespace Schedule2.Products
                 var press = GameBridge.GetGameType(BrickStation);
                 if (GameBridge.GetGameType(_brickCanvas) == null) _brickCanvas = "ScheduleOne.UI.Stations.BrickPressCanvas";
                 var ui = GameBridge.GetGameType(_brickCanvas);
-                if (press == null || ui == null) throw new TypeLoadException("Missing Brick Press or its interface.");
+                if (press == null) throw new TypeLoadException("Missing Brick Press.");
                 var enough = Find(press, "HasSufficientProduct");
                 var product = enough.GetParameters().Single().ParameterType.GetElementType();
                 if (product?.Name != "ProductItemInstance") throw new MissingMethodException("HasSufficientProduct(out product)");
                 // Enable powder input only once both ends of the native task are hooked.
                 harmony.Patch(Find(press, "CompletePress"), prefix: new HarmonyMethod(typeof(MixingStations), nameof(BrickComplete)));
-                harmony.Patch(Find(ui, "BeginButtonPressed"), prefix: new HarmonyMethod(typeof(MixingStations), nameof(BrickBegin)));
-                var status = AccessTools.Method(ui, "UpdateInstruction") ?? Find(ui, "Update");
-                harmony.Patch(status, postfix: new HarmonyMethod(typeof(MixingStations), nameof(BrickHint)));
                 var check = AccessTools.Method(typeof(MixingStations), nameof(BrickEnough))!.MakeGenericMethod(product);
                 harmony.Patch(enough, prefix: new HarmonyMethod(check));
+                InstallHandlerPress(harmony);
+                if (ui == null)
+                {
+                    _brickReady = _handlerReady;
+                    Logger.Warning("Missing Brick Press interface. Manual powder pressing is unavailable.");
+                    return;
+                }
+                harmony.Patch(Find(ui, "BeginButtonPressed"), prefix: new HarmonyMethod(typeof(MixingStations), nameof(BrickBegin)));
                 _brickReady = true;
                 Logger.Msg("Unpressed batches enabled on the Brick Press.");
+                var status = AccessTools.Method(ui, "UpdateInstruction") ?? Find(ui, "Update");
+                harmony.Patch(status, postfix: new HarmonyMethod(typeof(MixingStations), nameof(BrickHint)));
             }
             catch (Exception e) { Logger.Warning($"Brick Press powder support unavailable. {e.GetBaseException().Message}"); }
         }
@@ -75,7 +84,8 @@ namespace Schedule2.Products
 
         // A null hint means native stock. Invalid powder stays in the press
         // and never falls through to the game's loose-product conversion.
-        private static BrickLoad? ReadBrick(object press, out string? hint)
+        private static BrickLoad? ReadBrick(object press, out string? hint, object? operatorObject = null,
+            bool workerProbe = false)
         {
             hint = null;
             var slots = DispatchNative.Members(press, "ProductSlots").ToArray();
@@ -101,12 +111,15 @@ namespace Schedule2.Products
             { hint = $"Unpressed mix · {a + b}/{wrapper.Quantity} for one brick"; return null; }
             if (PowderBrick.Plan(first, a, second, b, wrapper.Quantity) is not { } plan ||
                 PillBatches.Packet(plan.Packet) is not { } batch ||
-                slots.Any(s => GameBridge.GetMember(s, "IsRemovalLocked") is true ||
+                slots.Any(s => ReservedForOther(s, operatorObject) || GameBridge.GetMember(s, "IsRemovalLocked") is true ||
                     GameBridge.GetMember(s, "ItemInstance") is { } item && Packaged(item))) return null;
             if (LabRecipe.Restriction(batch.Composition) is { } unlock && !unlock.Available(ClinicModule.Rank))
             { hint = $"{unlock.Name} requires {LabProducts.RequiredRank(unlock)}"; return null; }
             if (GameBridge.GetMember(output, "ItemInstance") != null || Quantity(output) != 0 ||
-                GameBridge.GetMember(output, "IsAddLocked") is true)
+                !ChemistMix.OutputAvailable(ReservedForOther(output, operatorObject),
+                    GameBridge.GetMember(output, "IsAddLocked") is true,
+                    (operatorObject != null || workerProbe) &&
+                    GameBridge.GetMember(output, "SlotOwner") is { } owner && SameSlot(owner, press)))
             { hint = "Clear the output slot first"; return null; }
             hint = $"{plan.Capacity} × {batch.Name} → 1 brick";
             return new BrickLoad(slots, output, wrapper, plan, batch);
@@ -114,30 +127,34 @@ namespace Schedule2.Products
 
         // The native pouring and handle task needs a ProductItemInstance. Give
         // it an unsaved visual of the parent product, never an inventory item.
-        private static object? BrickVisual(BrickLoad load)
+        private static object? BrickVisual(object press, BrickLoad load)
         {
-            if (_brickVisual is { } cache && cache.Batch == load.Batch && cache.Capacity == load.Plan.Capacity)
+            if (StationId(press) is not { } key) return null;
+            if (BrickVisuals.TryGetValue(key, out var cache) && cache.Batch == load.Batch &&
+                cache.Capacity == load.Plan.Capacity)
                 return cache.Preview;
             if (ItemManager.GetDefinition(load.Batch.Composition.Primary) is not CustomProductDefinition parent ||
                 GameBridge.GetMember(parent.CreateInstance(load.Plan.Capacity, load.Batch.Quality), "S1ProductInstance")
                     is not { } preview) return null;
-            _brickVisual = (load.Batch, load.Plan.Capacity, preview);
+            BrickVisuals[key] = (load.Batch, load.Plan.Capacity, preview);
             return preview;
         }
 
         private static bool BrickEnough<T>(object __instance, ref T? __0, ref bool __result) where T : class
         {
             if (!_brickReady) return true;
-            var load = ReadBrick(__instance, out var hint);
+            bool worker = _handlerReady && GameBridge.IsHost && !InUse(__instance, "PlayerUserObject");
+            var load = ReadBrick(__instance, out var hint, worker ? GameBridge.GetMember(__instance, "NPCUserObject") : null, worker);
             if (hint == null) return true;
             __0 = null;
             __result = false;
             if (load == null || Pending(__instance) || _transferring) return false;
-            if (_brickStroke is { Finished: false } stroke && stroke.Key == StationId(__instance) &&
+            if (HandlerPreview(__instance, load) is { } handler) __0 = handler as T;
+            else if (_brickStroke is { Finished: false } stroke && stroke.Key == StationId(__instance) &&
                 stroke.Inputs == load.Plan.Fingerprint) __0 = stroke.Preview as T;
-            else if (GameBridge.NativeSingleton(_brickCanvas) is { } ui &&
+            else if (worker || GameBridge.NativeSingleton(_brickCanvas) is { } ui &&
                 ViewedPress(ui) is { } viewed && SameSlot(viewed, __instance))
-                __0 = BrickVisual(load) as T;
+                __0 = BrickVisual(__instance, load) as T;
             __result = __0 != null;
             return false;
         }
@@ -161,10 +178,11 @@ namespace Schedule2.Products
             _brickStroke = null;
             var load = ReadBrick(press, out var hint);
             if (hint == null) return true;
-            if (load == null || _transferring || Pending(press) || StationId(press) is not { } key ||
-                BrickVisual(load) is not { } preview) return false;
+            if (load == null || _transferring || Pending(press) || InUse(press, "NPCUserObject") ||
+                StationId(press) is not { } key ||
+                BrickVisual(press, load) is not { } preview) return false;
             _brickStroke = (key, load.Plan.Fingerprint, preview, false);
-            _brickVisual = null;
+            BrickVisuals.Remove(key);
             return true;
         }
 
@@ -172,6 +190,7 @@ namespace Schedule2.Products
         {
             if (!_brickReady) return true;
             var key = StationId(__instance);
+            if (key != null && CompleteHandlerPress(__instance, key, __0)) return false;
             if (_brickStroke is not { } stroke || key != stroke.Key ||
                 !SameSlot(stroke.Preview, __0) && (stroke.Finished ||
                     GameBridge.GetMember(__0, "ID") as string != GameBridge.GetMember(stroke.Preview, "ID") as string))
@@ -188,10 +207,11 @@ namespace Schedule2.Products
             return false;
         }
 
-        private static string SealBrick(object press, string expected)
+        private static string SealBrick(object press, string expected, object? operatorObject = null)
         {
-            if (!GameBridge.IsHost || _transferring || !_brickReady) return "The press is busy.";
-            var load = ReadBrick(press, out var hint);
+            if (!GameBridge.IsHost || _transferring || !_brickReady ||
+                operatorObject == null && InUse(press, "NPCUserObject")) return "The press is busy.";
+            var load = ReadBrick(press, out var hint, operatorObject);
             if (load == null || load.Plan.Fingerprint != expected) return load == null && hint != null ? hint : "Check both input stacks.";
             var plan = load.Plan;
             var slots = load.Slots;

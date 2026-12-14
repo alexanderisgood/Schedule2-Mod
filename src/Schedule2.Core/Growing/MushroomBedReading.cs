@@ -54,17 +54,19 @@ namespace Schedule2.Core.Growing
 
         public bool Observe(MushroomBedReading current, float now)
         {
-            if (!Reading.StillDryWithoutGain(current) || now < _last || now - _last > 1f) return false;
+            if (!Reading.StillDryWithoutGain(current) || Expired(now)) return false;
             Reading = current;
             _last = now;
             return true;
         }
 
+        public bool Expired(float now) => now < _last || now - _last > 1f;
+
         public bool Due(float now, bool active)
         {
             // Allow for the initial sample lag when the action ends, but
             // give a running action one more interval to complete normally.
-            return _last > _started && now - _last <= 1f &&
+            return _last > _started && !Expired(now) &&
                 (active ? now - _started >= _duration + Interval :
                     now - _started >= _duration - Interval && _last - _started >= _duration - 2 * Interval);
         }

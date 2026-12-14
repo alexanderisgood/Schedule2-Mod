@@ -232,7 +232,8 @@ namespace Schedule2.Products
             LastRequest.Clear();
             _pending = null;
             _brickStroke = null;
-            _brickVisual = null;
+            BrickVisuals.Clear();
+            HandlerStrokes.Clear();
             _watching = _errorKey = null;
             _deadline = _errorUntil = _nextQuery = 0;
         }
