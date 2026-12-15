@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Schedule2.Core.Lab;
+using Schedule2.Core.Performance;
 using Schedule2.Logistics;
 using UnityEngine;
 
@@ -20,7 +21,7 @@ namespace Schedule2.Products
         private static float _nextCheck, _retryClocks, _nextRosterRequest, _earliestRosterRequest;
 
         private static string? ItemId(Component item) =>
-            GameBridge.GetMember(item, "ItemInstance") is { } instance ? GameBridge.GetMember(instance, "ID") as string : null;
+            NativeMetadata.ReadItemId(GameBridge.GetMember(item, "ItemInstance"));
 
         // A build event can precede ItemInstance or GUID assignment. Only reuse
         // cached identities by GUID here. A new spawn may reuse an old network ID.
@@ -126,6 +127,9 @@ namespace Schedule2.Products
             if (!GameBridge.IsHost || LastRosterSync.TryGetValue(peer, out var last) && now - last < 1.5f ||
                 CoopLink.PlayerFor(peer) == null) return;
             LastRosterSync[peer] = now;
+            // A late build event may have missed the initial host scan. Use
+            // the existing sliced recovery pass, never a scene scan per packet.
+            if (_rescanAt <= 0) _rescanAt = now + .25f;
 
             var entries = new List<StationIdentityRecord>();
             foreach (var station in Stations.Values)

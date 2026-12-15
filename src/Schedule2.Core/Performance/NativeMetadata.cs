@@ -60,6 +60,17 @@ namespace Schedule2.Core.Performance
             return member.Property != null ? member.Property.GetValue(target) : member.Field?.GetValue(target);
         }
 
+        // Some ItemInstance wrappers expose the ID only through Definition.
+        // An explicit item ID always takes precedence.
+        public static string? ReadItemId(object? instance)
+        {
+            if (instance == null) return null;
+            string? id = Read(instance, "ID")?.ToString();
+            if (!string.IsNullOrEmpty(id)) return id;
+            return Read(instance, "Definition") is { } definition
+                ? Read(definition, "ID")?.ToString() : null;
+        }
+
         public static object? Singleton(Type? type) => type == null ? null :
             Instances.GetOrAdd(type, static t =>
             {

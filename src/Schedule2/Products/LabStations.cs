@@ -87,12 +87,13 @@ namespace Schedule2.Products
         {
             string? id = args.ItemId;
             var station = DefinitionFor(id);
-            if (station == null && (!string.IsNullOrEmpty(id) && id != ClockId || GameBridge.IsHost)) return;
+            if (station == null && !string.IsNullOrEmpty(id) && (id != ClockId || GameBridge.IsHost)) return;
             GameObject target = args.GameObject;
             if (target == null ||
                 GameBridge.GetNativeComponent(target, "ScheduleOne.EntityFramework.BuildableItem")
                     is not Component buildable || buildable == null) return;
-            if (station == null) ObserveGuestItem(buildable, id);
+            if (string.IsNullOrEmpty(id)) RestoreItem(buildable);
+            else if (station == null) ObserveGuestItem(buildable, id);
             else Attach(target, buildable, station);
         }
 
@@ -111,12 +112,21 @@ namespace Schedule2.Products
             _rescanAt = Time.unscaledTime + 4;
         }
 
-        private static void RestoreItem(object? value)
+        private static void RestoreItem(object? value, bool missingOnly = false)
         {
             if (value is not Component item || item == null) return;
             string? id = ItemId(item);
-            if (DefinitionFor(id) is { } station) Attach(item.gameObject, item, station);
-            else ObserveGuestItem(item, id);
+            if (DefinitionFor(id) is { } station)
+            {
+                if (GameBridge.GetMember(item, "IsDestroyed") is true || GameBridge.GetMember(item, "isGhost") is true)
+                    return;
+                // Leave prompt retries to the sliced recovery pass. Opening
+                // each page of the job editor only needs the registered item.
+                if (missingOnly && Stations.TryGetValue(item.gameObject.GetInstanceID(), out var prior) &&
+                    prior.Buildable == item && prior.Station == station) return;
+                Attach(item.gameObject, item, station);
+            }
+            else if (!missingOnly) ObserveGuestItem(item, id);
         }
 
         // Keep load and placement synchronous. A guest can stream in more
@@ -179,7 +189,8 @@ namespace Schedule2.Products
                 if (_recovery.MoveNext()) return;
             }
             catch (Exception error) { Logger.Warning($"Restoring lab prompts: {error.GetBaseException().Message}"); }
-            _rescanAt = _retryRecovery ? now + 4 : GameBridge.IsHost ? 0 : now + 15;
+            _rescanAt = _retryRecovery ? now + 4 :
+                GameBridge.IsHost && LabSaveData.Orders is not { Count: > 0 } ? 0 : now + 15;
             ClearRecovery();
         }
 
@@ -210,6 +221,14 @@ namespace Schedule2.Products
                 }
                 SilenceClock(target);
                 var installed = new InstalledStation(target, buildable, station) { FallbackId = fallbackId };
+                // A host's placed equipment belongs to the property even when
+                // the local interaction collider or prompt is not ready yet.
+                void Register()
+                {
+                    Stations[instanceId] = installed;
+                    StationsById.Clear();
+                }
+                if (!guest) Register();
                 if (guest && installed.Id == null) RequestRosterSoon();
                 var visual = guest ? GuestVisual(target, buildable, station) : null;
                 // Never replace a native pickup prompt. Prefer an existing solid
@@ -224,8 +243,7 @@ namespace Schedule2.Products
                     .OnHovered(() => Refresh(installed)).OnInteractionStarted(() => Interact(installed, execute: true));
                 if (collider != null) builder.WithDisplayLocation(collider);
                 installed.Prompt = builder.Build();
-                Stations[instanceId] = installed;
-                StationsById.Clear();
+                if (guest) Register();
             }
             catch (Exception error) { Logger.Warning($"Attaching {station.Name}: {error.GetBaseException().Message}"); }
         }
@@ -471,8 +489,7 @@ namespace Schedule2.Products
             internal Component? Buildable => _buildable as Component;
             internal Station Station { get; }
             internal string? FallbackId { get; set; }
-            internal bool HasStationItem => GameBridge.GetMember(_buildable, "ItemInstance") is { } item &&
-                GameBridge.GetMember(item, "ID") as string == Station.Id;
+            internal bool HasStationItem => Buildable is { } item && item != null && ItemId(item) == Station.Id;
             internal InteractionPrompt? Prompt { get; set; }
             internal float MessageUntil { get; set; }
             internal float NextRefresh { get; set; }

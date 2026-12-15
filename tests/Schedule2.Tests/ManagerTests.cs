@@ -8,6 +8,58 @@ namespace Schedule2.Tests;
 public sealed class ManagerTests
 {
     private const string Boss = IdPrefix + "1";
+
+    [Theory]
+    [InlineData(5000, 4890, true)]
+    [InlineData(110, 0, true)]
+    [InlineData(5000, 5000, false)]
+    [InlineData(5000, 4999, false)]
+    [InlineData(5000, 4880, false)]
+    [InlineData(5000, 5110, false)]
+    [InlineData(109, -1, false)]
+    [InlineData(float.NaN, 4890, false)]
+    public void DeliveryRequiresTheQuotedBankDebit(float before, float after, bool expected)
+    {
+        var payment = new ManagerPayment { Amount = 110 };
+        Assert.Equal(expected, payment.Debited(before, after));
+    }
+
+    [Fact]
+    public void DelayedPaymentNeedsTheSpecificVansReceipt()
+    {
+        var payment = new ManagerPayment { Amount = 110, Reference = "Bay 01 · 742" };
+        Assert.True(payment.Matches("Bay 01 · 742", -110, 1));
+        Assert.False(payment.Matches("Bay 01 · 741", -110, 1));
+        Assert.False(payment.Matches("Bay 01 · 742", 110, 1));
+        Assert.False(payment.Matches("Bay 01 · 742", -10, 1));
+        Assert.False(payment.Matches("Bay 01 · 742", -110, 2));
+        Assert.False(new ManagerPayment().Matches("", 0, 1));
+    }
+
+    [Fact]
+    public void EditingTheNextOrderCannotRetryAnUnconfirmedDebit()
+    {
+        var orders = new List<ManagerOrder>();
+        var order = Configure(orders, Bunker, Boss, "1", "Mart", Cart(), 10);
+        var debit = new ManagerPayment { Amount = 165.5f, Reference = "Bay 1 · abc" };
+        order.PendingPayment = debit;
+        order.Enabled = false;
+        Assert.Same(order, Configure(orders, Bunker, Boss, "1", "Other", new() { ["pot"] = 1 }, 80));
+        Assert.False(order.CanOrder(Boss, true, false, 200));
+        Assert.Throws<InvalidOperationException>(() => order.Depart(200));
+        Assert.Same(debit, order.PendingPayment);
+        order.Cargo = new[] { "original purchase" };
+        order.ConfirmPayment();
+        order.ConfirmPayment();
+        Assert.Equal(165.5f, order.LastPaid);
+        Assert.Null(order.PendingPayment);
+        Assert.False(order.CanOrder(Boss, true, false, 200));
+        order.Cargo = Array.Empty<string>();
+        order.Depart(200);
+        Assert.False(order.CanOrder(Boss, true, false, 229));
+        Assert.True(order.CanOrder(Boss, true, false, 230));
+    }
+
     private static Dictionary<string, int> Cart() => new() { ["soil"] = 11, ["pot"] = 2 };
     private static Dictionary<string, Listing> Stock() => new()
     {
@@ -149,6 +201,80 @@ public sealed class ManagerTests
         Assert.NotNull(Quote(Cart(), stock, 4, out _, out _));
         stock.Remove("soil");
         Assert.NotNull(Quote(Cart(), stock, 4, out _, out _));
+    }
+
+    [Fact]
+    public void FullVanCanOnlyTopUpItsOwnPartialStacks()
+    {
+        var cart = Cart();
+        var stock = Stock();
+        stock["bag"] = new("bag", "Bag", 20, 10, 5);
+        Assert.Equal(0, Addition(cart, stock, 4, "pot", 1));
+        Assert.Equal(0, Addition(cart, stock, 4, "bag", 20));
+        Assert.Equal(1, Addition(cart, stock, 4, "soil", 1));
+        Assert.Equal(9, Addition(cart, stock, 4, "soil", 10));
+        cart["soil"] += Addition(cart, stock, 4, "soil", 10);
+        Assert.Equal(0, Addition(cart, stock, 4, "soil", 1));
+        Assert.Equal(0, Addition(cart, stock, 4, "soil", 10));
+        Assert.Null(Quote(cart, stock, 4, out var price, out var slots));
+        Assert.Equal(4, slots);
+        Assert.Equal(260, price);
+
+        cart["pot"]--;
+        Assert.Equal(10, Addition(cart, stock, 4, "soil", 10));
+        Assert.Equal(1, Addition(cart, stock, 4, "pot", 1));
+    }
+
+    [Fact]
+    public void EachAddIsLimitedByRemainingStockAndRequestedQuantity()
+    {
+        var stock = Stock();
+        var cart = new Dictionary<string, int>();
+        stock["soil"] = new("soil", "Soil", 10, 13, 10.5f);
+        Assert.Equal(10, Addition(cart, stock, 2, "soil", 10));
+        cart["soil"] = 8;
+        Assert.Equal(5, Addition(cart, stock, 2, "soil", 10));
+        Assert.Equal(2, Addition(cart, stock, 1, "soil", 10));
+        cart["soil"] = 13;
+        Assert.Equal(0, Addition(cart, stock, 4, "soil", 1));
+        Assert.Equal(0, Addition(cart, stock, 4, "soil", 10));
+        Assert.Equal(1, Addition(cart, stock, 4, "pot", 1));
+    }
+
+    [Fact]
+    public void InvalidSavedOrdersStayIntactUntilExplicitlyEdited()
+    {
+        var cart = Cart();
+        var stock = Stock();
+        Assert.NotNull(Quote(cart, stock, 3, out var price, out var slots));
+        Assert.Equal(165.5f, price);
+        Assert.Equal(4, slots);
+        foreach (var capacity in new[] { -1, 0, 3 })
+        {
+            Assert.Equal(0, Addition(cart, stock, capacity, "soil", 10));
+            Assert.Equal(0, Addition(cart, stock, capacity, "pot", 1));
+        }
+        stock["pot"] = new("pot", "Pot", 1, 1, 25);
+        Assert.Equal(0, Addition(cart, stock, 8, "soil", 1));
+        stock.Remove("pot");
+        Assert.Equal(0, Addition(cart, stock, 8, "soil", 10));
+        Assert.Equal(0, Addition(cart, stock, 8, "pot", 1));
+        Assert.NotNull(Quote(cart, stock, 8, out price, out slots));
+        Assert.Equal(0, slots);
+        Assert.Equal(0, price);
+        Assert.Equal(Cart(), cart);
+    }
+
+    [Fact]
+    public void LargeStacksNeverWrapQuantityOrSlotCounts()
+    {
+        var stock = Stock();
+        stock["soil"] = new("soil", "Soil", int.MaxValue, int.MaxValue, 1);
+        var cart = new Dictionary<string, int> { ["soil"] = int.MaxValue - 1 };
+        Assert.Equal(1, Addition(cart, stock, int.MaxValue, "soil", int.MaxValue));
+        cart["pot"] = int.MaxValue;
+        Assert.NotNull(Quote(cart, stock, int.MaxValue, out _, out _));
+        Assert.Equal(0, Addition(cart, stock, int.MaxValue, "soil", int.MaxValue));
     }
 
     [Theory]

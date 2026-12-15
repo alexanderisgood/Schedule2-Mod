@@ -5,6 +5,7 @@ using System.Reflection;
 using S1API.Money;
 using S1API.Shops;
 using Schedule2.Core.Logistics;
+using Schedule2.Core.Performance;
 using static Schedule2.Logistics.DispatchNative;
 
 namespace Schedule2.Logistics
@@ -67,7 +68,7 @@ namespace Schedule2.Logistics
                 {
                     int amount = Math.Min(remaining, Listings[line.Key].Limit);
                     if (make.Invoke(item, new object[] { amount }) is not { } pack ||
-                        ReadString(pack, "ID") != line.Key || GameBridge.GetMember(pack, "Quantity") is not int qty ||
+                        NativeMetadata.ReadItemId(pack) != line.Key || GameBridge.GetMember(pack, "Quantity") is not int qty ||
                         qty != amount) throw new InvalidOperationException("Order contents changed.");
                     packs.Add(pack);
                     remaining -= amount;
@@ -76,12 +77,30 @@ namespace Schedule2.Logistics
             return packs.ToArray();
         }
 
+        internal static bool ConfirmFromLedger(ManagerOrder order)
+        {
+            if (order.PendingPayment is not { } payment) return true;
+            var bank = GameBridge.NativeSingleton("ScheduleOne.Money.MoneyManager");
+            foreach (var entry in Members(bank, "ledger"))
+            {
+                if (GameBridge.GetMember(entry, "unit_Amount") is float price &&
+                    GameBridge.GetMember(entry, "quantity") is float count &&
+                    payment.Matches(ReadString(entry, "transaction_Note"), price, count))
+                {
+                    order.ConfirmPayment();
+                    return true;
+                }
+            }
+            return false;
+        }
+
         internal void Charge(ManagerOrder order, float price, string site)
         {
             var taken = new List<(object Row, int Stock)>();
             float before = Money.GetOnlineBalance();
-            if (!(before >= price) || price <= 0) throw new InvalidOperationException("Check bank balance.");
-            bool charging = false;
+            if (!GameBridge.IsHost || order.PendingPayment != null || !(price > 0 && before >= price && before - price < before))
+                throw new InvalidOperationException("Check bank balance.");
+            var payment = new ManagerPayment { Amount = price, Reference = $"{site} · {Guid.NewGuid().ToString("N").Substring(0, 12)}" };
             try
             {
                 foreach (var line in order.Cart)
@@ -95,19 +114,23 @@ namespace Schedule2.Logistics
                     if (!Equals(GameBridge.GetMember(row, "CurrentStock"), stock - line.Value))
                         throw new InvalidOperationException("Could not reserve stock.");
                 }
-                // A normal return commits the order. The synchronized balance
-                // can still show the old value until a later network update.
-                charging = true;
-                Money.CreateOnlineTransaction(order.Store, -price, 1, site);
+                order.PendingPayment = payment;
+                Money.CreateOnlineTransaction("Manager · " + order.Store, -price, 1, payment.Reference);
             }
             catch
             {
-                // S1API raises OnBalanceChanged after submitting the debit.
-                if (charging && Money.GetOnlineBalance() < before) return;
+                // An S1API balance listener can throw after a successful debit.
+                if (order.PendingPayment != null && (payment.Debited(before, Money.GetOnlineBalance()) || ConfirmFromLedger(order)))
+                {
+                    order.ConfirmPayment();
+                    return;
+                }
+                order.PendingPayment = null;
                 foreach (var (row, stock) in taken)
                     Method(row, "SetStock", 2)!.Invoke(row, new object[] { stock, true });
                 throw;
             }
+            if (payment.Debited(before, Money.GetOnlineBalance())) order.ConfirmPayment();
         }
     }
 }

@@ -20,6 +20,10 @@ namespace Schedule2.Core.Logistics
         public int Due { get; set; }
         public string VanId { get; set; } = "";
         public string[] Cargo { get; set; } = Array.Empty<string>();
+        // Keep an in-flight debit with its original cargo, even if the next
+        // standing order is edited, paused or loaded from a save.
+        public ManagerPayment? PendingPayment { get; set; }
+        public float LastPaid { get; set; }
         internal string Status = "";
         public bool HasCargo => Cargo.Any(value => !string.IsNullOrEmpty(value));
 
@@ -69,11 +73,18 @@ namespace Schedule2.Core.Logistics
         public bool CanOrder(string employee, bool paid, bool blocked, int now) =>
             Eligible(Site) && Enabled && paid && !blocked && employee == Employee &&
             Employee.StartsWith(IdPrefix, StringComparison.Ordinal) && VanId.Length == 0 &&
-            !HasCargo && Cart.Count != 0 && MinutesUntilDue(now) == 0;
+            PendingPayment == null && !HasCargo && Cart.Count != 0 && MinutesUntilDue(now) == 0;
+
+        public void ConfirmPayment()
+        {
+            if (PendingPayment == null) return;
+            LastPaid = PendingPayment.Amount;
+            PendingPayment = null;
+        }
 
         public void Depart(int now)
         {
-            if (HasCargo) throw new InvalidOperationException("There is still cargo in the van.");
+            if (PendingPayment != null || HasCargo) throw new InvalidOperationException("There is still cargo in the van.");
             VanId = "";
             Cargo = Array.Empty<string>();
             Schedule(now);
@@ -88,23 +99,48 @@ namespace Schedule2.Core.Logistics
             { Id = id; Name = name; Limit = limit; Stock = stock; Price = price; }
         }
 
+        private static bool ValidListing(string id, Listing item) =>
+            item.Id == id && item.Limit > 0 && item.Price > 0 && !float.IsInfinity(item.Price);
+
+        // Each product owns its partial stack. Even with no free slots, that
+        // product can still fill the last stack without displacing another line.
+        public static int Addition(IReadOnlyDictionary<string, int> cart,
+            IReadOnlyDictionary<string, Listing> available, int capacity, string id, int requested)
+        {
+            if (capacity < 1 || requested < 1 || !available.TryGetValue(id, out var item) ||
+                !ValidListing(id, item)) return 0;
+            int used = 0;
+            if (cart.Count > 0 && Quote(cart, available, capacity, out _, out used) != null) return 0;
+            cart.TryGetValue(id, out int current);
+            if (current >= item.Stock) return 0;
+            int partial = current % item.Limit;
+            long space = (long)(capacity - used) * item.Limit + (partial == 0 ? 0 : item.Limit - partial);
+            return (int)Math.Min(space, Math.Min(requested, item.Stock - current));
+        }
+
         public static string? Quote(IReadOnlyDictionary<string, int> cart,
             IReadOnlyDictionary<string, Listing> available, int capacity, out float price, out int slots)
         {
             price = 0; slots = 0;
             if (cart.Count == 0) return "Add an item to the order.";
+            string? problem = null;
             foreach (var line in cart)
             {
-                if (!available.TryGetValue(line.Key, out var item) || item.Id != line.Key ||
-                    item.Limit < 1 || !(item.Price > 0) || float.IsInfinity(item.Price) || line.Value < 1)
+                if (!available.TryGetValue(line.Key, out var item) || !ValidListing(line.Key, item) || line.Value < 1)
+                {
+                    price = 0; slots = 0;
                     return "Item unavailable. Review the order.";
-                if (line.Value > item.Stock) return $"Waiting for {item.Name} stock.";
+                }
+                // Report complete totals for saved orders that now exceed stock
+                // or van capacity so the editor can show what needs to change.
+                if (line.Value > item.Stock) problem ??= $"Waiting for {item.Name} stock.";
                 int needed = 1 + (line.Value - 1) / item.Limit;
-                if (needed > capacity - slots) return "Order too large for one van.";
-                slots += needed;
+                long total = (long)slots + needed;
+                if (total > capacity) problem ??= "Order too large for one van.";
+                slots = (int)Math.Min(total, int.MaxValue);
                 price += line.Value * item.Price;
             }
-            return float.IsInfinity(price) ? "Invalid order total." : null;
+            return problem ?? (float.IsInfinity(price) ? "Invalid order total." : null);
         }
     }
 }

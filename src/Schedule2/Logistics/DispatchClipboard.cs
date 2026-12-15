@@ -68,6 +68,7 @@ namespace Schedule2.Logistics
                 harmony.Patch(initialize, postfix: new HarmonyMethod(typeof(DispatchClipboard), nameof(CaptureManagement)));
 
             var canvas = GameBridge.GetGameType("ScheduleOne.UI.Management.ManagementWorldspaceCanvas");
+            if (canvas != null) PotClipboard.Install(harmony, canvas);
             var prompt = canvas == null ? null : AccessTools.Method(canvas, "UpdateInputPrompt");
             if (prompt != null)
                 harmony.Patch(prompt, postfix: new HarmonyMethod(typeof(DispatchClipboard), nameof(UpdatePrompt)));

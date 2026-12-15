@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Reflection.Emit;
+using Schedule2.Core.Lab;
 using Schedule2.Core.Performance;
 using Xunit;
 
@@ -7,6 +8,23 @@ namespace Schedule2.Tests;
 
 public class NativeMetadataTests
 {
+    [Theory]
+    [InlineData(LabRecipe.BlotterStation)]
+    [InlineData(LabRecipe.PillPress)]
+    [InlineData(LabRecipe.Cartridge)]
+    [InlineData("soil")]
+    public void ItemIdFallsBackToDefinitionOnlyWhenInstanceIdIsMissing(string equipment)
+    {
+        var definition = new { ID = equipment };
+        Assert.Equal(equipment, NativeMetadata.ReadItemId(new { Definition = definition }));
+        Assert.Equal(equipment, NativeMetadata.ReadItemId(new { ID = "", Definition = definition }));
+        Assert.Equal(StationDirectory.DonorClockId, NativeMetadata.ReadItemId(
+            new { ID = StationDirectory.DonorClockId, Definition = definition }));
+        Assert.Equal("storagerack", NativeMetadata.ReadItemId(new { ID = "storagerack", Definition = definition }));
+        Assert.Null(NativeMetadata.ReadItemId(new object()));
+        Assert.Null(NativeMetadata.ReadItemId(null));
+    }
+
     private class Owner(int number)
     {
         private int Value { get; } = number;

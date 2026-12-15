@@ -2,9 +2,13 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.154 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.154/Schedule2-v0.1.154-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.154)
+**[Download Schedule 2 v0.1.155 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.155/Schedule2-v0.1.155-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.155)
 
-For co-op, update the host and every joining player to v0.1.154 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Hosts and guests can select a Chemist on the clipboard and choose **Lab jobs** to manage a Pill Press or Blotter Station. The same jobs are available under **Crew**. Back up your save before updating. Use **Phone → Dispatch → Managers** to set up repeat orders at the bunker and Docks Warehouse.
+For co-op, update the host and every joining player to v0.1.155 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Hosts and guests can select a Chemist on the clipboard and choose **Lab jobs** to manage a Pill Press or Blotter Station. The same jobs are available under **Crew**. Back up your save before updating. Use **Phone → Dispatch → Managers** to set up repeat orders at the bunker and Docks Warehouse.
+
+**Unloading a Manager delivery**
+
+Select a bay to check available slots and the last confirmed bank payment. Once the shipment is paid for, face the rear doors and choose **Open delivery van**. Handlers can use the same inventory through the loading bay. [Manager guide](#hiring-a-manager)
 
 **Manager deliveries and co-op**
 
@@ -194,11 +198,13 @@ If you already hired a Manager, select their property in **Dispatch → Managers
 
 Tap **Assign locker** in Dispatch or on the Manager’s clipboard. The list shows free lockers at that property, nearest first. Stand beside the locker you want to put it at the top of the list. Leave **$1,500 per day** in the locker. Bunker Managers wait on their locker’s floor.
 
-Select a bay, pick a shop, add items and check the cost per van. Tap **Start recurring order**. The first van is due in 30 game minutes. The Manager waits for pay, a clear bay, stock and enough bank funds. Each van is charged on arrival at the shop’s current prices.
+Select a bay, pick a shop and add items. The counter shows how many van slots the whole order uses. A partial stack can still take more of the same item when every slot is occupied. For an oversized saved order, reduce the quantities before resuming.
+
+Tap **Start recurring order**. The first van is due in 30 game minutes. The Manager waits for pay, a clear bay, stock and enough bank funds. Each van is charged on arrival at the shop’s current prices. Open the bay in **Dispatch → Managers** to see the last amount paid from the bank. While **Checking bank** is displayed, the Manager holds that shipment and waits for confirmation without charging it again.
 
 If an older save shows more than 30 minutes left, keep the order in place. On the next unpaused host check, the Manager treats that order as due and checks the usual delivery requirements. Open **Dispatch → Managers** and tap the bay to see what it’s waiting for. A van can take a moment to initialize before the Manager loads it and charges the bank.
 
-Anyone can unload a van. Empty it and close its inventory to start the next 30-minute cycle. Each bay has its own order, so all eight bunker bays can use the same shop. These orders leave the Delivery app and its normal limits unchanged. Tap a bay again to edit or pause its order. Cargo you already paid for stays in the van.
+Walk up to the rear doors and choose **Open delivery van**. A Handler can also unload it using a route from the loading bay to a shelf. Empty the van and close its inventory to start the next 30-minute cycle. Each bay has its own order, so all eight bunker bays can use the same shop. These orders leave the Delivery app and its normal limits unchanged. Tap a bay again to edit or pause its order. Cargo you already paid for stays in the van.
 
 ### Carrying more stock
 
@@ -213,6 +219,10 @@ Both players can open **Phone → Dispatch** and manage Chemist lab jobs. The ho
 - **Drivers** shows the current step, truckload and destination. Select a driver to check the exact cargo, what is aboard, how much has been delivered and why the driver is waiting.
 - **Motor pool** shows the lift and all eight bunker bays. A strip above each bay sign shows its number and state. Renaming a bay also updates its name on the clipboard and phone.
 - **Crew** shows staff across your properties and how many of the 40 bunker jobs are filled. Tap **Needs help** to filter for unpaid staff and work issues. When a botanist sprays a mushroom bed, check its moisture here. An observed increase stays visible for 30 seconds after the spray.
+
+### Selecting multiple pots
+
+With the management clipboard equipped, select a pot and click additional pots at the same property. The Botanist's assignment list still uses its normal selection limit. Wait for a co-op partner to finish editing a pot before adding it to your group.
 
 ### Assigning a Chemist
 
@@ -261,7 +271,7 @@ The shop catalogue loads on each player’s machine. Other players can now see t
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.154/Schedule2-v0.1.154-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.155/Schedule2-v0.1.155-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

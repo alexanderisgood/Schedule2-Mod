@@ -45,13 +45,17 @@ namespace Schedule2.Products
             GameBridge.GetMember(c, "IsDestroyed") is not true && GameBridge.GetMember(c, "isGhost") is not true &&
             SiteCode(c, "ParentProperty") == site;
 
-        private static IEnumerable<(string Id, Component Item)> Racks(Component worker)
+        private static IEnumerable<(string Id, Component Item)> Racks(Component worker, bool recoverStations = false)
         {
             if (GameBridge.GetMember(worker, "AssignedProperty") is not { } site ||
                 GameBridge.GetGameType(RackType) is not { } type) yield break;
             foreach (var item in DispatchNative.Members(site, "BuildableItems").OfType<Component>())
             {
-                if (item == null || DispatchNative.Cast(item, type) is not Component rack || rack == null ||
+                if (item == null) continue;
+                // Opening either assignment editor already visits all placed
+                // items at this property. Recover a missed station immediately.
+                if (recoverStations) RestoreItem(item, missingOnly: true);
+                if (DispatchNative.Cast(item, type) is not Component rack || rack == null ||
                     !rack.gameObject.activeInHierarchy || GameBridge.GetMember(rack, "StorageEntity") is not { } inventory ||
                     GameBridge.GetMember(inventory, "EmptyOnSleep") is true ||
                     GameBridge.GetMember(rack, "ItemInstance") is not { } def ||
@@ -109,7 +113,7 @@ namespace Schedule2.Products
                 (_used, _limit) = NativeSlots(worker);
                 Free = Math.Max(0, _limit - _used - Jobs.Count);
                 _here = viewer ?? Player.Local?.Position ?? worker.transform.position;
-                _racks = Racks(worker).Where(r => Placed(r.Item, r.Id, Site)).GroupBy(r => r.Id)
+                _racks = Racks(worker, recoverStations: true).Where(r => Placed(r.Item, r.Id, Site)).GroupBy(r => r.Id)
                     .ToDictionary(g => g.Key, g => g.First().Item);
                 _machines = Stations.Values.Where(m => m.Target != null && m.HasStationItem && m.Id is { } key &&
                     Placed(m.Buildable, key, Site)).GroupBy(m => m.Id!).ToDictionary(g => g.Key, g => g.First());

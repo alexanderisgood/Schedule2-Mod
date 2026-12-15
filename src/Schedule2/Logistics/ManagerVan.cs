@@ -6,6 +6,7 @@ using S1API.Deliveries;
 using S1API.Money;
 using S1API.Vehicles;
 using Schedule2.Core.Logistics;
+using Schedule2.Core.Performance;
 using UnityEngine;
 using static Schedule2.Logistics.DispatchNative;
 
@@ -13,12 +14,14 @@ namespace Schedule2.Logistics
 {
     // Each bay gets its own network vehicle. Vanilla shops have just one
     // DeliveryVehicle each, so reusing them would move another bay's van.
-    internal static class ManagerVan
+    internal static partial class ManagerVan
     {
         private sealed class Parked
         {
             internal readonly Component Car;
             internal readonly object Storage;
+            internal RearDoor? Door;
+            internal bool NeedsReplication;
             internal int Count = -1;
             internal float EmptySince = -1;
             internal Parked(Component car)
@@ -59,6 +62,8 @@ namespace Schedule2.Logistics
 
         internal static string Deliver(ManagerOrder order, Stop bay, ref float available)
         {
+            if (!GameBridge.IsHost || order.PendingPayment != null || order.HasCargo || order.VanId.Length != 0)
+                throw new InvalidOperationException("Order already in progress.");
             if (Capacity < 1) return "Waiting for van";
             var supply = ManagerSupply.Read(order.Store);
             var problem = ManagerOrder.Quote(order.Cart, supply.Listings, Capacity, out float total, out _);
@@ -68,13 +73,13 @@ namespace Schedule2.Logistics
             var contents = supply.Packs(order.Cart);
             if (!Place(order, bay, contents, () => supply.Charge(order, total, bay.Name))) return "Preparing van";
             available = balance - total;
-            return $"Delivered · ${total:N0}";
+            return order.PendingPayment == null ? $"Delivered · ${total:N2}" : "Checking bank";
         }
 
         private static bool Place(ManagerOrder order, Stop bay, object?[] contents, Action? charge)
         {
             if (Capacity < 1 || Fleet.ContainsKey(order) ||
-                Method(bay.Native, "SetStaticOccupant", 1) is not { } reserve)
+                Method(bay.Native, "SetStaticOccupant", 1) == null)
                 throw new InvalidOperationException("Van unavailable.");
             if (!Preparing.TryGetValue(order, out var pending) || pending.Car == null)
             {
@@ -86,6 +91,7 @@ namespace Schedule2.Logistics
             var car = pending.Car;
             if (GameBridge.GetMember(car, "IsPlayerOwned") is true)
                 throw new InvalidOperationException("Invalid delivery vehicle.");
+            Parked? parked = null;
             try
             {
                 if (!Ready(car) || !EnsureGuid(car, out var guid))
@@ -94,23 +100,38 @@ namespace Schedule2.Logistics
                     return false;
                 }
                 Preparing.Remove(order);
-                var parked = new Parked(car);
+                parked = new Parked(car);
                 var align = Method(car, "AlignTo", 3) ?? throw new MissingMethodException("AlignTo");
                 var alignment = Enum.ToObject(align.GetParameters()[1].ParameterType, (int)bay.Parking.Alignment);
                 align.Invoke(car, new object[] { bay.Marker, alignment, true });
-                reserve.Invoke(bay.Native, new object[] { car });
-                var cargo = Fill(parked, contents);
+                // Preflight access before payment. Don't publish the van to
+                // players or the dock's Handler routes until payment clears.
+                parked.Door = new RearDoor(car, parked.Storage, bay.Marker.position);
+                var cargo = Fill(parked, contents, stage: charge != null);
                 charge?.Invoke();
-                order.VanId = guid;
                 order.Cargo = cargo;
+                if (order.PendingPayment != null) return true;
+                order.VanId = guid;
                 Fleet.Add(order, parked);
+                BindDock(bay, parked);
                 return true;
             }
-            catch
+            finally
             {
-                Preparing.Remove(order);
-                Release(bay, car);
-                throw;
+                // A preparing van remains empty. A declined or unconfirmed
+                // debit must leave no physical items, even for one frame.
+                if (!Preparing.ContainsKey(order) && !Fleet.ContainsKey(order))
+                {
+                    try
+                    {
+                        parked?.Door?.Dispose();
+                        if (parked?.NeedsReplication == true)
+                            foreach (var slot in Members(parked.Storage, "ItemSlots"))
+                                if (GameBridge.GetMember(slot, "ItemInstance") != null)
+                                    Method(slot, "ClearStoredInstance", 1)?.Invoke(slot, new object[] { true });
+                    }
+                    finally { Release(bay, car); }
+                }
             }
         }
 
@@ -137,7 +158,7 @@ namespace Schedule2.Logistics
             (GameBridge.GetMember(slots, "Count") ?? GameBridge.GetMember(slots, "Length")) is int count &&
             count == expected;
 
-        private static string[] Fill(Parked van, object?[] contents)
+        private static string[] Fill(Parked van, object?[] contents, bool stage = false)
         {
             var slots = Members(van.Storage, "ItemSlots").ToArray();
             if (slots.Length < contents.Length || slots.Any(s => GameBridge.GetMember(s, "ItemInstance") != null))
@@ -145,10 +166,23 @@ namespace Schedule2.Logistics
             for (int i = 0; i < contents.Length; i++)
             {
                 if (contents[i] is not { } item) continue;
-                Method(slots[i], "SetStoredItem", 2)!.Invoke(slots[i], new[] { item, (object)false });
+                if (stage && (Method(slots[i], "ReplicateStoredInstance", 0) == null ||
+                    Method(slots[i], "ClearStoredInstance", 1) == null))
+                    throw new InvalidOperationException("Van storage cannot sync.");
+                if (GameBridge.GetMember(item, "Quantity") is not int size || size < 1 ||
+                    Method(slots[i], "GetCapacityForItem", 2)?.Invoke(slots[i], new[] { item, (object)true }) is not int space ||
+                    size > space) throw new InvalidOperationException("Order exceeds available van space.");
+            }
+            van.NeedsReplication = stage;
+            for (int i = 0; i < contents.Length; i++)
+            {
+                if (contents[i] is not { } item) continue;
+                string? id = NativeMetadata.ReadItemId(item);
+                var quantity = GameBridge.GetMember(item, "Quantity");
+                Method(slots[i], "SetStoredItem", 2)!.Invoke(slots[i], new[] { item, (object)stage });
                 if (GameBridge.GetMember(slots[i], "ItemInstance") is not { } loaded ||
-                    ReadString(loaded, "ID") != ReadString(item, "ID") ||
-                    !Equals(GameBridge.GetMember(slots[i], "Quantity"), GameBridge.GetMember(item, "Quantity")))
+                    string.IsNullOrEmpty(id) || NativeMetadata.ReadItemId(loaded) != id ||
+                    !Equals(GameBridge.GetMember(slots[i], "Quantity"), quantity))
                     throw new InvalidOperationException("Could not load van.");
             }
             var cargo = ReadCargo(van);
@@ -224,6 +258,7 @@ namespace Schedule2.Logistics
 
         internal static string? Check(ManagerOrder job, Stop bay, int now)
         {
+            if (!ManagerSupply.ConfirmFromLedger(job)) return "Checking bank";
             if (Preparing.TryGetValue(job, out var pending))
             {
                 var staged = pending.Car;
@@ -274,10 +309,19 @@ namespace Schedule2.Logistics
             }
             if (van.Car == null)
             {
+                van.Door?.Dispose();
                 Fleet.Remove(job);
                 return "Waiting for van";
             }
             if (!Ready(van.Car)) return "Loading van";
+            if (GameBridge.GetMember(van.Car, "IsPlayerOwned") is true ||
+                (van.Car.transform.position - bay.Marker.position).sqrMagnitude > 25f) return "Check van";
+            if (van.Door == null || !van.Door.Active)
+            {
+                van.Door?.Dispose();
+                van.Door = new RearDoor(van.Car, van.Storage, bay.Marker.position);
+            }
+            BindDock(bay, van);
             int count = Members(van.Storage, "ItemSlots").Sum(slot => GameBridge.GetMember(slot, "Quantity") as int? ?? 0);
             bool open = Open(van.Storage);
             if (van.Count != count || open)
@@ -285,7 +329,8 @@ namespace Schedule2.Logistics
                 Snapshot(job);
                 van.Count = count;
             }
-            if (count > 0 || open || GameBridge.GetMember(van.Car, "IsOccupied") is true)
+            if (count > 0 || open || GameBridge.GetMember(van.Car, "IsOccupied") is true ||
+                Members(van.Storage, "ItemSlots").Any(s => GameBridge.GetMember(s, "IsLocked") is true))
             {
                 van.EmptySince = -1;
                 return count > 0 ? $"Unload · {count} left" : "Waiting to leave";
@@ -294,6 +339,7 @@ namespace Schedule2.Logistics
             if (Time.unscaledTime - van.EmptySince < 3f) return "Leaving";
             Snapshot(job);
             if (job.HasCargo) return "Ready to unload";
+            van.Door?.Dispose();
             Release(bay, van.Car);
             Fleet.Remove(job);
             job.Depart(now);
@@ -302,6 +348,7 @@ namespace Schedule2.Logistics
 
         internal static void Clear()
         {
+            ClearAccess();
             Fleet.Clear();
             Preparing.Clear();
             _slots = 0;

@@ -4,6 +4,7 @@ using S1API.Items;
 using S1API.Products;
 using Schedule2.Clinic;
 using Schedule2.Core.Lab;
+using Schedule2.Core.Performance;
 using Schedule2.Logistics;
 using UnityEngine;
 
@@ -52,7 +53,7 @@ namespace Schedule2.Products
             }
 
             private static int Count(object slot, string id) =>
-                GameBridge.GetMember(slot, "ItemInstance") is { } item && GameBridge.GetMember(item, "ID") as string == id &&
+                NativeMetadata.ReadItemId(GameBridge.GetMember(slot, "ItemInstance")) == id &&
                 GameBridge.GetMember(slot, "Quantity") is int qty ? qty : 0;
 
             // The host mutates the local slot once, updates the paid batch,
@@ -74,7 +75,7 @@ namespace Schedule2.Products
             private static object? NativeStack(ItemDefinition item, int count)
             {
                 var stack = GameBridge.GetMember(item.CreateInstance(count), "S1ItemInstance");
-                return stack != null && CountOf(stack) == count && GameBridge.GetMember(stack, "ID") as string == item.ID &&
+                return stack != null && CountOf(stack) == count && NativeMetadata.ReadItemId(stack) == item.ID &&
                     !MixingStations.Packaged(stack) ? stack : null;
                 static int CountOf(object item) => GameBridge.GetMember(item, "Quantity") is int count ? count : 0;
             }
@@ -84,7 +85,7 @@ namespace Schedule2.Products
                 if (GameBridge.GetMember(slot, "IsLocked") is true ||
                     GameBridge.GetMember(slot, "IsAddLocked") is true ||
                     GameBridge.GetMember(slot, "ItemInstance") is { } existing &&
-                    (GameBridge.GetMember(existing, "ID") as string != id || MixingStations.Packaged(existing)))
+                    (NativeMetadata.ReadItemId(existing) != id || MixingStations.Packaged(existing)))
                     return 0;
                 return DispatchNative.Method(slot, "GetCapacityForItem", 2)?.Invoke(slot, new[] { sample, true })
                     is int free ? Math.Max(0, free) : 0;

@@ -171,16 +171,18 @@ namespace Schedule2.Logistics
 
         internal static void Tick()
         {
-            if (!DispatchModule.Ready || Time.unscaledTime < _next || Time.timeScale <= 0f ||
-                ManagerSaveData.Orders is not { } orders) return;
+            if (!DispatchModule.Ready || Time.unscaledTime < _next || Time.timeScale <= 0f) return;
             _next = Time.unscaledTime + 1.8f;
             try
             {
-                if ((!_active && orders.Count == 0) || !GameBridge.IsHost) return;
+                ManagerVan.NetworkTick();
+                if (!GameBridge.IsHost || ManagerSaveData.Orders is not { } orders || (!_active && orders.Count == 0)) return;
                 int now = ClinicModule.Now;
                 // A bank update can reach the host after several bays are served.
                 // Track what is still available to spend across both properties.
-                float available = float.PositiveInfinity;
+                float available = Money.GetOnlineBalance();
+                foreach (var job in orders)
+                    if (job?.PendingPayment is { } payment) available -= payment.Amount;
                 foreach (var property in PropertyManager.GetOwnedProperties())
                 {
                     string code = property.PropertyCode;

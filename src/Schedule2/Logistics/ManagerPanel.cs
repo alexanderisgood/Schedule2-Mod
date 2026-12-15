@@ -45,6 +45,7 @@ namespace Schedule2.Logistics
 
         private string Status(ManagerOrder order)
         {
+            if (order.PendingPayment is { } pending) return $"Checking bank · ${pending.Amount:N2}";
             bool paidVan = order.HasCargo || order.VanId.Length != 0;
             if (!paidVan && (!order.Enabled || order.Employee != _worker)) return "Paused";
             if (order.Status.Length != 0) return order.Status;
@@ -169,7 +170,7 @@ namespace Schedule2.Logistics
             Pager(page, options.Length, Lockers, () => Sites());
         }
 
-        private void Review(string error = "")
+        private void Review()
         {
             var order = Job(_dock);
             if (order == null || order.Employee != _worker || order.Cart.Count == 0) { Shops(); return; }
@@ -177,12 +178,17 @@ namespace Schedule2.Logistics
             _cart = new Dictionary<string, int>(order.Cart);
             Start(_bay + "  ·  " + _shop);
             var items = ManagerSupply.Read(_shop).Listings;
-            var problem = ManagerOrder.Quote(_cart, items, ManagerVan.Capacity, out var price, out _);
+            int capacity = ManagerVan.Capacity;
+            var problem = ManagerOrder.Quote(_cart, items, capacity, out var price, out var slots);
             var names = _cart.Select(c => $"{c.Value} × {(items.TryGetValue(c.Key, out var item) ? item.Name : c.Key)}");
             Note(string.Join("  ·  ", names), .555f, .883f);
-            Note(error.Length > 0 ? error : problem ?? $"Bank cost per van  ·  ${price:N2}", .45f, .55f);
-            var status = Note(Status(order), .31f, .45f);
-            _live = () => status.text = Status(order);
+            string total = TotalText(capacity, slots, price);
+            if (capacity > 0 && problem != null) total += "\n" + problem;
+            Note(total, .45f, .55f);
+            string Receipt() => order.LastPaid > 0 ? $"{Status(order)}\nLast paid from bank · ${order.LastPaid:N2}" : Status(order);
+            var status = Note(Receipt(), .31f, .45f);
+            _live = () => status.text = Receipt();
+            WatchShop(items, capacity, Review);
             Button("Edit items", () => Edit(0), 0, .161f, .48f, .287f, Teal);
             Button("Change shop", () => Shops(), .51f, .161f, 1, .287f, Muted);
             Button("‹  Bays", () => Sites(), 0, .01f, .37f, .136f, Muted);
@@ -191,7 +197,8 @@ namespace Schedule2.Logistics
                 if (!GameBridge.IsHost || Job(_dock) != order) return;
                 if (order.Enabled) { order.Enabled = false; Sites(); }
                 else Save();
-            }, .4f, .01f, 1, .136f, order.Enabled ? Red : Teal);
+            }, .4f, .01f, 1, .136f, order.Enabled ? Red : Teal).interactable =
+                order.Enabled || (capacity > 0 && problem == null);
         }
 
         private void Shops(int page = 0)
@@ -221,44 +228,108 @@ namespace Schedule2.Logistics
             Button("›", () => turn(page + 1), .81f, .008f, 1, .119f, Teal).interactable = (page + 1) * 5 < count;
         }
 
+        private string TotalText(int capacity, int slots, float price)
+        {
+            if (capacity < 1) return "Van unavailable";
+            if (slots == 0 && _cart.Count != 0) return $"Van capacity · {capacity} slots";
+            string cost = float.IsInfinity(price) ? "Check total" : $"Bank cost ${price:N2} per van";
+            return $"{slots}/{capacity} slots  ·  {cost}";
+        }
+
+        private static bool Changed(Dictionary<string, ManagerOrder.Listing> items,
+            Dictionary<string, ManagerOrder.Listing> current) =>
+            items.Count != current.Count ||
+            items.Any(row => !current.TryGetValue(row.Key, out var item) || !item.Equals(row.Value));
+
+        private void WatchShop(Dictionary<string, ManagerOrder.Listing> items, int capacity, Action redraw)
+        {
+            // Another bay may buy the remaining stock while this page is open.
+            float next = Time.unscaledTime + 2f;
+            _live += () =>
+            {
+                if (Time.unscaledTime < next) return;
+                next = Time.unscaledTime + 2f;
+                if (ManagerVan.Capacity != capacity || Changed(items, ManagerSupply.Read(_shop).Listings)) redraw();
+            };
+        }
+
         private void Edit(int page)
         {
             Start(_bay + "  ·  " + _shop);
             var listings = ManagerSupply.Read(_shop).Listings;
-            var items = listings.Values.OrderBy(s => s.Name).ToArray();
+            var items = _cart.Keys.Where(id => !listings.ContainsKey(id))
+                .Concat(listings.Values.OrderBy(s => s.Name).Select(s => s.Id)).ToArray();
             page = Math.Min(page, Math.Max(0, (items.Length - 1) / 5));
             int capacity = ManagerVan.Capacity;
-            var summary = Note("", .753f, .882f);
+            var summary = Label(_page!, "", 21, Ink, 0, .817f, 1, .886f, true, TextAnchor.MiddleCenter);
+            var hint = Label(_page!, "", 18, Muted, 0, .753f, 1, .817f, false, TextAnchor.MiddleCenter);
             var save = Button("Start recurring order", Save, .32f, .135f, 1f, .236f, Teal);
-            Button("Clear", () => { _cart.Clear(); Edit(page); }, 0, .135f, .295f, .236f, Muted);
+            var clear = Button("Clear", () => { _cart.Clear(); Edit(page); }, 0, .135f, .295f, .236f, Muted);
+            var rows = new List<Action>();
             void Total()
             {
                 var problem = ManagerOrder.Quote(_cart, listings, capacity, out var price, out int slots);
                 save.interactable = problem == null && capacity > 0;
-                summary.text = capacity == 0 ? "Van unavailable" : problem ??
-                    $"${price:N2} per van  ·  {slots}/{capacity} slots\nBank charged on arrival. Repeats after unloading.";
+                clear.interactable = _cart.Count > 0;
+                summary.text = TotalText(capacity, slots, price);
+                hint.color = problem != null && _cart.Count > 0 ? Red : Muted;
+                hint.text = capacity < 1 ? "Waiting for van capacity." : problem ??
+                    "Charged on arrival. Repeats after unloading.";
+                if (save.interactable && slots == capacity)
+                    hint.text = _cart.Any(line => ManagerOrder.Addition(_cart, listings, capacity, line.Key, 1) > 0)
+                        ? "All slots used. You can still fill partial stacks."
+                        : "Van full. Remove items to make room.";
+                foreach (var refresh in rows) refresh();
             }
             int i = 0;
-            foreach (var item in items.Skip(page * 5).Take(5))
+            foreach (var id in items.Skip(page * 5).Take(5))
             {
                 float top = .747f - i++ * .101f, y = top - .089f;
-                Label(_page!, item.Name + $"\n${item.Price:N2}", 19, Ink, .01f, y, .417f, top, true);
+                if (!listings.TryGetValue(id, out var item) || (_cart.TryGetValue(id, out int count) && count < 1))
+                {
+                    Label(_page!, $"{_cart[id]} × {id}\nUnavailable", 19, Red, .01f, y, .64f, top, true);
+                    Button("Remove", () => { _cart.Remove(id); Edit(page); }, .68f, y, 1, top, Red);
+                    continue;
+                }
+                string stock = item.Stock == int.MaxValue ? "" : $" · {Math.Max(0, item.Stock)} in stock";
+                Label(_page!, item.Name + $"\n${item.Price:N2}{stock}", 19, Ink, .01f, y, .417f, top, true);
                 var quantity = Label(_page!, "", 20, Ink, .55f, y, .68f, top, true, TextAnchor.MiddleCenter);
                 void Change(int delta)
                 {
-                    _cart.TryGetValue(item.Id, out int current);
-                    int count = (int)Math.Clamp((long)current + delta, 0, Math.Min(int.MaxValue, (long)capacity * item.Limit));
-                    if (count == 0) _cart.Remove(item.Id);
-                    else _cart[item.Id] = count;
-                    quantity.text = count.ToString();
+                    _cart.TryGetValue(id, out int current);
+                    if (delta < 0)
+                    {
+                        if (current <= 1) _cart.Remove(id);
+                        else _cart[id] = current - 1;
+                    }
+                    else
+                    {
+                        var live = ManagerSupply.Read(_shop).Listings;
+                        int slots = ManagerVan.Capacity;
+                        int added = ManagerOrder.Addition(_cart, live, slots, id, delta);
+                        if (added > 0) _cart[id] = current + added;
+                        if (slots != capacity || Changed(listings, live)) { Edit(page); return; }
+                    }
                     Total();
                 }
-                Button("−", () => Change(-1), .425f, y, .55f, top, Muted);
-                Button("+", () => Change(1), .68f, y, .803f, top, Teal);
-                Button($"+{item.Limit}", () => Change(item.Limit), .821f, y, 1, top, Teal);
-                Change(0);
+                int step = 0;
+                var minus = Button("−", () => Change(-1), .425f, y, .55f, top, Muted);
+                var plus = Button("+", () => Change(1), .68f, y, .803f, top, Teal);
+                var stack = Button($"+{item.Limit}", () => Change(step), .821f, y, 1, top, Teal);
+                var amount = stack.GetComponentInChildren<Text>();
+                rows.Add(() =>
+                {
+                    _cart.TryGetValue(id, out int current);
+                    step = ManagerOrder.Addition(_cart, listings, capacity, id, item.Limit);
+                    quantity.text = current.ToString();
+                    minus.interactable = current > 0;
+                    plus.interactable = stack.interactable = step > 0;
+                    plus.targetGraphic.color = stack.targetGraphic.color = step > 0 ? Teal : Muted;
+                    amount.text = $"+{(step > 0 ? step : item.Limit)}";
+                });
             }
             Total();
+            WatchShop(listings, capacity, () => Edit(page));
             Pager(page, items.Length, Edit, () => Sites());
         }
 

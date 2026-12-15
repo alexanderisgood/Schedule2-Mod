@@ -12,6 +12,7 @@ using S1API.Products;
 using S1API.Property;
 using S1API.Vehicles;
 using Schedule2.Core.Logistics;
+using Schedule2.Core.Performance;
 using Schedule2.Properties;
 using UnityEngine;
 using UnityEngine.AI;
@@ -137,7 +138,7 @@ namespace Schedule2.Logistics
                 if (productType != null) item = Cast(item, productType) ?? item;
                 var definition = GameBridge.GetMember(item, "Definition");
                 if (definition == null) continue;
-                string id = GameBridge.GetMember(item, "ID")?.ToString() ?? ReadString(definition, "ID");
+                string id = NativeMetadata.ReadItemId(item) ?? "";
                 if (id.Length == 0 || requiredId != null && id != requiredId) continue;
                 string name = GameBridge.GetMember(item, "Name")?.ToString() ?? ReadString(definition, "Name", id);
                 string variant = ReadString(item, "Quality");
