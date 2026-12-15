@@ -74,6 +74,11 @@ namespace Schedule2.Logistics
         // listeners. The vehicle loading flag has already cleared by this point.
         internal static void Completing()
         {
+            if (VisibilityClient.IsRemote())
+            {
+                Properties.BunkerProperty.TryPrepare();
+                Properties.GuestPlacementSync.Flush();
+            }
             _batch = Installed.Count > 0 && VisibilityClient.IsRemote()
                 ? new JoinConfigurationBatch(Time.frameCount, Installed) : null;
         }

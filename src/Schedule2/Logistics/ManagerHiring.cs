@@ -29,7 +29,7 @@ namespace Schedule2.Logistics
             if (canvas == null || AccessTools.Method(canvas, "DisplayDialogueNode") is not { } display ||
                 display.GetParameters().Length != 4 ||
                 AccessTools.Method(canvas, "ChoiceSelected", new[] { typeof(int) }) is not { } select ||
-                AccessTools.Method(canvas, "EndDialogue") is not { } end)
+                ManagerRecruitment.FindCloseMethod(canvas) is not { } end)
                 throw new MissingMethodException("Manny's dialogue canvas is unavailable.");
 
             harmony.Patch(display, postfix: new HarmonyMethod(typeof(ManagerHiring), nameof(Shown)));

@@ -116,6 +116,7 @@ namespace Schedule2.Properties
 
             // Property contents can load before S1API's regular load-complete event.
             var harmony = new HarmonyLib.Harmony("schedule2.bunker");
+            GuestPlacementSync.Install(harmony);
             PatchNavigation(harmony);
             BunkerDeliveries.Register(harmony);
             PatchMarketHours(harmony, "DarkMarket", "ShouldBeOpen");
@@ -338,6 +339,7 @@ namespace Schedule2.Properties
                 if (poi != null) poi.gameObject.SetActive(false);
                 _gridsReady = true;
                 Logger.Msg($"Sublevel Bunker registered with three persistent build floors and {_property.EmployeeCapacity} employee slots.");
+                GuestPlacementSync.Flush();
             }
             catch (Exception error)
             {
@@ -498,6 +500,7 @@ namespace Schedule2.Properties
         {
             _gameplayReady = true;
             TryPrepare();
+            GuestPlacementSync.Flush(final: true);
             if (!_gridsReady || _site is not { } site) return;
             _world?.ClearEntranceFoliage();
             BunkerSite? previous = null;
@@ -608,9 +611,15 @@ namespace Schedule2.Properties
             // Save loading needs the grids and docks, but player and vehicle interaction
             // must wait until the game has finished spawning the local player.
             if (_gameplayReady) _world.TickLift();
+            if (VisibilityClient.IsRemote() && (!_gridsReady || GuestPlacementSync.HasPending))
+            {
+                TryPrepare();
+                GuestPlacementSync.Flush();
+            }
             if (Time.unscaledTime < _nextRefresh) return;
             _nextRefresh = Time.unscaledTime + .25f;
             TryPrepare();
+            GuestPlacementSync.Flush();
             if (_gameplayReady)
             {
                 _world.Refresh(_gridsReady ? _property : null);
@@ -630,6 +639,7 @@ namespace Schedule2.Properties
 
         internal static void Clear()
         {
+            GuestPlacementSync.Clear();
             BunkerDeliveries.Configure(-1, 0);
             _gameplayReady = false;
             _idleCrew = null;
