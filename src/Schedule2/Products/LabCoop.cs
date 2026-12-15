@@ -16,7 +16,7 @@ namespace Schedule2.Products
         // PlayerInventory exists only on its owning client. The host chooses
         // the recipe, reserves the station, and commits once on acknowledgement.
         private const char Channel = 'P';
-        private enum Action { Inspect, Load, Collect, Accept, Cancel, Identify }
+        private enum Action { Inspect, Load, Collect, Accept, Cancel, Identify, Roster }
         private sealed class Request
         {
             public string Station = "";
@@ -37,6 +37,10 @@ namespace Schedule2.Products
             public string? Descriptor;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string? Equipment;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public int? NetId;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public StationIdentityRecord[]? Roster;
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
             public bool Stroke;
             public int Count, ReadyAt;
@@ -184,8 +188,16 @@ namespace Schedule2.Products
             if (peer is int sender)
             {
                 if (body.Length <= 512 && CoopLink.Read<Request>(body) is { } request &&
-                    Guid.TryParseExact(request.Station, "D", out var guid) && guid != Guid.Empty &&
-                    request.Input is { Length: <= 256 }) Respond(sender, request);
+                    request.Input is { Length: <= 256 })
+                {
+                    if (request.Operation == Action.Roster)
+                    {
+                        if (request.Ticket != Guid.Empty) Respond(sender, request);
+                        return;
+                    }
+                    if (Guid.TryParseExact(request.Station, "D", out var guid) && guid != Guid.Empty)
+                        Respond(sender, request);
+                }
                 return;
             }
             if (CoopLink.Read<Response>(body) is not { } reply) return;
@@ -194,9 +206,14 @@ namespace Schedule2.Products
                 StrikePress(reply.Station);
                 return;
             }
+            if (reply.Roster != null)
+            {
+                ReceiveRoster(reply.Roster);
+                return;
+            }
             if (reply.Equipment != null)
             {
-                RestoreClock(reply.Station, reply.Ticket, reply.Equipment);
+                RestoreClock(reply.Station, reply.Ticket, reply.Equipment, reply.NetId ?? -1);
                 return;
             }
             if (reply.Descriptor != null)
@@ -244,6 +261,11 @@ namespace Schedule2.Products
         private static void Respond(int peer, Request request)
         {
             string id = request.Station;
+            if (request.Operation == Action.Roster)
+            {
+                if (request.Ticket != Guid.Empty) SendRoster(peer, request.Ticket);
+                return;
+            }
             if (request.Operation == Action.Identify)
             {
                 if (request.Ticket != Guid.Empty) Identify(peer, id, request.Ticket);

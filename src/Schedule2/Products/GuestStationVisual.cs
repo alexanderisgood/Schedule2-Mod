@@ -39,9 +39,21 @@ namespace Schedule2.Products
             }
 
             // The game can enable the donor's renderers again when entering a
-            // property. Restrict the override to this station's original meshes.
+            // property, and bunker rooms sit below baked occlusion cells. Keep
+            // our authored visual visible and the donor clock renderers hidden.
             foreach (var renderer in GameBridge.ComponentsInHierarchy<Renderer>(target.transform))
-                if (!renderer.transform.IsChildOf(visual)) renderer.forceRenderingOff = true;
+            {
+                if (renderer.transform.IsChildOf(visual))
+                {
+                    renderer.enabled = true;
+                    renderer.forceRenderingOff = false;
+                    renderer.allowOcclusionWhenDynamic = false;
+                }
+                else
+                {
+                    renderer.forceRenderingOff = true;
+                }
+            }
             return visual.GetComponent<BoxCollider>();
         }
 

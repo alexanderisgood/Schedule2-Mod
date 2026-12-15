@@ -87,13 +87,23 @@ namespace Schedule2.Products
         {
             string? id = args.ItemId;
             var station = DefinitionFor(id);
-            if (station == null && id != ClockId) return;
             GameObject target = args.GameObject;
             if (target == null ||
                 GameBridge.GetNativeComponent(target, "ScheduleOne.EntityFramework.BuildableItem")
                     is not Component buildable || buildable == null) return;
-            if (station == null) ObserveClock(buildable);
-            else Attach(target, buildable, station);
+            if (station == null)
+            {
+                string? guid = GameBridge.GetMember(buildable, "GUID")?.ToString();
+                if (!GameBridge.IsHost && GuestDirectory.TryMatch(guid, CoopLink.NetworkId(target), out var known) &&
+                    known != null && DefinitionFor(known.Equipment) is { } matched)
+                {
+                    Attach(target, buildable, matched, known.Station);
+                    return;
+                }
+                if (id == ClockId) ObserveClock(buildable);
+                return;
+            }
+            Attach(target, buildable, station);
         }
 
         // Restored furniture and late-joining observers can miss the placement
@@ -106,6 +116,11 @@ namespace Schedule2.Products
                 foreach (var property in PropertyManager.GetOwnedProperties())
                 foreach (var item in DispatchNative.Members(GameBridge.GetMember(property, "InnerProperty"),
                              "BuildableItems")) RestoreItem(item);
+                if (!GameBridge.IsHost)
+                {
+                    RequestRosterSoon();
+                    ApplyDirectory();
+                }
             }
             catch (Exception error) { Logger.Warning($"Restoring lab prompts: {error.GetBaseException().Message}"); }
             _rescanAt = Time.unscaledTime + 4;
@@ -113,11 +128,27 @@ namespace Schedule2.Products
 
         private static void RestoreItem(object? value)
         {
-            if (value is not Component item || item == null ||
-                GameBridge.GetMember(item, "ItemInstance") is not { } instance ||
-                GameBridge.GetMember(instance, "ID") is not string id) return;
-            if (id == ClockId) ObserveClock(item);
-            else if (DefinitionFor(id) is { } station) Attach(item.gameObject, item, station);
+            if (value is not Component item || item == null) return;
+            string? id = GameBridge.GetMember(item, "ItemInstance") is { } instance
+                ? GameBridge.GetMember(instance, "ID") as string
+                : null;
+            if (id != null && DefinitionFor(id) is { } station)
+            {
+                Attach(item.gameObject, item, station);
+                return;
+            }
+            if (!GameBridge.IsHost)
+            {
+                string? guid = GameBridge.GetMember(item, "GUID")?.ToString();
+                if (GuestDirectory.TryMatch(guid, CoopLink.NetworkId(item.gameObject), out var known) &&
+                    known != null && DefinitionFor(known.Equipment) is { } matched &&
+                    StationDirectory.IsCompatibleTargetItem(id, known.Equipment))
+                {
+                    Attach(item.gameObject, item, matched, known.Station);
+                    return;
+                }
+                if (id == ClockId) ObserveClock(item);
+            }
         }
 
         // Keep load and placement synchronous. A guest can stream in more
@@ -191,15 +222,19 @@ namespace Schedule2.Products
             _retryRecovery = false;
         }
 
-        private static void Attach(GameObject target, object buildable, Station station)
+        private static void Attach(GameObject target, object buildable, Station station, string? fallbackId = null)
         {
             try
             {
                 int instanceId = target.GetInstanceID();
                 if (Stations.TryGetValue(instanceId, out var prior) && prior.Target != null &&
-                    prior.Prompt is { IsRemoved: false }) return;
+                    prior.Prompt is { IsRemoved: false })
+                {
+                    if (!GameBridge.IsHost) GuestVisual(target, buildable, station);
+                    return;
+                }
                 SilenceClock(target);
-                var installed = new InstalledStation(target, buildable, station);
+                var installed = new InstalledStation(target, buildable, station, fallbackId);
                 var visual = GameBridge.IsHost ? null : GuestVisual(target, buildable, station);
                 // Never replace a native pickup prompt. Prefer an existing solid
                 // child collider if the root already has an interaction.
@@ -215,6 +250,7 @@ namespace Schedule2.Products
                 installed.Prompt = builder.Build();
                 Stations[instanceId] = installed;
                 StationsById.Clear();
+                if (GameBridge.IsHost) BroadcastStationIdentity(installed);
             }
             catch (Exception error) { Logger.Warning($"Attaching {station.Name}: {error.GetBaseException().Message}"); }
         }
@@ -447,13 +483,15 @@ namespace Schedule2.Products
         {
             private static readonly string EmptyGuid = Guid.Empty.ToString();
             private readonly object _buildable;
+            private readonly string? _fallbackId;
             private string? _message;
 
-            internal InstalledStation(GameObject target, object buildable, Station station)
+            internal InstalledStation(GameObject target, object buildable, Station station, string? fallbackId = null)
             {
                 Target = target;
                 _buildable = buildable;
                 Station = station;
+                _fallbackId = fallbackId;
             }
 
             internal GameObject Target { get; }
@@ -469,7 +507,8 @@ namespace Schedule2.Products
                 get
                 {
                     string? id = GameBridge.GetMember(_buildable, "GUID")?.ToString();
-                    return string.IsNullOrEmpty(id) || id == EmptyGuid ? null : id;
+                    if (!string.IsNullOrEmpty(id) && id != EmptyGuid) return id;
+                    return !string.IsNullOrEmpty(_fallbackId) && _fallbackId != EmptyGuid ? _fallbackId : null;
                 }
             }
 
