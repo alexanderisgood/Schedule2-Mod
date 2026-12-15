@@ -2,13 +2,15 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.151 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.151/Schedule2-v0.1.151-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.151)
+**[Download Schedule 2 v0.1.152 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.152/Schedule2-v0.1.152-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.152)
 
-For co-op, update the host and every joining player to v0.1.151 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Hosts and guests can select a Chemist on the clipboard and choose **Lab jobs** to manage a Pill Press or Blotter Station. The same jobs are available under **Crew**. Back up your save before updating. Use **Phone → Dispatch → Managers** to set up repeat orders at the bunker and Docks Warehouse.
+For co-op, update the host and every joining player to v0.1.152 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Hosts and guests can select a Chemist on the clipboard and choose **Lab jobs** to manage a Pill Press or Blotter Station. The same jobs are available under **Crew**. Back up your save before updating. Use **Phone → Dispatch → Managers** to set up repeat orders at the bunker and Docks Warehouse.
 
-**Co-op loading and backpack transfers**
+**Co-op loading**
 
-If a guest gets stuck on **Syncing NPCInventory**, v0.1.151 handles a missing configuration field during the final loading step. It lets the other loading steps finish, then retries the affected field once. The Courier Backpack also handles multiple quick-move methods so shift-click transfers can start on affected game builds. Both changes passed isolated tests. A live co-op join is still unverified.
+A guest could get stuck on **Syncing NPCBehaviour** or **Syncing NPCInventory** even after the world loaded. The game now continues loading when a guest encounters a missing setting or NPC assignment. It retries the affected setting once. If the target is still missing, that setting may be unavailable. The mod logs the field types and how many retries failed.
+
+Thanks to [adrianruther10-cloud](https://github.com/alexanderisgood/Schedule2-Mod/pull/1) for the fix covering all nine configuration callbacks. Automated tests and a simulated replay passed. A live co-op join is still unverified.
 
 **Rejoining a co-op game**
 
@@ -241,7 +243,7 @@ The shop catalogue loads on each player’s machine. Other players can now see t
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.151/Schedule2-v0.1.151-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.152/Schedule2-v0.1.152-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

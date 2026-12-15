@@ -1,3 +1,4 @@
+using System.Reflection;
 using Schedule2.Core.Logistics;
 using Xunit;
 
@@ -68,7 +69,7 @@ namespace Schedule2.Tests
         public void FindsAllCapturedReceiveFieldListeners()
         {
             var source = new Replicator();
-            var callbacks = JoinStringField.FindAll(typeof(Replicator), null);
+            var callbacks = JoinStringField.FindAll(typeof(Replicator), null).Values.ToList();
 
             Assert.Equal(4, callbacks.Count);
             Assert.Contains(source.ReceiveStringField(() => { }).Method, callbacks);
@@ -102,8 +103,8 @@ namespace Schedule2.Tests
                         ? "<ReceiveNPCField>g__Do|0"
                         : null);
             Assert.Equal(2, all.Count);
-            Assert.Contains(all, m => m.DeclaringType == typeof(InteropReplicator.DisplayClass));
-            Assert.Contains(all, m => m.DeclaringType == typeof(InteropReplicator.NpcDisplayClass));
+            Assert.Contains(all.Values, m => m.DeclaringType == typeof(InteropReplicator.DisplayClass));
+            Assert.Contains(all.Values, m => m.DeclaringType == typeof(InteropReplicator.NpcDisplayClass));
         }
 
         [Theory]
@@ -131,6 +132,9 @@ namespace Schedule2.Tests
         [InlineData("<ReceiveStringField>g__Do|0", true)]
         [InlineData("_ReceiveNPCField_g__Do_0", true)]
         [InlineData("_ReceiveObjectListField_g__Do_4", true)]
+        [InlineData("<ReceiveUnknownField>g__Do|0", false)]
+        [InlineData("<ReceiveNpcField>g__Do|0", false)]
+        [InlineData("<ReceiveNPCField>g__Other|0", false)]
         [InlineData("<ReceiveField>g__Do|0", false)]
         [InlineData("<Receive123Field>g__Do|0", false)]
         [InlineData("<SendNPCField>g__Do|0", false)]
@@ -141,6 +145,116 @@ namespace Schedule2.Tests
         [InlineData(null, false)]
         public void MatchesAllConfigurationReplicatorFieldCallbacks(string? name, bool match) =>
             Assert.Equal(match, JoinStringField.IsFieldCallback(name));
+
+        private static JoinConfigurationBatch NewBatch() => new(100,
+            JoinStringField.FindAll(typeof(Replicator), null)
+                .ToDictionary(entry => (MethodBase)entry.Value, entry => entry.Key));
+
+        [Fact]
+        public void FailedTextThenNpcAssignmentDoesNotStopLaterSettingsOrRetrySuccessfulListeners()
+        {
+            var batch = NewBatch();
+            var source = new Replicator();
+            var calls = new List<string>();
+            var warnings = new List<string>();
+            bool ready = false;
+            Action text = source.ReceiveStringField(() =>
+            {
+                calls.Add("text");
+                throw new NullReferenceException();
+            });
+            Action npc = source.ReceiveNPCField(() =>
+            {
+                calls.Add("npc");
+                if (!ready) throw new Il2CppInterop.Runtime.Il2CppException("System.NullReferenceException: missing");
+            });
+            Action number = source.ReceiveNumberField(() => { calls.Add("number"); ready = true; });
+            foreach (var listener in new[] { text, npc, number })
+            {
+                try { listener(); }
+                catch (Exception error)
+                {
+                    Assert.Null(batch.OnFailure(listener.Method, listener.Target!, error, 100, true));
+                }
+            }
+            batch.Retry(() => true, warnings.Add);
+            batch.Retry(() => true, warnings.Add);
+            Assert.Equal(new[] { "text", "npc", "number", "text", "npc" }, calls);
+            string summary = Assert.Single(warnings);
+            Assert.Contains("ReceiveStringField", summary);
+            Assert.Contains("ReceiveNPCField", summary);
+            Assert.Contains("1 still unavailable", summary);
+        }
+
+        [Fact]
+        public void SeparateTargetsSharingAReceiverStopOnDisconnect()
+        {
+            var batch = NewBatch();
+            var source = new Replicator();
+            var calls = new List<int>();
+            bool connected = true;
+            foreach (int id in new[] { 1, 2, 3 })
+            {
+                Action field = source.ReceiveNPCField(() => { calls.Add(id); if (id == 2) connected = false; });
+                Assert.Null(batch.OnFailure(field.Method, field.Target!, new NullReferenceException(), 100, true));
+            }
+            batch.Retry(() => connected, Assert.Fail);
+            batch.Retry(() => true, Assert.Fail);
+            Assert.Equal(new[] { 1, 2 }, calls);
+        }
+
+        [Fact]
+        public void FinalizerDuringRetryCountsTheFailureOnlyOnce()
+        {
+            var batch = NewBatch();
+            var warnings = new List<string>();
+            var error = new NullReferenceException();
+            Action field = null!;
+            field = new Replicator().ReceiveNPCField(() =>
+                Assert.Null(batch.OnFailure(field.Method, field.Target!, error, 100, true)));
+            Assert.Null(batch.OnFailure(field.Method, field.Target!, error, 100, true));
+            batch.Retry(() => true, warnings.Add);
+            Assert.Contains("1 deferred field(s) (ReceiveNPCField), 1 still unavailable", Assert.Single(warnings));
+            Assert.Same(error, batch.OnFailure(field.Method, field.Target!, error, 100, true));
+        }
+
+        [Fact]
+        public void UnrelatedFailuresHostAndLaterFramesAreNotSuppressed()
+        {
+            var batch = NewBatch();
+            var source = new Replicator();
+            Action field = source.ReceiveNPCField(() => { });
+            Action sender = source.SendNPCField(() => { });
+            var missing = new NullReferenceException();
+            var other = new InvalidOperationException();
+            Assert.Same(missing, batch.OnFailure(sender.Method, sender.Target!, missing, 100, true));
+            Assert.Same(missing, batch.OnFailure(field.Method, field.Target!, missing, 100, false));
+            Assert.Same(missing, batch.OnFailure(field.Method, field.Target!, missing, 101, true));
+            Assert.Same(other, batch.OnFailure(field.Method, field.Target!, other, 100, true));
+            batch.Retry(() => true, Assert.Fail);
+        }
+
+        [Fact]
+        public void FailedMetadataLookupDoesNotDiscardOtherCallbacks()
+        {
+            var errors = new List<Exception>();
+            var callbacks = JoinStringField.FindAll(typeof(InteropReplicator), method =>
+                method.Name == "Other" ? throw new InvalidOperationException() :
+                method.DeclaringType == typeof(InteropReplicator.NpcDisplayClass)
+                    ? "<ReceiveNPCField>g__Do|0" : "<ReceiveStringField>g__Do|0", errors.Add);
+            Assert.IsType<InvalidOperationException>(Assert.Single(errors));
+            Assert.Equal(typeof(InteropReplicator.NpcDisplayClass), callbacks["ReceiveNPCField"].DeclaringType);
+            Assert.Equal(typeof(InteropReplicator.DisplayClass), callbacks["ReceiveStringField"].DeclaringType);
+        }
+
+        [Fact]
+        public void AmbiguousTextCallbackDoesNotDiscardDistinctNpcCallback()
+        {
+            var callbacks = JoinStringField.FindAll(typeof(InteropReplicator), method =>
+                method.DeclaringType == typeof(InteropReplicator.NpcDisplayClass)
+                    ? "<ReceiveNPCField>g__Do|0" : "<ReceiveStringField>g__Do|0");
+            Assert.Equal("ReceiveNPCField", Assert.Single(callbacks).Key);
+        }
 
         [Fact]
         public void OnlyMissingReferencesAreRecoverable()

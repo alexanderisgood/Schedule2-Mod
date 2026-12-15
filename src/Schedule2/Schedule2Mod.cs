@@ -14,7 +14,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.151", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.152", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -104,6 +104,14 @@ namespace Schedule2
                 BunkerJoin.Begin();
             }
             BunkerProperty.SceneLoaded(sceneName);
+        }
+
+        // MapExpansions places the donor property during Main initialization.
+        // Prepare the floors as soon as that completes, before the next refresh
+        // interval and before a joining guest handles furniture for those grids.
+        public override void OnSceneWasInitialized(int buildIndex, string sceneName)
+        {
+            if (sceneName == "Main" && VisibilityClient.IsRemote()) BunkerProperty.TryPrepare();
         }
 
         public override void OnUpdate()
