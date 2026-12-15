@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using HarmonyLib;
 using S1API.Entities;
 using S1API.Input;
@@ -36,10 +37,10 @@ namespace Schedule2.Inventory
             catch (Exception e) { Logger.Warning("Dealer storage could not start. " + e.GetBaseException().Message); }
             void Hook(string type, string name, string method, bool after = false)
             {
-                if (GameBridge.GetGameType(type) is not { } target ||
-                    AccessTools.Method(target, name) is not { } original) return;
                 try
                 {
+                    if (GameBridge.GetGameType(type) is not { } target ||
+                        AccessTools.Method(target, name) is not { } original) return;
                     var hook = new HarmonyMethod(typeof(BackpackModule), method);
                     if (after) harmony.Patch(original, postfix: hook);
                     else harmony.Patch(original, prefix: hook);
@@ -49,24 +50,41 @@ namespace Schedule2.Inventory
             Hook("ScheduleOne.PlayerScripts.PlayerMovement", "get_MoveSpeedMultiplier", nameof(AdjustSpeed), true);
             Hook(PlayerInventory, "CanItemFitInInventory", nameof(CanFit), true);
             Hook(PlayerInventory, "AddItemToInventory", nameof(Add));
-            const string ui = "ScheduleOne.UI.Items.ItemUIManager";
-            Hook(ui, "EnableQuickMove", nameof(QuickMove), true);
-            Hook(ui, "SlotClicked", nameof(StorageClick));
-            // Some storage screens open before the pack is restored or recreate their
-            // target list on click. Extend the actual result without moving any items twice.
+            Hook("ScheduleOne.PlayerScripts.Player", "GetInventoryString", nameof(Snapshot));
             try
             {
-                if (GameBridge.GetGameType(ui) is { } manager &&
-                    AccessTools.Method(manager, "GetQuickMoveSlots") is { } method && !method.ReturnType.IsValueType)
-                {
-                    var patch = typeof(BackpackModule).GetMethod(nameof(QuickMoveResult),
-                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
-                        .MakeGenericMethod(method.ReturnType);
-                    harmony.Patch(method, postfix: new HarmonyMethod(patch));
-                }
+                if (GameBridge.GetGameType("ScheduleOne.UI.Items.ItemUIManager") is { } manager)
+                    InstallQuickMove(harmony, manager);
             }
-            catch (Exception e) { Logger.Warning("Quick move destination hook unavailable. " + e.GetBaseException().Message); }
-            Hook("ScheduleOne.PlayerScripts.Player", "GetInventoryString", nameof(Snapshot));
+            catch (Exception e) { Logger.Warning("Quick move hooks unavailable. " + e.GetBaseException().Message); }
+        }
+
+        private static void InstallQuickMove(HarmonyLib.Harmony harmony, Type manager)
+        {
+            // The live UI has several EnableQuickMove overloads. Each sets up the
+            // manager's lists, and the postfix only needs the manager itself.
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            foreach (var method in manager.GetMethods(flags))
+            {
+                if (method.IsAbstract || method.ContainsGenericParameters) continue;
+                try
+                {
+                    if (method.Name == "EnableQuickMove" && method.ReturnType == typeof(void))
+                        harmony.Patch(method, postfix: new HarmonyMethod(typeof(BackpackModule), nameof(QuickMove)));
+                    else if (method.Name == "SlotClicked" && method.ReturnType == typeof(void) &&
+                             method.GetParameters().FirstOrDefault()?.ParameterType.Name == "ItemSlotUI")
+                        harmony.Patch(method, prefix: new HarmonyMethod(typeof(BackpackModule), nameof(StorageClick)));
+                    else if (method.Name == "GetQuickMoveSlots" && method.ReturnType.IsClass &&
+                             method.GetParameters().FirstOrDefault()?.ParameterType.Name == "ItemSlot")
+                    {
+                        // Some screens rebuild the destination list on click.
+                        var patch = typeof(BackpackModule).GetMethod(nameof(QuickMoveResult),
+                            BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(method.ReturnType);
+                        harmony.Patch(method, postfix: new HarmonyMethod(patch));
+                    }
+                }
+                catch (Exception e) { Logger.Warning($"Backpack hook {method.Name} failed. {e.GetBaseException().Message}"); }
+            }
         }
 
         private static void AdjustSpeed(ref float __result)

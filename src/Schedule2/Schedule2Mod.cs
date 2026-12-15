@@ -14,7 +14,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.150", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.151", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -75,6 +75,7 @@ namespace Schedule2
 
         public override void OnDeinitializeMelon()
         {
+            Logistics.ClientConfigurationSync.Clear();
             SteamGuestSessions.Unbind();
             UnsubscribeLifecycleEvents();
             CartelPresence.Stop();
@@ -149,6 +150,7 @@ namespace Schedule2
 
         public override void OnLateUpdate()
         {
+            Logistics.ClientConfigurationSync.LateUpdate();
             using var timing = FrameTiming.Measure(FrameArea.LateUpdate);
             PlaytestSettings.LateUpdate();
             DrugScreenEffects.LateUpdate();

@@ -28,6 +28,7 @@ namespace Schedule2.Logistics
         public void Initialize()
         {
             var harmony = new HarmonyLib.Harmony("Schedule2.Dispatch");
+            ClientConfigurationSync.Install(harmony);
             ClientVehicleVisibility.Install(harmony);
             if (GameBridge.GetGameType("ScheduleOne.Employees.Packager") is { } handler &&
                 AccessTools.Method(handler, "UpdateBehaviour", Type.EmptyTypes) is { } work)
@@ -103,11 +104,13 @@ namespace Schedule2.Logistics
         public void OnPreLoad()
         {
             Ready = false;
+            ClientConfigurationSync.Clear();
             ClientVehicleVisibility.BeginLoad();
         }
 
         public void OnLoadComplete()
         {
+            ClientConfigurationSync.Completing();
             ClientVehicleVisibility.FinishLoad();
             if (_update != null) MelonCoroutines.Stop(_update);
             Ready = true;
@@ -131,6 +134,7 @@ namespace Schedule2.Logistics
 
         public void OnPreSceneChange()
         {
+            ClientConfigurationSync.Clear();
             ClientVehicleVisibility.Clear();
             Ready = false;
             if (_update != null) MelonCoroutines.Stop(_update);
