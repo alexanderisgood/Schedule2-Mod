@@ -92,6 +92,43 @@ public sealed class ManagerRecruitmentTests
         Assert.Null(ManagerRecruitment.FindCloseMethod(typeof(object)));
     }
 
+    [Fact]
+    public void PrefersTheCanvasHookOverACommonScreenCallback()
+    {
+        var close = ManagerRecruitment.FindCloseMethod(typeof(SpecializedCanvas));
+        Assert.Equal(typeof(SpecializedCanvas), close?.DeclaringType);
+        Assert.Equal("OnStateDeactivated", close?.Name);
+        var inherited = ManagerRecruitment.FindCloseMethod(typeof(InheritedCanvas));
+        Assert.Equal(typeof(Screen), inherited?.DeclaringType);
+        Assert.Equal(typeof(Screen), inherited?.ReflectedType);
+    }
+
+    [Fact]
+    public void SkipsIncompatibleCloseOverloads()
+    {
+        Assert.Equal("OnStateDeactivated", ManagerRecruitment.FindCloseMethod(typeof(OverloadedCanvas))?.Name);
+    }
+
+    private class Screen
+    {
+        protected void OnClose() { }
+    }
+
+    private sealed class InheritedCanvas : Screen { }
+
+    private sealed class SpecializedCanvas : Screen
+    {
+        private void OnStateDeactivated() { }
+    }
+
+    private sealed class OverloadedCanvas
+    {
+        public void EndDialogue<T>() { }
+        public void EndDialogue(bool immediate) { }
+        public bool OnClose() => true;
+        public void OnStateDeactivated() { }
+    }
+
     private sealed class LegacyDialogueCanvas
     {
         public void EndDialogue() { }

@@ -74,11 +74,6 @@ namespace Schedule2.Logistics
         // listeners. The vehicle loading flag has already cleared by this point.
         internal static void Completing()
         {
-            if (VisibilityClient.IsRemote())
-            {
-                Properties.BunkerProperty.TryPrepare();
-                Properties.GuestPlacementSync.Flush();
-            }
             _batch = Installed.Count > 0 && VisibilityClient.IsRemote()
                 ? new JoinConfigurationBatch(Time.frameCount, Installed) : null;
         }
@@ -87,7 +82,12 @@ namespace Schedule2.Logistics
 
         private static Exception? AfterField(object __instance, MethodBase __originalMethod, Exception? __exception)
         {
-            if (__exception == null || _batch == null) return __exception;
+            if (_batch == null) return __exception;
+            if (__exception == null)
+            {
+                _batch.OnSuccess(__originalMethod, __instance);
+                return null;
+            }
             // Returning from this listener lets Unity run the rest of onLoadComplete,
             // including normal input, camera and loading-screen teardown.
             return _batch.OnFailure(__originalMethod, __instance, __exception, Time.frameCount, VisibilityClient.IsRemote());

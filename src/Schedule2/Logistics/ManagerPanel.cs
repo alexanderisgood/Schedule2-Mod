@@ -43,6 +43,14 @@ namespace Schedule2.Logistics
         private ManagerOrder? Job(string dock) => ManagerSaveData.Orders?.FirstOrDefault(o =>
             o.Site == _site && o.Dock == dock);
 
+        private string Status(ManagerOrder order)
+        {
+            bool paidVan = order.HasCargo || order.VanId.Length != 0;
+            if (!paidVan && (!order.Enabled || order.Employee != _worker)) return "Paused";
+            if (order.Status.Length != 0) return order.Status;
+            return paidVan ? "Locating van" : "Scheduled";
+        }
+
         private void Start(string title)
         {
             if (_page != null) { _page.gameObject.SetActive(false); Object.Destroy(_page.gameObject); }
@@ -133,8 +141,7 @@ namespace Schedule2.Logistics
                 {
                     var job = Job(stop.Id);
                     bool enabled = job != null && job.Enabled && job.Employee == _worker;
-                    string status = job == null ? "+ Set order" : job.HasCargo ? "Unload van" :
-                        !enabled ? "Paused" : job.Status.Length == 0 ? "Scheduled" : job.Status;
+                    string status = job == null ? "+ Set order" : Status(job);
                     text.text = name + "\n" + status;
                     text.color = enabled || job?.HasCargo == true ? Color.white : Mist;
                     control.targetGraphic.color = enabled || job?.HasCargo == true ? Teal : Muted;
@@ -174,7 +181,8 @@ namespace Schedule2.Logistics
             var names = _cart.Select(c => $"{c.Value} × {(items.TryGetValue(c.Key, out var item) ? item.Name : c.Key)}");
             Note(string.Join("  ·  ", names), .555f, .883f);
             Note(error.Length > 0 ? error : problem ?? $"Bank cost per van  ·  ${price:N2}", .45f, .55f);
-            Note("Repeats after unloading. Changes apply to the next van.", .31f, .45f);
+            var status = Note(Status(order), .31f, .45f);
+            _live = () => status.text = Status(order);
             Button("Edit items", () => Edit(0), 0, .161f, .48f, .287f, Teal);
             Button("Change shop", () => Shops(), .51f, .161f, 1, .287f, Muted);
             Button("‹  Bays", () => Sites(), 0, .01f, .37f, .136f, Muted);
@@ -257,7 +265,7 @@ namespace Schedule2.Logistics
         private void Save()
         {
             string result = ManagerService.Save(_site, _worker, _dock, _shop, _cart);
-            if (result.Length == 0) Sites("First van due in 30 game minutes if the bay is clear.");
+            if (result.Length == 0) Sites("Order saved. Repeats 30 game minutes after the van leaves.");
             else Sites(result);
         }
     }

@@ -4,6 +4,7 @@ using System.Reflection;
 using HarmonyLib;
 using S1API.Logging;
 using S1API.Products;
+using Schedule2.Core.Coop;
 using Schedule2.Core.Market;
 using Schedule2.Core.Opioids;
 using Schedule2.Logistics;
@@ -19,7 +20,7 @@ namespace Schedule2.Products
     internal static class BatchJoin
     {
         private static readonly Log Logger = new("Schedule2.Join");
-        private static readonly Queue<(int? Peer, string Text)> Inbox = new();
+        private static readonly Queue<CoopMessage> Inbox = new();
         private static readonly Queue<string> Outbox = new();
         private static MethodInfo? _process, _descriptors;
         private static Func<string, bool>? _registered;
@@ -104,11 +105,11 @@ namespace Schedule2.Products
             }
         }
 
-        internal static void Enqueue(int? peer, string text)
+        internal static void Enqueue(CoopMessage message)
         {
-            if (Inbox.Count >= 128 || (peer.HasValue ? BatchTransfer.RequestedId(text) == null : _transfer == null))
+            if (Inbox.Count >= 128 || (message.Peer.HasValue ? BatchTransfer.RequestedId(message.Text) == null : _transfer == null))
                 return;
-            Inbox.Enqueue((peer, text));
+            Inbox.Enqueue(message);
         }
 
         private static void Respond(int peer, string request)
@@ -185,10 +186,10 @@ namespace Schedule2.Products
             {
                 for (int i = 0; i < 8 && Inbox.Count > 0; i++)
                 {
-                    var (peer, text) = Inbox.Dequeue();
-                    if (GameBridge.IsHost != peer.HasValue) continue;
-                    if (peer.HasValue) Respond(peer.Value, text);
-                    else _transfer?.Receive(text, BatchProducts.RestoreFromHost);
+                    var message = Inbox.Dequeue();
+                    if (!CoopLink.IsCurrent(message)) continue;
+                    if (message.Peer is int peer) Respond(peer, message.Text);
+                    else _transfer?.Receive(message.Text, BatchProducts.RestoreFromHost);
                 }
                 if (_transfer == null || _pending == null) return;
                 if (GameBridge.IsHost) { ClearPending(); return; }

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using Schedule2.Core.Lab;
 using Schedule2.Logistics;
 using UnityEngine;
@@ -10,105 +9,103 @@ namespace Schedule2.Products
 {
     internal static partial class LabStations
     {
-        // Some observers only receive the donor ID (or an uninitialized bunker GridItem
-        // whose InitializeGridItem_Client ran before the bunker floor grids were ready).
-        // Appearance, position and prefab name are never evidence that a real clock is a
-        // station — only an exact host-confirmed station GUID or FishNet NetworkObject ID.
         private const string ClockId = StationDirectory.DonorClockId;
         private static readonly Dictionary<string, (Component Item, Guid Ticket)> Clocks = new();
         private static readonly Queue<string> ClockChecks = new();
         private static readonly Dictionary<int, float> LastIdentification = new();
         private static readonly Dictionary<int, float> LastRosterSync = new();
-        private static readonly StationDirectory GuestDirectory = new();
-        private static float _nextCheck, _retryClocks, _nextRosterRequest, _nextDirectoryApply;
-        private static bool _rosterRequested;
+        private static readonly Queue<StationIdentityRecord> PendingStations = new();
+        private static StationDirectory? _guestDirectory;
+        private static StationRoster? _incomingRoster;
+        private static float _nextCheck, _retryClocks, _nextRosterRequest, _earliestRosterRequest;
 
-        private static void ObserveClock(Component item)
+        private static string? ItemId(Component item) =>
+            GameBridge.GetMember(item, "ItemInstance") is { } instance ? GameBridge.GetMember(instance, "ID") as string : null;
+
+        // A build event can precede ItemInstance or GUID assignment. Only reuse
+        // cached identities by GUID here. A new spawn may reuse an old network ID.
+        private static void ObserveGuestItem(Component item, string? id)
         {
-            if (GameBridge.IsHost || item == null) return;
-            if (Stations.TryGetValue(item.gameObject.GetInstanceID(), out var station) &&
-                station.Target != null && station.Prompt is { IsRemoved: false }) return;
-
-            string? key = GameBridge.GetMember(item, "GUID")?.ToString();
-            int netId = CoopLink.NetworkId(item.gameObject);
-            if (GuestDirectory.TryMatch(key, netId, out var knownStation) && knownStation != null &&
-                DefinitionFor(knownStation.Equipment) is { } matchedDef)
-            {
-                Attach(item.gameObject, item, matchedDef, knownStation.Station);
-                return;
-            }
-
+            if (!string.IsNullOrEmpty(id) && id != ClockId || GameBridge.IsHost || item == null) return;
+            var key = GameBridge.GetMember(item, "GUID")?.ToString();
             if (key == null || !Guid.TryParseExact(key, "D", out var guid) || guid == Guid.Empty)
             {
-                RequestRosterSoon();
+                if (id == ClockId) RequestRosterSoon();
                 return;
             }
-            if (Clocks.TryGetValue(key, out var known) && known.Item == item) return;
+            if (_guestDirectory != null && _guestDirectory.TryMatch(key, CoopLink.NetworkId(item), out var known) &&
+                known != null)
+            {
+                AttachConfirmed(item, known);
+                return;
+            }
+            if (id != ClockId || Clocks.TryGetValue(key, out var previous) && previous.Item == item) return;
             Clocks[key] = (item, Guid.Empty);
             ClockChecks.Enqueue(key);
+            RequestRosterSoon();
         }
 
         private static void RequestRosterSoon()
         {
-            if (GameBridge.IsHost) return;
-            float now = Time.unscaledTime;
-            if (_nextRosterRequest == 0f || _nextRosterRequest > now + 1.5f)
-                _nextRosterRequest = now + 0.5f;
+            float soon = Math.Max(_earliestRosterRequest, Time.unscaledTime + .5f);
+            if (_nextRosterRequest > soon) _nextRosterRequest = soon;
         }
 
         private static void CheckClocks(float now)
         {
             if (GameBridge.IsHost) return;
-
-            // Request the host's authoritative station roster on join and periodically
-            // until every replicated Blotter Station / Pill Press is attached locally.
-            if (!_rosterRequested || (_nextRosterRequest > 0f && now >= _nextRosterRequest))
+            if (now >= _nextRosterRequest)
             {
-                _rosterRequested = true;
+                // Keep the full station field. Older hosts reject this empty GUID
+                // and continue to answer individual clock requests.
+                _incomingRoster = new StationRoster();
                 bool sent = CoopLink.Send(null, Channel, new Request
                 {
                     Operation = Action.Roster,
                     Station = Guid.Empty.ToString("D"),
-                    Ticket = Guid.NewGuid()
+                    Ticket = _incomingRoster.Ticket
                 });
+                _earliestRosterRequest = now + 2f;
                 _nextRosterRequest = now + (sent ? 15f : 2f);
             }
 
-            if (GuestDirectory.Count > 0 && now >= _nextDirectoryApply)
+            // Use each fresh snapshot once. Missing spawns are retried with
+            // the next roster so a cached ID cannot bind to a later clock.
+            for (int i = 0; i < StationDirectory.DefaultChunkSize && PendingStations.Count > 0; ++i)
             {
-                _nextDirectoryApply = now + (ApplyDirectory() ? 2.5f : 15f);
+                var entry = PendingStations.Dequeue();
+                try
+                {
+                    if (Clocks.TryGetValue(entry.Station, out var clock) && IsClock(clock.Item, entry.Station))
+                        AttachConfirmed(clock.Item, entry);
+                    else if (entry.NetId >= 0 && FindSpawnedBuildable(entry.NetId) is { } item && item != null)
+                        AttachConfirmed(item, entry);
+                }
+                catch (Exception error) { Logger.Warning($"Restoring a guest station: {error.GetBaseException().Message}"); }
             }
 
-            if (Clocks.Count == 0 || now < _nextCheck || ClockChecks.Count == 0 && now < _retryClocks)
-                return;
+            if (Clocks.Count == 0) { ClockChecks.Clear(); return; }
+            if (now < _nextCheck || ClockChecks.Count == 0 && now < _retryClocks) return;
             if (ClockChecks.Count == 0)
             {
                 foreach (string key in Clocks.Keys) ClockChecks.Enqueue(key);
             }
             string id = ClockChecks.Dequeue();
             _nextCheck = now + .6f;
-            _retryClocks = now + 15f;
-            if (!Clocks.TryGetValue(id, out var clock) || !IsClock(clock.Item, id))
+            _retryClocks = now + 30;
+            if (!Clocks.TryGetValue(id, out var candidate) || !IsClock(candidate.Item, id))
             {
                 Clocks.Remove(id);
                 return;
             }
-            if (GuestDirectory.TryMatch(id, CoopLink.NetworkId(clock.Item.gameObject), out var known) &&
-                known != null && DefinitionFor(known.Equipment) is { } matched)
-            {
-                Clocks.Remove(id);
-                Attach(clock.Item.gameObject, clock.Item, matched, known.Station);
-                return;
-            }
+            if (_guestDirectory != null) return;
             var ticket = Guid.NewGuid();
-            Clocks[id] = (clock.Item, ticket);
+            Clocks[id] = (candidate.Item, ticket);
             CoopLink.Send(null, Channel, new Request { Operation = Action.Identify, Station = id, Ticket = ticket });
         }
 
         private static bool IsClock(Component item, string id) =>
-            item != null && GameBridge.GetMember(item, "GUID")?.ToString() == id &&
-            GameBridge.GetMember(item, "ItemInstance") is { } instance &&
-            GameBridge.GetMember(instance, "ID") as string == ClockId;
+            item != null && GameBridge.GetMember(item, "GUID")?.ToString() == id && ItemId(item) == ClockId;
 
         // Only a host with a registered station of this exact GUID can answer.
         // This lookup never takes a reservation or reveals batch contents.
@@ -120,154 +117,82 @@ namespace Schedule2.Products
             LastIdentification[peer] = now;
             var station = Stations.Values.FirstOrDefault(s => s.Target != null && s.Id == id && s.HasStationItem);
             if (station != null)
-            {
-                CoopLink.Send(peer, Channel, new Response
-                {
-                    Station = id,
-                    Ticket = ticket,
-                    Equipment = station.Station.Id,
-                    NetId = CoopLink.NetworkId(station.Target)
-                });
-            }
+                CoopLink.Send(peer, Channel, new Response { Station = id, Ticket = ticket, Equipment = station.Station.Id });
         }
 
         private static void SendRoster(int peer, Guid ticket)
         {
             float now = Time.unscaledTime;
-            if (!GameBridge.IsHost || (LastRosterSync.TryGetValue(peer, out var last) && now - last < 1.5f) ||
+            if (!GameBridge.IsHost || LastRosterSync.TryGetValue(peer, out var last) && now - last < 1.5f ||
                 CoopLink.PlayerFor(peer) == null) return;
             LastRosterSync[peer] = now;
 
             var entries = new List<StationIdentityRecord>();
             foreach (var station in Stations.Values)
             {
-                if (station.Target == null || station.Id is not { } guid || !station.HasStationItem) continue;
+                if (station.Target == null || station.Buildable is not { } item || item == null ||
+                    GameBridge.GetMember(item, "IsDestroyed") is true || GameBridge.GetMember(item, "isGhost") is true ||
+                    station.Id is not { } guid || !station.HasStationItem) continue;
                 var record = new StationIdentityRecord
                 {
                     Station = guid,
-                    NetId = CoopLink.NetworkId(station.Target),
+                    NetId = CoopLink.NetworkId(item),
                     Equipment = station.Station.Id
                 };
                 if (record.IsValid()) entries.Add(record);
+                if (entries.Count == StationRoster.MaxStations) break;
             }
 
-            foreach (var chunk in StationDirectory.Chunk(entries))
+            var chunks = StationDirectory.Chunk(entries);
+            for (int part = 0; part < chunks.Count; ++part)
             {
-                CoopLink.Send(peer, Channel, new Response
+                if (!CoopLink.Send(peer, Channel, new Response
                 {
-                    Ticket = ticket,
-                    Roster = chunk
-                });
-            }
-        }
-
-        private static void BroadcastStationIdentity(InstalledStation installed)
-        {
-            if (!GameBridge.IsHost || !Clinic.ClinicModule.Ready || installed.Target == null ||
-                installed.Id is not { } guid || !installed.HasStationItem) return;
-            var record = new StationIdentityRecord
-            {
-                Station = guid,
-                NetId = CoopLink.NetworkId(installed.Target),
-                Equipment = installed.Station.Id
-            };
-            if (!record.IsValid()) return;
-            CoopLink.Broadcast(Channel, new Response { Roster = new[] { record } });
-        }
-
-        private static void ReceiveRoster(StationIdentityRecord[] roster)
-        {
-            if (GameBridge.IsHost || roster == null || roster.Length == 0) return;
-            bool added = false;
-            foreach (var entry in roster)
-                if (GuestDirectory.Record(entry)) added = true;
-            if (added) _nextDirectoryApply = 0f;
-            ApplyDirectory();
-        }
-
-        // Resolves host-confirmed stations via O(1) FishNet NetworkObject lookup and
-        // tracked clock GUIDs so orphaned bunker GridItems are restored without scene scans.
-        // Returns true while any host-confirmed station still needs another pass.
-        private static bool ApplyDirectory()
-        {
-            if (GameBridge.IsHost || GuestDirectory.Count == 0) return false;
-            bool pending = false;
-            foreach (var entry in GuestDirectory.Entries)
-            {
-                if (DefinitionFor(entry.Equipment) is not { } definition) continue;
-
-                // Already attached with its local model?
-                if (Locate(entry.Station, includeInactive: true) is { } existing && existing.Target != null)
-                {
-                    if (existing.Target.transform.Find("FurnitureVisual") == null)
-                        Attach(existing.Target, existing.Buildable ?? (object)existing.Target, definition, entry.Station);
-                    continue;
-                }
-
-                Component? buildable = null;
-                if (Clocks.TryGetValue(entry.Station, out var clock) && clock.Item != null)
-                {
-                    buildable = clock.Item;
-                }
-                else if (entry.NetId >= 0 && FindSpawnedNetworkObject(entry.NetId) is { } netObj)
-                {
-                    buildable = GameBridge.GetNativeComponent(netObj.gameObject, "ScheduleOne.EntityFramework.BuildableItem") as Component;
-                }
-
-                if (buildable == null)
-                {
-                    pending = true;
-                    continue;
-                }
-
-                string? itemId = GameBridge.GetMember(buildable, "ItemInstance") is { } instance
-                    ? GameBridge.GetMember(instance, "ID") as string
-                    : null;
-                if (!StationDirectory.IsCompatibleTargetItem(itemId, entry.Equipment))
-                    continue;
-
-                Clocks.Remove(entry.Station);
-                Attach(buildable.gameObject, buildable, definition, entry.Station);
-            }
-            return pending;
-        }
-
-        private static Component? FindSpawnedNetworkObject(int netId)
-        {
-            if (netId < 0) return null;
-            try
-            {
-                var finder = GameBridge.GetGameType("FishNet.InstanceFinder");
-                var client = finder?.GetProperty("ClientManager", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-                var objects = client == null ? null : GameBridge.GetMember(client, "Objects");
-                var spawned = objects == null ? null : GameBridge.GetMember(objects, "Spawned");
-                if (spawned == null) return null;
-                if (DispatchNative.Method(spawned, "ContainsKey", 1)?.Invoke(spawned, new object[] { netId }) is not true)
-                    return null;
-                var indexer = spawned.GetType().GetProperty("Item", new[] { typeof(int) });
-                return indexer?.GetValue(spawned, new object[] { netId }) as Component;
-            }
-            catch
-            {
-                return null;
+                    Ticket = ticket, Roster = chunks[part], RosterPart = part, RosterParts = chunks.Count
+                })) break;
             }
         }
 
-        private static void RestoreClock(string id, Guid ticket, string equipment, int netId)
+        private static void ReceiveRoster(Response reply)
         {
-            if (GameBridge.IsHost || string.IsNullOrEmpty(id) || ticket == Guid.Empty ||
-                Definitions.FirstOrDefault(s => s.Id == equipment) is not { } station) return;
-
-            GuestDirectory.Record(new StationIdentityRecord { Station = id, NetId = netId, Equipment = equipment });
-
-            if (Clocks.TryGetValue(id, out var clock) && clock.Ticket == ticket && IsClock(clock.Item, id))
-            {
-                Clocks.Remove(id);
-                Attach(clock.Item.gameObject, clock.Item, station, id);
+            if (GameBridge.IsHost ||
+                _incomingRoster?.Receive(reply.Ticket, reply.RosterPart, reply.RosterParts, reply.Roster) is not { } directory)
                 return;
-            }
+            _incomingRoster = null;
+            _guestDirectory = directory;
+            PendingStations.Clear();
+            foreach (var entry in directory.Entries) PendingStations.Enqueue(entry);
+        }
 
-            ApplyDirectory();
+        private static void AttachConfirmed(Component item, StationIdentityRecord entry)
+        {
+            if (GameBridge.GetMember(item, "IsDestroyed") is true || GameBridge.GetMember(item, "isGhost") is true ||
+                !entry.Matches(GameBridge.GetMember(item, "GUID")?.ToString(), CoopLink.NetworkId(item)) ||
+                DefinitionFor(entry.Equipment) is not { } station) return;
+            Clocks.Remove(entry.Station);
+            Attach(item.gameObject, item, station, entry.Station);
+        }
+
+        private static Component? FindSpawnedBuildable(int netId)
+        {
+            var manager = GameBridge.GetGameType("FishNet.InstanceFinder")?.GetProperty("NetworkManager")?.GetValue(null);
+            if (manager == null || GameBridge.GetMember(manager, "ClientManager") is not { } client ||
+                GameBridge.GetMember(client, "Objects") is not { } objects ||
+                GameBridge.GetMember(objects, "Spawned") is not { } spawned ||
+                DispatchNative.Method(spawned, "TryGetValue", 2) is not { } lookup) return null;
+            var args = new object?[] { Convert.ChangeType(netId, lookup.GetParameters()[0].ParameterType), null };
+            if (lookup.Invoke(spawned, args) is not true || args[1] is not Component network || network == null)
+                return null;
+            return GameBridge.GetNativeComponent(network.gameObject, "ScheduleOne.EntityFramework.BuildableItem") as Component;
+        }
+
+        private static void RestoreClock(string id, Guid ticket, string equipment)
+        {
+            if (GameBridge.IsHost || _guestDirectory != null || string.IsNullOrEmpty(id) || ticket == Guid.Empty ||
+                !Clocks.TryGetValue(id, out var clock) || clock.Ticket != ticket || !IsClock(clock.Item, id) ||
+                DefinitionFor(equipment) is not { } station) return;
+            Clocks.Remove(id);
+            Attach(clock.Item.gameObject, clock.Item, station);
         }
 
         private static void ResetClocks()
@@ -276,9 +201,10 @@ namespace Schedule2.Products
             ClockChecks.Clear();
             LastIdentification.Clear();
             LastRosterSync.Clear();
-            GuestDirectory.Clear();
-            _nextCheck = _retryClocks = _nextRosterRequest = _nextDirectoryApply = 0;
-            _rosterRequested = false;
+            PendingStations.Clear();
+            _guestDirectory = null;
+            _incomingRoster = null;
+            _nextCheck = _retryClocks = _nextRosterRequest = _earliestRosterRequest = 0;
         }
     }
 }

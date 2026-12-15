@@ -257,7 +257,6 @@ namespace Schedule2.Logistics
                 }
                 if (updateJobs)
                 {
-                    if (Time.timeScale > 0f) ManagerService.Tick();
                     DispatchClipboard.Refresh();
                     nextJobUpdate = Time.unscaledTime + .65f;
                 }

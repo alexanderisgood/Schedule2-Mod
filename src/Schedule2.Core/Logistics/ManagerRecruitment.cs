@@ -57,14 +57,23 @@ namespace Schedule2.Core.Logistics
 
         private static string Name(string code) => code == ManagerOrder.Bunker ? "Bunker" : "Docks Warehouse";
 
-        public static MethodInfo? FindCloseMethod(Type canvasType)
+        public static MethodInfo? FindCloseMethod(Type? canvasType)
         {
-            if (canvasType == null) return null;
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            foreach (string name in CloseMethodNames)
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic |
+                BindingFlags.DeclaredOnly;
+            // Prefer the canvas hook. If it inherits the close callback, give
+            // Harmony the method from the screen that actually declares it.
+            for (var owner = canvasType; owner != null; owner = owner.BaseType)
             {
-                if (canvasType.GetMethod(name, flags, null, Type.EmptyTypes, null) is { } method)
+                var methods = owner.GetMethods(flags);
+                foreach (string name in CloseMethodNames)
+                foreach (var method in methods)
+                {
+                    if (method.Name != name || method.IsAbstract || method.ContainsGenericParameters ||
+                        method.ReturnType != typeof(void) || method.GetParameters().Length != 0 ||
+                        owner != canvasType && method.IsPrivate) continue;
                     return method;
+                }
             }
             return null;
         }

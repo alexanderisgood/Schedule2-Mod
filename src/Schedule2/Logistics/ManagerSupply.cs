@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using S1API.Money;
 using S1API.Shops;
 using Schedule2.Core.Logistics;
@@ -15,14 +16,24 @@ namespace Schedule2.Logistics
         internal readonly Dictionary<string, ManagerOrder.Listing> Listings = new();
         private readonly Dictionary<string, object> _rows = new();
 
-        internal static string[] Stores() => ShopManager.GetAllShops().Select(s => s.Name)
+        // S1API can cache a partial shop list during load. Refresh when the
+        // picker opens or a saved order's shop is missing from that snapshot.
+        private static Shop[] RefreshShops()
+        {
+            typeof(ShopManager).GetMethod("InvalidateCache", BindingFlags.Static | BindingFlags.NonPublic)
+                ?.Invoke(null, null);
+            return ShopManager.GetAllShops();
+        }
+
+        internal static string[] Stores() => RefreshShops().Select(s => s.Name)
             .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().Where(s => Read(s).Listings.Count > 0)
             .OrderBy(s => s).ToArray();
 
         internal static ManagerSupply Read(string name)
         {
             var supply = new ManagerSupply();
-            var shop = ShopManager.GetAllShops().FirstOrDefault(s => s.Name == name);
+            var shop = ShopManager.GetAllShops().FirstOrDefault(s => s.Name == name) ??
+                RefreshShops().FirstOrDefault(s => s.Name == name);
             if (shop == null || GameBridge.GetMember(shop, "S1ShopInterface") is not { } native) return supply;
             foreach (var row in Members(native, "Listings"))
             {
@@ -67,11 +78,10 @@ namespace Schedule2.Logistics
 
         internal void Charge(ManagerOrder order, float price, string site)
         {
-            // A slot or money listener can throw after applying the change.
-            // Roll back only observed changes, never retry an ambiguous debit.
             var taken = new List<(object Row, int Stock)>();
             float before = Money.GetOnlineBalance();
             if (!(before >= price) || price <= 0) throw new InvalidOperationException("Check bank balance.");
+            bool charging = false;
             try
             {
                 foreach (var line in order.Cart)
@@ -85,12 +95,15 @@ namespace Schedule2.Logistics
                     if (!Equals(GameBridge.GetMember(row, "CurrentStock"), stock - line.Value))
                         throw new InvalidOperationException("Could not reserve stock.");
                 }
+                // A normal return commits the order. The synchronized balance
+                // can still show the old value until a later network update.
+                charging = true;
                 Money.CreateOnlineTransaction(order.Store, -price, 1, site);
-                if (!(Money.GetOnlineBalance() < before)) throw new InvalidOperationException("Bank debit failed.");
             }
             catch
             {
-                if (Money.GetOnlineBalance() < before) return;
+                // S1API raises OnBalanceChanged after submitting the debit.
+                if (charging && Money.GetOnlineBalance() < before) return;
                 foreach (var (row, stock) in taken)
                     Method(row, "SetStock", 2)!.Invoke(row, new object[] { stock, true });
                 throw;

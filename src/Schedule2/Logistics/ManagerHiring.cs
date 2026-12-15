@@ -34,8 +34,15 @@ namespace Schedule2.Logistics
 
             harmony.Patch(display, postfix: new HarmonyMethod(typeof(ManagerHiring), nameof(Shown)));
             harmony.Patch(select, prefix: new HarmonyMethod(typeof(ManagerHiring), nameof(Select)) { priority = Priority.Last });
-            harmony.Patch(end, postfix: new HarmonyMethod(typeof(ManagerHiring), nameof(Clear)));
+            harmony.Patch(end, postfix: new HarmonyMethod(typeof(ManagerHiring), nameof(Closed)));
             _display = display;
+        }
+
+        // OnClose can be inherited from a shared screen. Closing another
+        // screen must leave the player's current recruitment choices intact.
+        private static void Closed(object __instance)
+        {
+            if (_active is { } session && __instance is Object canvas && session._canvas == canvas) Clear();
         }
 
         internal static void Clear()

@@ -64,11 +64,13 @@ namespace Schedule2.Logistics
             return manager;
         }
 
-        internal static IEnumerable<Stop> LoadingStops(Predicate<string>? include = null, bool bunkerOnly = false)
+        internal static IEnumerable<Stop> LoadingStops(Predicate<string>? include = null, bool bunkerOnly = false,
+            string? site = null)
         {
             foreach (var property in PropertyManager.GetOwnedProperties())
             {
                 if (bunkerOnly && !BunkerProperty.IsBunker(property)) continue;
+                if (site != null && !string.Equals(property.PropertyCode, site, StringComparison.OrdinalIgnoreCase)) continue;
                 foreach (var dock in property.LoadingDocks)
                 {
                     if (dock.IsDestroyed) continue;
@@ -436,13 +438,25 @@ namespace Schedule2.Logistics
                 IsOtherVehicle(OccupantId(Native, "StaticOccupant"), vehicleId) ||
                 IsOtherVehicle(DockVehicle, vehicleId) || IsOtherVehicle(ParkedVehicle, vehicleId);
 
+            internal bool ReservedExcept(Component? preparing)
+            {
+                var detected = GameBridge.GetMember(Native, "DynamicOccupant") as Component;
+                var parked = GameBridge.GetMember(_nativeSpot, "OccupantVehicle") as Component;
+                bool ownDetector = preparing != null && (detected == preparing || parked == preparing);
+                bool assignedOrParked = OccupantId(Native, "StaticOccupant") != null ||
+                    (parked != null && parked != preparing && !BayReservation.HasLeft(DistanceSquared(parked)));
+                return BayReservation.Occupied(Dock.IsInUse && !ownDetector, assignedOrParked,
+                    detected == null || detected == preparing ? null : DistanceSquared(detected)) ||
+                    DispatchSaveData.DriverReserves(Id);
+            }
+
+            private float DistanceSquared(Component vehicle) => (vehicle.transform.position - Marker.position).sqrMagnitude;
+
             // The parking wrapper can wrap an empty native slot in a LandVehicle with a null backing reference.
             private string? OccupantId(object holder, string member, bool requireAtBay = false)
             {
                 if (GameBridge.GetMember(holder, member) is not Component vehicle || vehicle == null) return null;
-                // Native docks can retain the previous occupant when a van leaves through the lift.
-                if (requireAtBay && (vehicle.transform.position - Marker.position).sqrMagnitude > 4.5f * 4.5f)
-                    return null;
+                if (requireAtBay && BayReservation.HasLeft(DistanceSquared(vehicle))) return null;
                 return ReadString(vehicle, "GUID");
             }
 

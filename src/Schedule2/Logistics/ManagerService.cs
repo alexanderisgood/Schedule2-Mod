@@ -19,10 +19,12 @@ namespace Schedule2.Logistics
     {
         [SaveableField("StandingOrders")]
         private List<ManagerOrder> _orders = new();
-        internal static List<ManagerOrder>? Orders { get; private set; }
-        protected override void OnCreated() => Orders = _orders;
-        protected override void OnLoaded() => Orders = _orders;
-        internal static void Reset() => Orders = null;
+        private static readonly SaveBinding<ManagerSaveData> Binding = new(data => data._orders = new());
+        internal static List<ManagerOrder>? Orders => Binding.Current?._orders;
+        protected override void OnCreated() => Binding.Created(this);
+        protected override void OnLoaded() => Binding.Loaded(this);
+
+        internal static void Reset() => Binding.Leave();
     }
 
     // Like a driver, a manager has a native employee, home, pay state and save ID.
@@ -51,10 +53,13 @@ namespace Schedule2.Logistics
             if (GameBridge.GetGameType("ScheduleOne.Employees.Employee") is { } employee)
                 foreach (var transfer in AccessTools.GetDeclaredMethods(employee).Where(m => m.Name == "TransferToProperty"))
                     harmony.Patch(transfer, prefix: new HarmonyMethod(typeof(ManagerService), nameof(CanTransfer)));
-            // Preserve paid trunks at save time, even during an open storage session.
-            if (GameBridge.GetGameType("ScheduleOne.PlayerScripts.Player") is { } player &&
-                AccessTools.Method(player, "GetInventoryString") is { } save)
+            // Capture trunks before S1API serializes StandingOrders in its Save postfix.
+            if (GameBridge.GetGameType("ScheduleOne.Persistence.SaveManager") is { } saves &&
+                AccessTools.Method(saves, "Save", new[] { typeof(string) }) is { } save)
                 harmony.Patch(save, prefix: new HarmonyMethod(typeof(ManagerService), nameof(Capture)));
+            else if (GameBridge.GetGameType("ScheduleOne.PlayerScripts.Player") is { } player &&
+                AccessTools.Method(player, "GetInventoryString") is { } inventory)
+                harmony.Patch(inventory, prefix: new HarmonyMethod(typeof(ManagerService), nameof(Capture)));
             if (GameBridge.GetGameType("ScheduleOne.Employees.EmployeeManager") is { } employees &&
                 AccessTools.Method(employees, "CreateEmployee_Server") is { } create)
                 harmony.Patch(create, postfix: new HarmonyMethod(typeof(ManagerService), nameof(Spawned)));
@@ -136,9 +141,8 @@ namespace Schedule2.Logistics
             finally { _hiring = false; }
         }
 
-        internal static IEnumerable<Stop> Bays(string site) => LoadingStops()
-            .Where(s => string.Equals(s.Property.PropertyCode, site, StringComparison.OrdinalIgnoreCase) &&
-                (site != ManagerOrder.Bunker || s.BayNumber is >= 1 and <= GarageLayout.BayCount))
+        internal static IEnumerable<Stop> Bays(string site) => LoadingStops(site: site)
+            .Where(s => site != ManagerOrder.Bunker || s.BayNumber is >= 1 and <= GarageLayout.BayCount)
             .OrderBy(s => s.BayNumber);
 
         internal static string Save(string code, string id, string dock, string shop, Dictionary<string, int> cart)
@@ -167,54 +171,78 @@ namespace Schedule2.Logistics
 
         internal static void Tick()
         {
-            if (!GameBridge.IsHost || !DispatchModule.Ready || Time.unscaledTime < _next ||
+            if (!DispatchModule.Ready || Time.unscaledTime < _next || Time.timeScale <= 0f ||
                 ManagerSaveData.Orders is not { } orders) return;
             _next = Time.unscaledTime + 1.8f;
             try
             {
-                if (!_active && orders.Count == 0) return;
+                if ((!_active && orders.Count == 0) || !GameBridge.IsHost) return;
                 int now = ClinicModule.Now;
-                var sites = PropertyManager.GetOwnedProperties().Where(p => ManagerOrder.Eligible(p.PropertyCode));
-                foreach (var property in sites)
+                // A bank update can reach the host after several bays are served.
+                // Track what is still available to spend across both properties.
+                float available = float.PositiveInfinity;
+                foreach (var property in PropertyManager.GetOwnedProperties())
                 {
-                    string code = property.PropertyCode.ToLowerInvariant();
-                    var worker = Worker(property);
-                    bool paid = worker != null && Paid(worker);
-                    string id = worker == null ? "" : ReadString(worker, "ID");
-                    var jobs = orders.Where(o => o.Site == code).ToArray();
-                    if (jobs.Length == 0) continue;
-                    if (paid && jobs.Any(o => o.Enabled && o.Employee == id))
-                        Method(worker, "MarkIsWorking", 0)?.Invoke(worker, null);
-                    var bays = Bays(code).ToArray();
-                    var deliveries = DeliveryRegistry.GetAll();
-                    foreach (var job in jobs)
-                    {
-                        try
-                        {
-                            var bay = bays.FirstOrDefault(b => b.Id == job.Dock);
-                            if (bay == null) { job.Status = "Bay unavailable"; continue; }
-                            string? state = ManagerVan.Check(job, bay, now);
-                            if (state != null) { job.Status = state; continue; }
-                            if (!job.Enabled || job.Employee != id) { job.Status = "Paused"; continue; }
-                            if (!paid) { job.Status = "Check locker and pay"; continue; }
-                            if (now < job.Due) { job.Status = $"Due in {job.Due - now} min"; continue; }
-                            bool blocked = Reserved(bay, deliveries);
-                            if (!job.CanOrder(id, paid, blocked, now)) { job.Status = "Waiting for bay"; continue; }
-                            job.Status = ManagerVan.Deliver(job, bay);
-                        }
-                        catch (Exception error) { job.Status = "Check delivery"; Report(job.Dock, error); }
-                    }
+                    string code = property.PropertyCode;
+                    if (!ManagerOrder.Eligible(code)) continue;
+                    try { ProcessSite(property, code.ToLowerInvariant(), orders, now, ref available); }
+                    catch (Exception error) { Report(code, error); }
                 }
             }
             catch (Exception error) { Report("Dispatch", error); }
         }
 
-        internal static bool Reserved(Stop bay, IReadOnlyList<Delivery> deliveries) =>
-            bay.Dock.IsInUse || bay.IsBlocked("") ||
-            deliveries.Any(d => d.Status != DeliveryStatus.Completed && d.DestinationCode == bay.Property.PropertyCode &&
-                d.LoadingDock?.GUID == bay.Id) ||
-            DispatchSaveData.Drivers?.Any(d => d.Job != null &&
-                (d.Job.PickupId == bay.Id || d.Job.DestinationId == bay.Id)) == true;
+        private static void ProcessSite(PropertyWrapper property, string code, List<ManagerOrder> orders,
+            int now, ref float available)
+        {
+            var jobs = orders.Where(o => o != null && o.Site == code).ToArray();
+            bool paid = false;
+            string id = "";
+            try
+            {
+                var worker = Worker(property);
+                if (worker != null)
+                {
+                    id = ReadString(worker, "ID");
+                    paid = Paid(worker);
+                    if (paid && jobs.Any(o => o.Enabled && o.Employee == id))
+                        Method(worker, "MarkIsWorking", 0)?.Invoke(worker, null);
+                }
+            }
+            catch (Exception error) { Report(code + " payroll", error); }
+
+            if (jobs.Length == 0) return;
+            var bays = Bays(code).ToArray();
+            IReadOnlyList<Delivery>? deliveries = null;
+            foreach (var job in jobs)
+            {
+                try
+                {
+                    long before = (long)job.Due - now;
+                    int wait = job.MinutesUntilDue(now);
+                    if (before > ManagerOrder.LeadMinutes && !job.HasCargo && job.VanId.Length == 0)
+                        Logger.Msg($"Recovered a {before}-minute Manager countdown at {code}, dock {job.Dock}.");
+                    var bay = bays.FirstOrDefault(b => b.Id == job.Dock);
+                    if (bay == null) { job.Status = "Bay unavailable"; continue; }
+                    // Cargo that has already been paid for survives a paused order
+                    // or a missing employee. Only new purchases require their pay.
+                    string? state = ManagerVan.Check(job, bay, now);
+                    if (state != null) { job.Status = state; continue; }
+                    if (!job.Enabled || job.Employee != id) { job.Status = "Paused"; continue; }
+                    if (!paid) { job.Status = "Check locker and pay"; continue; }
+                    if (wait > 0) { job.Status = $"Due in {wait} min"; continue; }
+                    bool blocked = Reserved(bay, deliveries ??= DeliveryRegistry.GetAll(), job);
+                    if (!job.CanOrder(id, paid, blocked, now)) { job.Status = "Waiting for bay"; continue; }
+                    job.Status = ManagerVan.Deliver(job, bay, ref available);
+                }
+                catch (Exception error) { job.Status = "Check delivery"; Report(job.Dock, error); }
+            }
+        }
+
+        internal static bool Reserved(Stop bay, IReadOnlyList<Delivery> deliveries, ManagerOrder job) =>
+            bay.ReservedExcept(ManagerVan.Pending(job)) || deliveries.Any(d => d.Status != DeliveryStatus.Completed &&
+                string.Equals(d.DestinationCode, bay.Property.PropertyCode, StringComparison.OrdinalIgnoreCase) &&
+                d.LoadingDock?.GUID == bay.Id);
 
         private static void Capture()
         {

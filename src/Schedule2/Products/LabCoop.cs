@@ -38,9 +38,9 @@ namespace Schedule2.Products
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string? Equipment;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-            public int? NetId;
-            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public StationIdentityRecord[]? Roster;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public int RosterPart, RosterParts;
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
             public bool Stroke;
             public int Count, ReadyAt;
@@ -187,17 +187,14 @@ namespace Schedule2.Products
         {
             if (peer is int sender)
             {
-                if (body.Length <= 512 && CoopLink.Read<Request>(body) is { } request &&
-                    request.Input is { Length: <= 256 })
+                if (body.Length > 512 || CoopLink.Read<Request>(body) is not { } request ||
+                    !Guid.TryParseExact(request.Station, "D", out var guid) ||
+                    request.Input is not { Length: <= 256 }) return;
+                if (request.Operation == Action.Roster)
                 {
-                    if (request.Operation == Action.Roster)
-                    {
-                        if (request.Ticket != Guid.Empty) Respond(sender, request);
-                        return;
-                    }
-                    if (Guid.TryParseExact(request.Station, "D", out var guid) && guid != Guid.Empty)
-                        Respond(sender, request);
+                    if (guid == Guid.Empty && request.Ticket != Guid.Empty) SendRoster(sender, request.Ticket);
                 }
+                else if (guid != Guid.Empty) Respond(sender, request);
                 return;
             }
             if (CoopLink.Read<Response>(body) is not { } reply) return;
@@ -208,12 +205,12 @@ namespace Schedule2.Products
             }
             if (reply.Roster != null)
             {
-                ReceiveRoster(reply.Roster);
+                ReceiveRoster(reply);
                 return;
             }
             if (reply.Equipment != null)
             {
-                RestoreClock(reply.Station, reply.Ticket, reply.Equipment, reply.NetId ?? -1);
+                RestoreClock(reply.Station, reply.Ticket, reply.Equipment);
                 return;
             }
             if (reply.Descriptor != null)
@@ -261,11 +258,6 @@ namespace Schedule2.Products
         private static void Respond(int peer, Request request)
         {
             string id = request.Station;
-            if (request.Operation == Action.Roster)
-            {
-                if (request.Ticket != Guid.Empty) SendRoster(peer, request.Ticket);
-                return;
-            }
             if (request.Operation == Action.Identify)
             {
                 if (request.Ticket != Guid.Empty) Identify(peer, id, request.Ticket);

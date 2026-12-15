@@ -14,10 +14,12 @@ namespace Schedule2.Inventory
     {
         [SaveableField("Backpacks")]
         private Dictionary<string, string[]> _packs = new();
-        internal static Dictionary<string, string[]>? Packs { get; private set; }
-        protected override void OnCreated() => Packs = _packs;
-        protected override void OnLoaded() => Packs = _packs;
-        internal static void Reset() => Packs = null;
+        private static readonly SaveBinding<BackpackSaveData> Binding = new(data => data._packs = new());
+        internal static Dictionary<string, string[]>? Packs => Binding.Current?._packs;
+        protected override void OnCreated() => Binding.Created(this);
+        protected override void OnLoaded() => Binding.Loaded(this);
+
+        internal static void Reset() => Binding.Leave();
     }
 
     // The host owns one row per player in this world. Only the authenticated

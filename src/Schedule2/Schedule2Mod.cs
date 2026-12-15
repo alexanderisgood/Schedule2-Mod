@@ -14,7 +14,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.153", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.154", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -76,6 +76,7 @@ namespace Schedule2
         public override void OnDeinitializeMelon()
         {
             Logistics.ClientConfigurationSync.Clear();
+            Logistics.ClientVehicleVisibility.Clear();
             Logistics.ManagementUiGuards.Clear();
             Properties.GuestPlacementSync.Clear();
             SteamGuestSessions.Unbind();
@@ -145,6 +146,8 @@ namespace Schedule2
                 CustomerAddictionUI.UpdateHover();
             }
             using (FrameTiming.Measure(FrameArea.Bunker)) BunkerProperty.Tick();
+            // A failed driver route or clipboard refresh must not stop standing orders.
+            using (FrameTiming.Measure(FrameArea.Dispatch)) Logistics.ManagerService.Tick();
             using (FrameTiming.Measure(FrameArea.Gameplay))
             {
                 NelsonCall.Tick();

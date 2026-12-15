@@ -19,10 +19,12 @@ namespace Schedule2.Properties
         [SaveableField("SignText")]
         private Dictionary<string, string> _text = new();
 
-        internal static Dictionary<string, string>? Text { get; private set; }
-        protected override void OnCreated() => Text = _text;
-        protected override void OnLoaded() => Text = _text;
-        internal static void Reset() => Text = null;
+        private static readonly SaveBinding<BunkerSignSaveData> Binding = new(data => data._text = new());
+        internal static Dictionary<string, string>? Text => Binding.Current?._text;
+        protected override void OnCreated() => Binding.Created(this);
+        protected override void OnLoaded() => Binding.Loaded(this);
+
+        internal static void Reset() => Binding.Leave();
     }
 
     internal sealed class BunkerSigns : IDisposable

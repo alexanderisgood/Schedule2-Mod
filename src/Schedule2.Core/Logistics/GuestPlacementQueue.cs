@@ -5,17 +5,17 @@ using System.Reflection;
 
 namespace Schedule2.Core.Logistics
 {
-    // Holds client GridItem/SurfaceItem initializations that arrive from FishNet
-    // before the guest's Sublevel Bunker floors or wall surfaces are registered.
+    // One Main scene's pending client initializers. IL2CPP can hand us different
+    // managed wrappers for the same Unity object, so the game supplies its instance ID.
     public sealed class GuestPlacementQueue
     {
         public const int MaxEntries = 2048;
 
         private sealed class Entry
         {
-            internal object Target;
-            internal string ParentGuid;
-            internal Action Replay;
+            internal readonly object Target;
+            internal readonly string ParentGuid;
+            internal readonly Action Replay;
 
             internal Entry(object target, string parentGuid, Action replay)
             {
@@ -25,29 +25,26 @@ namespace Schedule2.Core.Logistics
             }
         }
 
-        private readonly List<Entry> _entries = new();
-        private int _generation;
+        private readonly Dictionary<object, Entry> _entries = new();
+        private readonly Func<object, object> _identity;
+
+        public GuestPlacementQueue(Func<object, object>? identity = null) =>
+            _identity = identity ?? (target => target);
 
         public int Count => _entries.Count;
         public bool IsReplaying { get; private set; }
 
+        public void Cancel(object target)
+        {
+            if (_entries.Count != 0) _entries.Remove(_identity(target));
+        }
+
         public bool Enqueue(object target, string parentGuid, Action replay)
         {
-            if (target == null || string.IsNullOrWhiteSpace(parentGuid) || replay == null)
-                return false;
-
-            for (int i = 0; i < _entries.Count; i++)
-            {
-                if (!ReferenceEquals(_entries[i].Target, target)) continue;
-                _entries[i].ParentGuid = parentGuid;
-                _entries[i].Replay = replay;
-                return true;
-            }
-
-            if (_entries.Count >= MaxEntries)
-                return false;
-
-            _entries.Add(new Entry(target, parentGuid, replay));
+            if (target == null || string.IsNullOrWhiteSpace(parentGuid) || replay == null) return false;
+            var key = _identity(target);
+            if (_entries.Count >= MaxEntries && !_entries.ContainsKey(key)) return false;
+            _entries[key] = new Entry(target, parentGuid, replay);
             return true;
         }
 
@@ -60,68 +57,60 @@ namespace Schedule2.Core.Logistics
             if (isTargetAlive == null) throw new ArgumentNullException(nameof(isTargetAlive));
             if (IsReplaying || _entries.Count == 0) return (0, _entries.Count, 0);
 
-            int generation = _generation;
-            var ready = new List<Entry>();
-            var waiting = new List<Entry>();
-            int dropped = 0;
-
-            foreach (var entry in _entries)
+            int replayed = 0, dropped = 0;
+            IsReplaying = true;
+            try
             {
-                if (!isTargetAlive(entry.Target))
+                // A replay can trigger another initializer or a scene change. Superseded
+                // entries must never run, including ones already present in this snapshot.
+                foreach (var pair in _entries.ToArray())
                 {
-                    dropped++;
-                    continue;
-                }
-
-                if (isParentReady(entry.ParentGuid))
-                    ready.Add(entry);
-                else
-                    waiting.Add(entry);
-            }
-
-            _entries.Clear();
-            _entries.AddRange(waiting);
-
-            int replayed = 0;
-            if (ready.Count > 0)
-            {
-                IsReplaying = true;
-                try
-                {
-                    foreach (var entry in ready)
+                    var entry = pair.Value;
+                    if (!_entries.TryGetValue(pair.Key, out var current) || current != entry) continue;
+                    try
                     {
-                        if (_generation != generation) break;
-                        if (!isTargetAlive(entry.Target))
-                        {
-                            dropped++;
-                            continue;
-                        }
-
-                        try
-                        {
-                            entry.Replay();
-                            replayed++;
-                        }
-                        catch (Exception error)
-                        {
-                            dropped++;
-                            onError?.Invoke(entry.ParentGuid, error);
-                        }
+                        bool alive = isTargetAlive(entry.Target);
+                        if (alive && !isParentReady(entry.ParentGuid)) continue;
+                        if (!_entries.TryGetValue(pair.Key, out current) || current != entry) continue;
+                        _entries.Remove(pair.Key);
+                        if (!alive) { dropped++; continue; }
+                        entry.Replay();
+                        replayed++;
+                    }
+                    catch (Exception error)
+                    {
+                        if (_entries.TryGetValue(pair.Key, out current) && current == entry) _entries.Remove(pair.Key);
+                        dropped++;
+                        onError?.Invoke(entry.ParentGuid, error);
                     }
                 }
-                finally
-                {
-                    IsReplaying = false;
-                }
             }
-
+            finally { IsReplaying = false; }
             return (replayed, _entries.Count, dropped);
         }
 
-        public void Clear()
+        public void Clear() => _entries.Clear();
+
+        // The item itself also has a GUID. Prefer the named parent parameter.
+        // Generated interop methods may expose only argument numbers.
+        public static string? FindParent(MethodBase method, object?[] args, ISet<Guid> parents)
         {
-            _generation++;
-            _entries.Clear();
+            var parameters = method.GetParameters();
+            if (parameters.Length != args.Length) return null;
+            string? match = null;
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (parameters[i].ParameterType != typeof(string)) continue;
+                string name = parameters[i].Name ?? "";
+                bool namedParent = name.IndexOf("grid", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("surface", StringComparison.OrdinalIgnoreCase) >= 0;
+                string? text = args[i] as string;
+                bool known = Guid.TryParse(text, out var guid) && guid != Guid.Empty && parents.Contains(guid);
+                if (namedParent) return known ? text : null;
+                if (known && !name.Equals("GUID", StringComparison.OrdinalIgnoreCase) &&
+                    name.IndexOf("item", StringComparison.OrdinalIgnoreCase) < 0) match = text;
+            }
+            return match;
         }
 
         public static IReadOnlyList<MethodInfo> FindClientInitializers(
@@ -131,17 +120,20 @@ namespace Schedule2.Core.Logistics
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public |
                 BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
             var methods = itemType.GetMethods(flags);
-            var rpc = methods
-                .Where(m => m.Name.StartsWith(rpcPrefix, StringComparison.Ordinal) &&
-                    m.GetParameters().Length == parameterCount)
-                .OrderBy(m => m.Name, StringComparer.Ordinal)
-                .ToArray();
-            if (rpc.Length > 0) return rpc;
+            bool Compatible(MethodInfo method)
+            {
+                var parameters = method.GetParameters();
+                return method.ReturnType == typeof(void) && !method.ContainsGenericParameters &&
+                    parameters.Length == parameterCount && parameters.Count(p => p.ParameterType == typeof(string)) == 2 &&
+                    !parameters.Any(p => p.ParameterType.IsByRef);
+            }
+            var rpc = methods.Where(m => m.Name.StartsWith(rpcPrefix, StringComparison.Ordinal)).ToArray();
+            if (rpc.Length > 0) return rpc.Where(Compatible).ToArray();
 
-            return methods
-                .Where(m => m.Name == fallbackName && m.GetParameters().Length == parameterCount)
-                .OrderBy(m => m.Name, StringComparer.Ordinal)
-                .ToArray();
+            // Never replay an outgoing FishNet wrapper on a client.
+            if (methods.Any(m => m.Name.StartsWith("RpcWriter___", StringComparison.Ordinal) &&
+                m.Name.Contains(fallbackName, StringComparison.Ordinal))) return Array.Empty<MethodInfo>();
+            return methods.Where(m => m.Name == fallbackName && Compatible(m)).ToArray();
         }
     }
 }

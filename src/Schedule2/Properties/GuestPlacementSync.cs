@@ -4,26 +4,19 @@ using System.Reflection;
 using HarmonyLib;
 using S1API.Logging;
 using Schedule2.Core.Logistics;
-using Schedule2.Logistics;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace Schedule2.Properties
 {
-    // FishNet can deliver GridItem/SurfaceItem client initializers for Sublevel Bunker
-    // furniture before the guest's bunker floors and wall surfaces are built. Prepare
-    // the bunker immediately when a parent GUID is missing, or defer and replay once
-    // that GUID is registered so replicated items and employee assignments stay intact.
+    // FishNet can deliver furniture before the guest's bunker floors and walls exist.
     internal static class GuestPlacementSync
     {
         private static readonly Log Logger = new("Schedule2.Join");
-        private static readonly GuestPlacementQueue Queue = new();
-        private static MethodInfo? _isGuidRegistered;
-        private static ConstructorInfo? _guidStringCtor;
-        private static bool _installed;
-        private static int _replayedTotal;
-        private static bool _loggedReplay;
-
-        internal static bool HasPending => Queue.Count > 0;
+        private static readonly GuestPlacementQueue Queue = new(target => ((Object)target).GetInstanceID());
+        private static readonly HashSet<Guid> Grids = new(), Surfaces = new();
+        private static bool _installed, _warned;
+        private static int _attemptFrame = -1;
 
         internal static void Install(HarmonyLib.Harmony harmony)
         {
@@ -31,159 +24,106 @@ namespace Schedule2.Properties
             _installed = true;
             try
             {
-                ResolveGuidLookup();
-                if (_isGuidRegistered == null || _guidStringCtor == null)
-                {
-                    Logger.Warning("Guest bunker placement guard unavailable: GUIDManager lookup was not found.");
-                    return;
-                }
-
-                int patched = 0;
-                patched += PatchPlacements(
-                    harmony,
-                    "ScheduleOne.EntityFramework.GridItem",
-                    "RpcLogic___InitializeGridItem_Client_",
-                    "InitializeGridItem_Client",
-                    parameterCount: 6,
-                    nameof(BeforeGridPlacement));
-                patched += PatchPlacements(
-                    harmony,
-                    "ScheduleOne.EntityFramework.SurfaceItem",
-                    "RpcLogic___InitializeSurfaceItem_Client_",
-                    "InitializeSurfaceItem_Client",
-                    parameterCount: 6,
-                    nameof(BeforeSurfacePlacement));
-
-                if (patched > 0)
-                    Logger.Msg($"Guest bunker placement sync installed on {patched} client initializer(s).");
-                else
-                    Logger.Warning("Guest bunker placement sync found no client placement initializers to guard.");
+                BunkerProperty.PlacementParents(id => Grids.Add(id), id => Surfaces.Add(id));
+                Patch(harmony, "GridItem", nameof(BeforeGridPlacement));
+                Patch(harmony, "SurfaceItem", nameof(BeforeSurfacePlacement));
             }
             catch (Exception error)
             {
-                Logger.Warning($"Guest bunker placement sync unavailable: {error.GetBaseException().Message}");
+                Logger.Warning($"Guest bunker placement sync unavailable. {error.GetBaseException().Message}");
             }
         }
 
-        private static void ResolveGuidLookup()
+        private static void Patch(HarmonyLib.Harmony harmony, string itemName, string hook)
         {
-            var manager = GameBridge.GetGameType("Il2Cpp.GUIDManager") ?? GameBridge.GetGameType("GUIDManager");
-            if (manager == null) return;
-            var method = manager.GetMethod("IsGUIDAlreadyRegistered", BindingFlags.Public | BindingFlags.Static);
-            if (method == null || method.ReturnType != typeof(bool)) return;
-            var parameters = method.GetParameters();
-            if (parameters.Length != 1) return;
-            var ctor = parameters[0].ParameterType.GetConstructor(new[] { typeof(string) });
-            if (ctor == null) return;
-            _isGuidRegistered = method;
-            _guidStringCtor = ctor;
-        }
-
-        private static int PatchPlacements(
-            HarmonyLib.Harmony harmony,
-            string typeName,
-            string rpcPrefix,
-            string fallbackName,
-            int parameterCount,
-            string hookName)
-        {
-            var type = GameBridge.GetGameType(typeName);
-            if (type == null) return 0;
-            var methods = GuestPlacementQueue.FindClientInitializers(type, rpcPrefix, fallbackName, parameterCount);
-            var prefix = new HarmonyMethod(typeof(GuestPlacementSync), hookName) { priority = Priority.First };
-            int count = 0;
+            var type = GameBridge.GetGameType("ScheduleOne.EntityFramework." + itemName);
+            if (type == null) return;
+            string name = $"Initialize{itemName}_Client";
+            var methods = GuestPlacementQueue.FindClientInitializers(type, $"RpcLogic___{name}_", name, 6);
+            if (methods.Count == 0) Logger.Warning($"No compatible {itemName} client initializer was found.");
+            var prefix = new HarmonyMethod(typeof(GuestPlacementSync), hook) { priority = Priority.First };
             foreach (var method in methods)
             {
-                try
-                {
-                    harmony.Patch(method, prefix: prefix);
-                    count++;
-                }
+                try { harmony.Patch(method, prefix: prefix); }
                 catch (Exception error)
                 {
-                    Logger.Warning($"Could not guard {type.Name}.{method.Name}: {error.GetBaseException().Message}");
+                    Logger.Warning($"Could not guard {type.Name}.{method.Name}. {error.GetBaseException().Message}");
                 }
             }
-            return count;
         }
 
-        private static bool BeforeGridPlacement(object __instance, MethodBase __originalMethod, object?[] __args) =>
-            GuardPlacement(__instance, __originalMethod, __args, parentGuidIndex: 2);
+        // Indexed arguments also work with HarmonyX builds that cannot emit __args.
+        private static bool BeforeGridPlacement(object __instance, MethodBase __originalMethod,
+            object? __0, object? __1, object? __2, object? __3, object? __4, object? __5) =>
+            GuardPlacement(__instance, __originalMethod, Grids, __0, __1, __2, __3, __4, __5);
 
-        private static bool BeforeSurfacePlacement(object __instance, MethodBase __originalMethod, object?[] __args) =>
-            GuardPlacement(__instance, __originalMethod, __args, parentGuidIndex: 3);
+        private static bool BeforeSurfacePlacement(object __instance, MethodBase __originalMethod,
+            object? __0, object? __1, object? __2, object? __3, object? __4, object? __5) =>
+            GuardPlacement(__instance, __originalMethod, Surfaces, __0, __1, __2, __3, __4, __5);
 
-        private static bool GuardPlacement(object instance, MethodBase original, object?[] args, int parentGuidIndex)
+        private static bool GuardPlacement(object instance, MethodBase original, HashSet<Guid> parents,
+            object? a, object? b, object? c, object? d, object? e, object? f)
         {
-            if (Queue.IsReplaying || !VisibilityClient.IsRemote()) return true;
-            if (args.Length <= parentGuidIndex || args[parentGuidIndex] is not string parentGuid ||
-                string.IsNullOrEmpty(parentGuid) || !Guid.TryParse(parentGuid, out _))
-                return true;
-
-            if (IsGuidRegistered(parentGuid)) return true;
-
-            // Prepare the Sublevel Bunker floors/surfaces immediately if the donor property
-            // has already spawned on this client.
-            BunkerProperty.TryPrepare();
-            if (IsGuidRegistered(parentGuid)) return true;
-
-            var snapshot = (object?[])args.Clone();
-            if (Queue.Enqueue(instance, parentGuid, () => original.Invoke(instance, snapshot)))
-                return false;
-
-            return true;
-        }
-
-        private static bool IsGuidRegistered(string guidText)
-        {
-            if (_isGuidRegistered == null || _guidStringCtor == null) return true;
+            if (!BunkerProperty.WaitingForFloors && Queue.Count == 0) return true;
+            bool deferred = false;
             try
             {
-                object nativeGuid = _guidStringCtor.Invoke(new object[] { guidText });
-                return _isGuidRegistered.Invoke(null, new[] { nativeGuid }) is true;
+                if (instance is not Object target || target == null || !VisibilityClient.IsRemote()) return true;
+
+                // Even a later placement outside the bunker supersedes the pending one.
+                Queue.Cancel(target);
+                if (Queue.IsReplaying || !BunkerProperty.WaitingForFloors) return true;
+                object?[] snapshot = { a, b, c, d, e, f };
+                if (GuestPlacementQueue.FindParent(original, snapshot, parents) is not { } parent) return true;
+                // Preparing the floors may synchronously flush and move this same item
+                // again. Let that newer callback cancel the original before it can run.
+                deferred = Queue.Enqueue(target, parent, () => original.Invoke(instance, snapshot));
+                if (!deferred)
+                {
+                    WarnOnce("Guest bunker placement queue is full. Further items use native placement.");
+                    return true;
+                }
+                if (_attemptFrame != Time.frameCount)
+                {
+                    _attemptFrame = Time.frameCount;
+                    BunkerProperty.TryPrepare();
+                }
             }
-            catch
+            catch (Exception error)
             {
-                return true;
+                WarnOnce($"Guest placement guard failed. {error.GetBaseException().Message}");
             }
+            return !deferred;
         }
 
-        private static bool IsAlive(object target) =>
-            target is UnityEngine.Object unityObject ? unityObject != null : target != null;
-
+        // MapExpansions verifies every grid and surface before the world state succeeds.
+        // If setup failed, give the native callbacks one isolated attempt at load completion.
         internal static void Flush(bool final = false)
         {
             if (Queue.Count == 0 || Queue.IsReplaying) return;
-            if (!VisibilityClient.IsRemote())
-            {
-                Clear();
-                return;
-            }
+            if (!VisibilityClient.IsRemote()) { Clear(); return; }
+            if (final && BunkerProperty.AppliedBays == null)
+                WarnOnce($"Bunker floors unavailable at load completion. Trying {Queue.Count} native placement(s).");
+            var (replayed, _, dropped) = Queue.DrainReady(
+                _ => final || BunkerProperty.AppliedBays.HasValue,
+                target => target is Object item && item != null,
+                (guid, error) => WarnOnce($"Guest placement on {guid} failed. {error.GetBaseException().Message}"));
+            if (replayed > 0 || dropped > 0)
+                Logger.Msg($"Guest bunker placements replayed {replayed}, skipped {dropped}.");
+        }
 
-            var (replayed, remaining, dropped) = Queue.DrainReady(
-                IsGuidRegistered,
-                IsAlive,
-                (guid, error) => Logger.Warning(
-                    $"Deferred bunker placement for surface/grid {guid} failed: {error.GetBaseException().Message}"));
-
-            _replayedTotal += replayed;
-            if (_replayedTotal > 0 && remaining == 0 && !_loggedReplay)
-            {
-                _loggedReplay = true;
-                Logger.Msg($"Replayed {_replayedTotal} deferred guest bunker placement(s) once floors were ready.");
-            }
-            else if (final && (remaining > 0 || dropped > 0))
-            {
-                Logger.Warning(
-                    $"Guest bunker placement sync replayed {_replayedTotal} item(s), {remaining} still waiting, {dropped} dropped.");
-            }
+        private static void WarnOnce(string message)
+        {
+            if (_warned) return;
+            _warned = true;
+            Logger.Warning(message);
         }
 
         internal static void Clear()
         {
             Queue.Clear();
-            _replayedTotal = 0;
-            _loggedReplay = false;
+            _attemptFrame = -1;
+            _warned = false;
         }
     }
 }

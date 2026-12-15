@@ -10,12 +10,16 @@ namespace Schedule2.Logistics
         [SaveableField("Drivers")]
         private List<DeliveryDriver> _drivers = new();
 
-        internal static List<DeliveryDriver>? Drivers { get; private set; }
+        private static readonly SaveBinding<DispatchSaveData> Binding = new(data => data._drivers = new());
+        internal static List<DeliveryDriver>? Drivers => Binding.Current?._drivers;
+        protected override void OnCreated() => Binding.Created(this);
+        protected override void OnLoaded() => Binding.Loaded(this);
 
-        protected override void OnCreated() => Drivers = _drivers;
-        protected override void OnLoaded() => Drivers = _drivers;
+        internal static void Reset() => Binding.Leave();
 
-        internal static void Reset() => Drivers = null;
+        internal static bool DriverReserves(string dock) =>
+            Drivers?.Exists(driver => driver.Job is { } job && BayReservation.ForDriver(
+                dock, job.PickupId, job.DestinationId, job.PickedUp, job.DealerDelivery)) == true;
 
         public sealed class DeliveryDriver
         {

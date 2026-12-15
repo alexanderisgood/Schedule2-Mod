@@ -16,35 +16,33 @@ namespace Schedule2.Products
         [SaveableField("UnpressedPillBatches")]
         private Dictionary<string, BatchProducts.BatchDescriptor> _unpressed = new();
 
-        internal static Dictionary<string, LabBatch>? Batches { get; private set; }
-        internal static List<LabOrder>? Orders { get; private set; }
+        private static readonly SaveBinding<LabSaveData> Binding = new(data =>
+        {
+            data._batches = new();
+            data._orders = new();
+            data._unpressed = new();
+        });
+        internal static Dictionary<string, LabBatch>? Batches => Binding.Current?._batches;
+        internal static List<LabOrder>? Orders => Binding.Current?._orders;
         private static readonly Dictionary<string, BatchProducts.BatchDescriptor> Received = new();
-        private static Dictionary<string, BatchProducts.BatchDescriptor>? _hostPackets;
         internal static Dictionary<string, BatchProducts.BatchDescriptor>? Unpressed =>
-            GameBridge.IsHost ? _hostPackets : Received;
+            GameBridge.IsHost ? Binding.Current?._unpressed : Received;
 
         public override SaveableLoadOrder LoadOrder => SaveableLoadOrder.BeforeBaseGame;
 
-        protected override void OnCreated()
-        {
-            Batches = _batches;
-            _orders ??= new List<LabOrder>();
-            _orders.RemoveAll(o => o == null || !o.Valid);
-            Orders = _orders;
-            _hostPackets = _unpressed;
-        }
+        protected override void OnCreated() => Binding.Created(this);
 
         protected override void OnLoaded()
         {
-            OnCreated();
+            _orders ??= new List<LabOrder>();
+            _orders.RemoveAll(o => o == null || !o.Valid);
+            Binding.Loaded(this);
             PillBatches.Restore(_unpressed);
         }
 
         internal static void Reset()
         {
-            Batches = null;
-            Orders = null;
-            _hostPackets = null;
+            Binding.Leave();
             Received.Clear();
         }
     }

@@ -58,6 +58,9 @@ namespace Schedule2.Properties
             try { return _connected = (_channel ??= new BunkerBroadcast()).Bind(); }
             catch (Exception error)
             {
+                // Bind can fail after detaching the previous network manager.
+                // Leave Tick able to retry even if the previous bind succeeded.
+                _connected = false;
                 WarnOnce("Bunker message channel unavailable", error);
                 return false;
             }

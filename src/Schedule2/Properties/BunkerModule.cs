@@ -45,6 +45,7 @@ namespace Schedule2.Properties
         private static readonly Log Logger = new Log("Schedule2.Bunker");
         private static readonly object[] Floors = new object[3];
         internal static int FloorCount => Floors.Length;
+        private static string FloorId(int index) => $"level-b{FloorCount - index}";
         private static int _registeredBays;
         internal static int? AppliedBays => _gridsReady ? _registeredBays : null;
         private static Assembly? _framework;
@@ -61,9 +62,11 @@ namespace Schedule2.Properties
         private static float _nextRefresh;
         private static bool _initialized;
         private static bool _gridsReady;
+        private static bool _preparing;
         private static bool _gameplayReady;
         private static bool _reportedFailure;
         private static bool _navigationPatched;
+        internal static bool WaitingForFloors => _site.HasValue && !_gridsReady && !_gameplayReady && !_reportedFailure;
 
         internal static void Register()
         {
@@ -98,7 +101,7 @@ namespace Schedule2.Properties
             for (int index = 0; index < Floors.Length; index++)
             {
                 var floor = New("PropertyExtensionDefinition");
-                Set(floor, "Id", $"level-b{3 - index}");
+                Set(floor, "Id", FloorId(index));
                 Set(floor, "PropertyCode", Code);
                 Set(floor, "GridIndex", 0);
                 Floors[index] = floor;
@@ -293,7 +296,8 @@ namespace Schedule2.Properties
 
         internal static void TryPrepare()
         {
-            if (_site is not { } site || _gridsReady || _applyState == null || _reportedFailure) return;
+            if (_site is not { } site || _gridsReady || _applyState == null || _reportedFailure || _preparing) return;
+            _preparing = true;
             try
             {
                 _property ??= PropertyManager.GetAllProperties().FirstOrDefault(item => item.PropertyCode == Code);
@@ -339,13 +343,14 @@ namespace Schedule2.Properties
                 if (poi != null) poi.gameObject.SetActive(false);
                 _gridsReady = true;
                 Logger.Msg($"Sublevel Bunker registered with three persistent build floors and {_property.EmployeeCapacity} employee slots.");
-                GuestPlacementSync.Flush();
             }
             catch (Exception error)
             {
                 _reportedFailure = true;
                 Logger.Error($"Could not register the bunker floors: {error.GetBaseException().Message}");
             }
+            finally { _preparing = false; }
+            if (_gridsReady) GuestPlacementSync.Flush();
         }
 
         private static void OpenTerrainShafts(BunkerSite site, BunkerGarageSite? garage, Type pipeline, object built)
@@ -561,6 +566,21 @@ namespace Schedule2.Properties
             return true;
         }
 
+        // MapExpansions keys each grid by extension ID and each wall by extension/panel.
+        // Share these IDs with the guest guard before the property itself exists.
+        internal static void PlacementParents(Action<Guid> grid, Action<Guid> surface)
+        {
+            var stable = (Func<string, string, string, Guid>)FrameworkType("World.Places")
+                .GetMethod("StableGuid", new[] { typeof(string), typeof(string), typeof(string) })!
+                .CreateDelegate(typeof(Func<string, string, string, Guid>));
+            for (int i = 0; i < FloorCount; i++)
+            {
+                string id = FloorId(i);
+                grid(stable(ExpansionId, "grid", id));
+                WallPanels((panel, _, _, _, _, _) => surface(stable(ExpansionId, "surface", id + "/" + panel)));
+            }
+        }
+
         private static void ConfigureWalls(object floor, Vector3 center)
         {
             // Pump 03 has world-aligned walls. Keep the raycast faces just proud of
@@ -568,7 +588,7 @@ namespace Schedule2.Properties
             var surfaces = List(floor, "Surfaces");
             surfaces.Clear();
             var faceType = FrameworkType("PropertySurfaceFace");
-            void Panel(string id, float x, float z, float width, float depth, string face)
+            WallPanels((id, x, z, width, depth, face) =>
             {
                 var surface = New("PropertySurfaceDefinition");
                 Set(surface, "Id", id);
@@ -578,24 +598,27 @@ namespace Schedule2.Properties
                 faces.Clear();
                 faces.Add(Enum.Parse(faceType, face));
                 surfaces.Add(surface);
-            }
+            });
+        }
 
+        private static void WallPanels(Action<string, float, float, float, float, string> panel)
+        {
             foreach (int side in new[] { -1, 1 })
             {
                 string wing = side < 0 ? "west-" : "east-";
                 string inward = side < 0 ? "Right" : "Left";
-                Panel(wing + "front", side * 7.50f, -11.33f, 10.46f, .08f, "Front");
-                Panel(wing + "corner", side * 12.84f, -9.68f, .08f, 3.06f, inward);
-                Panel(wing + "workroom", side * 12.84f, -1.79f, .08f, 8.49f, inward);
-                Panel(wing + "rear", side * 12.84f, 4.36f, .08f, 2.90f, inward);
-                Panel(wing + "far", side * 12.84f, 9.08f, .08f, 2.15f, inward);
-                Panel(wing + "divider", side * 9.43f, 2.80f, 6.50f, .08f, "Front");
-                Panel(wing + "south-vent", side * 12.84f, -7.09f, .08f, 2.10f, inward);
-                Panel(wing + "north-vent", side * 12.84f, 6.91f, .08f, 2.18f, inward);
-                Panel(wing + "return", side * 12.84f, 10.69f, .08f, 1.06f, inward);
-                Panel(wing + "back", side * 9.43f, 11.33f, 6.50f, .08f, "Back");
-                Panel(wing + "inner-front", side * 2.20f, -9.45f, .08f, 3.50f, side < 0 ? "Left" : "Right");
-                Panel(wing + "inner-room", side * 2.20f, -2.42f, .08f, 4.62f, side < 0 ? "Left" : "Right");
+                panel(wing + "front", side * 7.50f, -11.33f, 10.46f, .08f, "Front");
+                panel(wing + "corner", side * 12.84f, -9.68f, .08f, 3.06f, inward);
+                panel(wing + "workroom", side * 12.84f, -1.79f, .08f, 8.49f, inward);
+                panel(wing + "rear", side * 12.84f, 4.36f, .08f, 2.90f, inward);
+                panel(wing + "far", side * 12.84f, 9.08f, .08f, 2.15f, inward);
+                panel(wing + "divider", side * 9.43f, 2.80f, 6.50f, .08f, "Front");
+                panel(wing + "south-vent", side * 12.84f, -7.09f, .08f, 2.10f, inward);
+                panel(wing + "north-vent", side * 12.84f, 6.91f, .08f, 2.18f, inward);
+                panel(wing + "return", side * 12.84f, 10.69f, .08f, 1.06f, inward);
+                panel(wing + "back", side * 9.43f, 11.33f, 6.50f, .08f, "Back");
+                panel(wing + "inner-front", side * 2.20f, -9.45f, .08f, 3.50f, side < 0 ? "Left" : "Right");
+                panel(wing + "inner-room", side * 2.20f, -2.42f, .08f, 4.62f, side < 0 ? "Left" : "Right");
             }
         }
 
@@ -611,15 +634,9 @@ namespace Schedule2.Properties
             // Save loading needs the grids and docks, but player and vehicle interaction
             // must wait until the game has finished spawning the local player.
             if (_gameplayReady) _world.TickLift();
-            if (VisibilityClient.IsRemote() && (!_gridsReady || GuestPlacementSync.HasPending))
-            {
-                TryPrepare();
-                GuestPlacementSync.Flush();
-            }
             if (Time.unscaledTime < _nextRefresh) return;
             _nextRefresh = Time.unscaledTime + .25f;
             TryPrepare();
-            GuestPlacementSync.Flush();
             if (_gameplayReady)
             {
                 _world.Refresh(_gridsReady ? _property : null);

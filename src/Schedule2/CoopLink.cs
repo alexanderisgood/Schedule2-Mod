@@ -4,6 +4,7 @@ using Newtonsoft.Json;
 using S1API.Entities;
 using S1API.Logging;
 using Schedule2.Clinic;
+using Schedule2.Core.Coop;
 using Schedule2.Market;
 using Schedule2.Products;
 using Schedule2.Properties;
@@ -16,7 +17,7 @@ namespace Schedule2
     {
         internal const int MaxLength = Core.Market.BatchTransfer.MaxLength;
         private static readonly Log Logger = new("Schedule2.Coop");
-        private static readonly Queue<(int? Peer, string Text)> Inbox = new();
+        private static readonly Queue<CoopMessage> Inbox = new();
         private static readonly JsonSerializerSettings Options = new()
         {
             TypeNameHandling = TypeNameHandling.None, MetadataPropertyHandling = MetadataPropertyHandling.Ignore,
@@ -43,18 +44,22 @@ namespace Schedule2
             }
         }
 
-        internal static void Enqueue(int? peer, string text)
+        internal static void Enqueue(CoopMessage message)
         {
+            string text = message.Text;
             if (text.Length is > 1 and <= MaxLength && text[0] == 'R')
             {
-                BatchJoin.Enqueue(peer, text);
+                BatchJoin.Enqueue(message);
                 return;
             }
             if (!ClinicModule.Ready || text.Length is < 2 or > MaxLength ||
                 text[0] is not ('C' or 'D' or Arcade.ArcadeLink.Channel or DependenceSync.DirectoryChannel or 'G' or 'M' or 'L' or 'P' or 'B' or 'K' or 'W' or 'T' or Logistics.LabJobLink.Channel or Inventory.BackpackStorage.Channel or BunkerVehicleLift.LiftChannel or FreightLift.Channel) ||
                 Inbox.Count >= 96) return;
-            Inbox.Enqueue((peer, text));
+            Inbox.Enqueue(message);
         }
+
+        private static object? LiveConnection(int? peer) => BunkerJoin.Channel?.ConnectionFor(peer);
+        internal static bool IsCurrent(CoopMessage message) => message.IsCurrent(GameBridge.IsHost, LiveConnection);
 
         internal static int NetworkId(object native)
         {
@@ -80,10 +85,12 @@ namespace Schedule2
 
         internal static Player? PlayerFor(int peer)
         {
+            if (LiveConnection(peer) is not { } live) return null;
             foreach (var player in Player.All)
             {
                 if (player != null && Connection(player) is { } owner &&
-                    GameBridge.GetMember(owner, "ClientId") is int id && id == peer) return player;
+                    GameBridge.GetMember(owner, "ClientId") is int id && id == peer &&
+                    GuestSessions.SameConnection(owner, live)) return player;
             }
             return null;
         }
@@ -108,10 +115,12 @@ namespace Schedule2
             if (!ClinicModule.Ready) return;
             for (int i = 0; i < 8 && Inbox.Count > 0; i++)
             {
-                var (peer, text) = Inbox.Dequeue();
+                var message = Inbox.Dequeue();
+                var text = message.Text;
                 try
                 {
-                    if (GameBridge.IsHost != peer.HasValue) continue;
+                    if (!IsCurrent(message)) continue;
+                    var peer = message.Peer;
                     string body = text.Substring(1);
                     if (text[0] == 'C') ClinicCoop.Receive(peer, body);
                     else if (text[0] == FreightLift.Channel) BunkerProperty.Freight?.Receive(peer, body);

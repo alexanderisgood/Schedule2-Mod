@@ -1,11 +1,11 @@
 using System;
 using System.Collections;
-using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using MelonLoader;
 using S1API.Logging;
 using UnityEngine;
+using VisibilityChanges = Schedule2.Core.Logistics.JoinVehicleVisibility<UnityEngine.Component>;
 
 namespace Schedule2
 {
@@ -35,32 +35,12 @@ namespace Schedule2.Logistics
     internal static class ClientVehicleVisibility
     {
         private static readonly Log Logger = new("Schedule2.Join");
-        private static readonly Dictionary<int, Request> Pending = new();
-        private static readonly SortedSet<Request> Waiting = new(Comparer<Request>.Create((a, b) =>
-            a.Due == b.Due ? a.Id.CompareTo(b.Id) : a.Due.CompareTo(b.Due)));
         private static readonly object[] Show = { true }, Hide = { false };
         private static MethodInfo? _setVisible;
-        private static bool _loading, _processing;
+        private static VisibilityChanges? _changes;
+        private static VisibilityChanges.Request? _retrying;
+        private static bool _failed, _processing;
         private static int _session;
-
-        private sealed class Request
-        {
-            internal readonly Component Vehicle;
-            internal readonly int Id;
-            internal float Due;
-            internal int Attempts;
-            internal object? Target;
-            internal bool Visible;
-            internal bool Retrying;
-            internal bool Failed;
-
-            internal Request(Component vehicle, int id)
-            {
-                Vehicle = vehicle;
-                Id = id;
-                Due = Time.realtimeSinceStartup + .35f;
-            }
-        }
 
         internal static void Install(HarmonyLib.Harmony harmony)
         {
@@ -81,7 +61,7 @@ namespace Schedule2.Logistics
         internal static void BeginLoad()
         {
             Clear();
-            _loading = true;
+            _changes = new VisibilityChanges(vehicle => vehicle != null);
             if (VisibilityClient.IsRemote()) MelonCoroutines.Start(ReportSlowJoin(_session));
         }
 
@@ -92,7 +72,7 @@ namespace Schedule2.Logistics
             {
                 yield return new WaitForSecondsRealtime(delay);
                 elapsed += delay;
-                if (!_loading || session != _session || !VisibilityClient.IsRemote()) yield break;
+                if (_changes is not { Loading: true } || session != _session || !VisibilityClient.IsRemote()) yield break;
                 try
                 {
                     var manager = GameBridge.NativeSingleton("ScheduleOne.Persistence.LoadManager");
@@ -103,7 +83,7 @@ namespace Schedule2.Logistics
                         task.Contains("NPC", StringComparison.OrdinalIgnoreCase);
                     Logger.Msg($"Client still loading after {elapsed}s. Phase={status ?? "unknown"}, " +
                         $"NPC task={npc}, done={Field("ReplicationDoneForLocalPlayer") ?? "unknown"}, " +
-                        $"timeout={Field("LocalPlayerReplicationTimedOut") ?? "unknown"}, pending vehicle updates={Pending.Count}.");
+                        $"timeout={Field("LocalPlayerReplicationTimedOut") ?? "unknown"}, pending vehicle updates={_changes.Count}.");
                 }
                 catch (Exception error) { Logger.Warning($"Could not read client load phase: {error.GetBaseException().Message}"); }
             }
@@ -111,97 +91,84 @@ namespace Schedule2.Logistics
 
         internal static void FinishLoad()
         {
-            _loading = false;
-            if (VisibilityClient.IsRemote()) Logger.Msg("Client load complete.");
+            if (!VisibilityClient.IsRemote()) { Clear(); return; }
+            _changes?.FinishLoad(Time.frameCount);
+            StartRetries();
+            Logger.Msg("Client load complete.");
         }
 
         internal static void Clear()
         {
             _session++;
-            _loading = _processing = false;
-            Pending.Clear();
-            Waiting.Clear();
+            _changes = null;
+            _retrying = null;
+            _processing = false;
         }
-
-        private static bool MissingVehicleReference(Exception error) =>
-            error.GetType().FullName == "Il2CppInterop.Runtime.Il2CppException" &&
-            error.Message.Contains("System.NullReferenceException") &&
-            error.Message.Contains("LandVehicle.SetVisible");
 
         private static Exception? AfterVisibility(Component __instance, bool __0, Exception? __exception)
         {
+            if (_changes is not { } changes) return __exception;
             if (__exception == null)
             {
                 // A later native call supersedes a queued request, even if it reversed visibility.
-                if (Pending.Count != 0 && __instance != null && Pending.Remove(__instance.GetInstanceID(), out var done))
-                    Waiting.Remove(done);
+                if (changes.Count != 0 && __instance != null) changes.Cancel(__instance.GetInstanceID());
                 return null;
             }
-            if ((!_loading && Pending.Count == 0) || !MissingVehicleReference(__exception) || __instance == null)
+            if (!VisibilityChanges.MissingReference(__exception) || __instance == null || !VisibilityClient.IsRemote())
                 return __exception;
             int id = __instance.GetInstanceID();
-            Pending.TryGetValue(id, out var request);
-            if (request?.Retrying == true)
+            if (_retrying?.Id == id && changes.IsPending(_retrying))
             {
-                request.Failed = true;
+                _failed = true;
                 return null;
             }
-            if (request != null) request.Visible = __0;
-            if (!_loading || !VisibilityClient.IsRemote()) return __exception;
-            if (request == null)
-            {
-                Pending[id] = request = new Request(__instance, id) { Visible = __0 };
-                Waiting.Add(request);
-                if (!_processing)
-                {
-                    _processing = true;
-                    Logger.Warning("Deferring a vehicle visibility change during client sync.");
-                    MelonCoroutines.Start(Retry(_session));
-                }
-            }
+            if (!changes.Defer(id, __instance, __0, Time.realtimeSinceStartup, Time.frameCount)) return __exception;
+            if (!_processing && changes.HasWork) Logger.Warning("Deferring a vehicle visibility change during client sync.");
+            StartRetries();
             return null;
+        }
+
+        private static void StartRetries()
+        {
+            if (_processing || _changes is not { HasWork: true } changes) return;
+            _processing = true;
+            MelonCoroutines.Start(Retry(changes));
         }
 
         // Several vehicles can finish syncing in one frame. Honor the per-vehicle
         // backoff while allowing only one native retry per frame, including after load.
-        private static IEnumerator Retry(int session)
+        private static IEnumerator Retry(VisibilityChanges changes)
         {
-            while (session == _session && Waiting.Count != 0)
+            while (changes == _changes && changes.HasWork)
             {
                 yield return null;
-                if (session != _session) yield break;
-                if (Waiting.Min is not { } request || Time.realtimeSinceStartup < request.Due) continue;
-                Waiting.Remove(request);
+                if (changes != _changes) yield break;
+                if (changes.TakeDue(Time.realtimeSinceStartup) is not { } request) continue;
                 bool retry = ApplyAndCheckForRetry(request);
-                // A successful native call runs the finalizer and removes its own request.
-                if (session != _session || !Pending.TryGetValue(request.Id, out var current) || current != request) continue;
-                if (retry && ++request.Attempts < 3)
-                {
-                    request.Due = Time.realtimeSinceStartup + .35f * (1 << request.Attempts);
-                    Waiting.Add(request);
-                    continue;
-                }
-                Pending.Remove(request.Id);
-                if (retry) Logger.Warning("Vehicle visibility is still unavailable after three retries.");
+                if (changes != _changes) yield break;
+                if (!changes.IsPending(request)) continue;
+                if (!retry) changes.Cancel(request.Id);
+                else if (!changes.Reschedule(request, Time.realtimeSinceStartup))
+                    Logger.Warning("Vehicle visibility is still unavailable after client sync.");
             }
-            if (session == _session) _processing = false;
+            if (changes == _changes) _processing = false;
         }
 
         // Only the known transient SetVisible failure warrants another attempt.
-        private static bool ApplyAndCheckForRetry(Request request)
+        private static bool ApplyAndCheckForRetry(VisibilityChanges.Request request)
         {
             try
             {
-                if (request.Vehicle == null || !VisibilityClient.IsRemote()) return false;
-                request.Target ??= DispatchNative.Cast(request.Vehicle, _setVisible!.DeclaringType!);
-                if (request.Target == null) return false;
-                request.Retrying = true;
-                request.Failed = false;
-                _setVisible!.Invoke(request.Target, request.Visible ? Show : Hide);
-                if (!request.Failed) Logger.Msg("Applied the deferred vehicle visibility change.");
-                return request.Failed;
+                if (!VisibilityClient.IsRemote()) { Clear(); return false; }
+                var target = DispatchNative.Cast(request.Vehicle, _setVisible!.DeclaringType!);
+                if (target == null) return false;
+                _retrying = request;
+                _failed = false;
+                _setVisible.Invoke(target, request.Visible ? Show : Hide);
+                if (!_failed) Logger.Msg("Applied the deferred vehicle visibility change.");
+                return _failed;
             }
-            catch (TargetInvocationException error) when (error.InnerException != null && MissingVehicleReference(error.InnerException))
+            catch (TargetInvocationException error) when (error.InnerException != null && VisibilityChanges.MissingReference(error.InnerException))
             {
                 return true;
             }
@@ -210,7 +177,7 @@ namespace Schedule2.Logistics
                 Logger.Warning($"Vehicle visibility retry stopped: {error.GetBaseException().Message}");
                 return false;
             }
-            finally { request.Retrying = false; }
+            finally { _retrying = null; }
         }
     }
 }

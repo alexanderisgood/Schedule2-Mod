@@ -32,33 +32,43 @@ namespace Schedule2.Market
         [SaveableField("PatrolShift")]
         private Dictionary<string, int> _patrolShift = new();
 
-        private static MarketSaveData? _current;
+        private static readonly SaveBinding<MarketSaveData> Binding = new(data =>
+        {
+            data._group = new();
+            data._invited = false;
+            data._rivals = new();
+            data._customers = new();
+            data._compositions = new();
+            data._recipes = new();
+            data._mixerJobs = new();
+            data._patrolShift = new();
+        });
         // Joining players receive product definitions before a local save exists.
         private static readonly Dictionary<string, BatchComposition> Received = new();
 
-        internal static MarketState? Group => _current?._group;
-        internal static RivalMarketState? Rivals => _current?._rivals;
-        internal static Dictionary<string, CustomerDependence>? Customers => _current?._customers;
+        internal static MarketState? Group => Binding.Current?._group;
+        internal static RivalMarketState? Rivals => Binding.Current?._rivals;
+        internal static Dictionary<string, CustomerDependence>? Customers => Binding.Current?._customers;
         internal static Dictionary<string, BatchComposition>? Compositions =>
-            GameBridge.IsHost ? _current?._compositions : Received;
-        internal static Dictionary<string, MixingStations.Job>? MixerJobs => _current?._mixerJobs;
-        internal static Dictionary<string, MixStep>? Recipes => _current?._recipes;
-        internal static Dictionary<string, int>? PatrolShift => _current?._patrolShift;
-        internal static bool Invited => _current?._invited == true;
+            GameBridge.IsHost ? Binding.Current?._compositions : Received;
+        internal static Dictionary<string, MixingStations.Job>? MixerJobs => Binding.Current?._mixerJobs;
+        internal static Dictionary<string, MixStep>? Recipes => Binding.Current?._recipes;
+        internal static Dictionary<string, int>? PatrolShift => Binding.Current?._patrolShift;
+        internal static bool Invited => Binding.Current?._invited == true;
 
         public override SaveableLoadOrder LoadOrder => SaveableLoadOrder.BeforeBaseGame;
 
-        protected override void OnCreated() => _current = this;
-        protected override void OnLoaded() => _current = this;
+        protected override void OnCreated() => Binding.Created(this);
+        protected override void OnLoaded() => Binding.Loaded(this);
 
         internal static void MarkInvited()
         {
-            if (_current != null) _current._invited = true;
+            if (Binding.Current is { } current) current._invited = true;
         }
 
         internal static void Reset()
         {
-            _current = null;
+            Binding.Leave();
             Received.Clear();
             MixingJournalApp.Reset();
             CustomerPhoneApp.Reset();

@@ -3,34 +3,33 @@ using System.Collections.Generic;
 
 namespace Schedule2.Core.Lab
 {
-    /// <summary>
-    /// Host-authoritative identity record for a placed Schedule 2 lab station
-    /// (Blotter Station or Pill Press), pairing its persistent station GUID with
-    /// its FishNet NetworkObject.ObjectId so guests can restore the model and
-    /// prompt even when early bunker GridItem initialization left GUID or
-    /// ItemInstance unpopulated.
-    /// </summary>
+    // A placed station keeps its GUID across saves. Its FishNet ID is valid
+    // only for the current spawn and may later belong to unrelated furniture.
     public sealed class StationIdentityRecord
     {
+        private static readonly string EmptyGuid = Guid.Empty.ToString("D");
         public string Station { get; set; } = "";
         public int NetId { get; set; } = -1;
         public string Equipment { get; set; } = "";
 
         public bool IsValid()
         {
-            if (string.IsNullOrEmpty(Station) || !Guid.TryParseExact(Station, "D", out var guid) || guid == Guid.Empty)
+            if (Station?.Length != 36 || !Guid.TryParseExact(Station, "D", out var guid) || guid == Guid.Empty)
                 return false;
             if (Equipment != LabRecipe.BlotterStation && Equipment != LabRecipe.PillPress)
                 return false;
             return NetId >= -1;
         }
+
+        public bool Matches(string? guid, int netId)
+        {
+            if (NetId >= 0 && netId >= 0 && NetId != netId) return false;
+            if (!string.IsNullOrEmpty(guid) && guid != EmptyGuid)
+                return string.Equals(guid, Station, StringComparison.OrdinalIgnoreCase);
+            return netId >= 0 && netId == NetId;
+        }
     }
 
-    /// <summary>
-    /// Pure guest-side lookup table of host-confirmed lab station identities.
-    /// Never guesses from prefab name, position, or appearance — only exact
-    /// host-confirmed station GUIDs or FishNet NetworkObject IDs can match.
-    /// </summary>
     public sealed class StationDirectory
     {
         public const string DonorClockId = "grandfatherclock";
@@ -53,8 +52,10 @@ namespace Schedule2.Core.Lab
                 Equipment = entry.Equipment
             };
 
-            if (_byGuid.TryGetValue(normalized.Station, out var prior) && prior.NetId >= 0 && prior.NetId != normalized.NetId)
+            if (_byGuid.TryGetValue(normalized.Station, out var prior) && prior.NetId >= 0)
                 _byNetId.Remove(prior.NetId);
+            if (normalized.NetId >= 0 && _byNetId.TryGetValue(normalized.NetId, out var previousOwner))
+                _byGuid.Remove(previousOwner.Station);
 
             _byGuid[normalized.Station] = normalized;
             if (normalized.NetId >= 0)
@@ -64,26 +65,20 @@ namespace Schedule2.Core.Lab
 
         public bool TryMatch(string? guid, int netId, out StationIdentityRecord? matched)
         {
-            if (!string.IsNullOrEmpty(guid) && _byGuid.TryGetValue(guid!, out matched))
-                return true;
-            if (netId >= 0 && _byNetId.TryGetValue(netId, out matched))
-                return true;
+            if ((!string.IsNullOrEmpty(guid) && _byGuid.TryGetValue(guid!, out matched) ||
+                 netId >= 0 && _byNetId.TryGetValue(netId, out matched)) && matched.Matches(guid, netId)) return true;
             matched = null;
             return false;
         }
 
-        public void Clear()
-        {
-            _byGuid.Clear();
-            _byNetId.Clear();
-        }
+        // Prompts can outlive a pickup. A late GUID or a replacement roster
+        // must still identify the same station before a guest can use it.
+        public bool Confirms(string station, string equipment, string? guid, int netId, string? itemId) =>
+            TryMatch(guid, netId, out var entry) && entry != null && entry.Station == station &&
+            entry.Equipment == equipment && IsCompatibleTargetItem(itemId, equipment);
 
-        /// <summary>
-        /// Checks whether a guest object's ItemInstance ID is compatible with a
-        /// host-confirmed station (either already carrying the station ID, carrying
-        /// the grandfatherclock donor ID, or left null/empty when early bunker
-        /// InitializeGridItem_Client failed before the floor grid was built).
-        /// </summary>
+        // A failed grid initialization can leave ItemInstance empty or still
+        // pointing at the clock used as a donor by S1API.
         public static bool IsCompatibleTargetItem(string? itemId, string expectedEquipmentId)
         {
             if (string.IsNullOrEmpty(itemId)) return true;
@@ -96,8 +91,7 @@ namespace Schedule2.Core.Lab
             int maxPerChunk = DefaultChunkSize)
         {
             var chunks = new List<StationIdentityRecord[]>();
-            if (entries == null || entries.Count == 0) return chunks;
-            int size = Math.Max(1, maxPerChunk);
+            int size = Math.Min(DefaultChunkSize, Math.Max(1, maxPerChunk));
             var valid = new List<StationIdentityRecord>(entries.Count);
             for (int i = 0; i < entries.Count; i++)
             {
@@ -111,7 +105,40 @@ namespace Schedule2.Core.Lab
                 for (int j = 0; j < count; j++) slice[j] = valid[offset + j];
                 chunks.Add(slice);
             }
+            // An empty snapshot tells guests the last station was picked up.
+            if (chunks.Count == 0) chunks.Add(Array.Empty<StationIdentityRecord>());
             return chunks;
+        }
+    }
+
+    // Build a complete replacement off to the side. A late reply, a missing
+    // page, or two stations claiming the same spawn cannot change the live map.
+    public sealed class StationRoster
+    {
+        public const int MaxParts = 64;
+        public const int MaxStations = MaxParts * StationDirectory.DefaultChunkSize;
+        public Guid Ticket { get; } = Guid.NewGuid();
+        private readonly StationDirectory _staged = new();
+        private bool[]? _seen;
+        private int _received;
+        private bool _rejected;
+
+        public StationDirectory? Receive(Guid ticket, int part, int parts, StationIdentityRecord[]? entries)
+        {
+            if (_rejected || ticket != Ticket || parts is < 1 or > MaxParts || part < 0 || part >= parts ||
+                entries == null || entries.Length > StationDirectory.DefaultChunkSize ||
+                entries.Length == 0 && parts != 1) return null;
+            _seen ??= new bool[parts];
+            if (_seen.Length != parts || _seen[part]) return null;
+            _seen[part] = true;
+            foreach (var entry in entries)
+            {
+                int before = _staged.Count;
+                if (_staged.Record(entry) && _staged.Count == before + 1) continue;
+                _rejected = true;
+                return null;
+            }
+            return ++_received == parts ? _staged : null;
         }
     }
 }

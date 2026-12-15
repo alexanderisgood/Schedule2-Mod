@@ -3,6 +3,7 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using S1API.Logging;
+using Schedule2.Core.Coop;
 
 namespace Schedule2.Properties
 {
@@ -16,7 +17,7 @@ namespace Schedule2.Properties
         private readonly MethodInfo _read, _write;
         private readonly object _reliable, _writer, _reader;
         private object? _client, _server, _fromHost, _fromClient;
-        private MethodInfo? _toHost, _toClient;
+        private MethodInfo? _toHost, _toClient, _lookupPeer;
         private string? _sending, _received;
 
         private static Type Native(string name) =>
@@ -150,22 +151,29 @@ namespace Schedule2.Properties
             Remove(_server, _fromClient);
             Remove(_client, _fromHost);
             _server = _client = null;
+            _lookupPeer = null;
             _received = _sending = null;
         }
 
-        internal object Peer(int peer)
+        internal object Peer(int peer) => ConnectionFor(peer)
+            ?? throw new InvalidOperationException("Waiting for an authenticated joining player.");
+
+        internal object? ConnectionFor(int? peer)
         {
-            var clients = Member(_server!, "Clients");
-            var lookup = clients.GetType().GetMethods().FirstOrDefault(m => m.Name == "TryGetValue" &&
+            if (peer == null)
+                return _client != null && GameBridge.GetMember(_client, "Connection") is { } local &&
+                    Authenticated(local) ? local : null;
+            if (_server == null) return null;
+            var clients = Member(_server, "Clients");
+            var lookup = _lookupPeer ??= clients.GetType().GetMethods().FirstOrDefault(m => m.Name == "TryGetValue" &&
                 m.GetParameters() is var p && p.Length == 2 && p[0].ParameterType == typeof(int) &&
                 p[1].ParameterType.IsByRef);
-            var values = new object?[] { peer, null };
+            var values = new object?[] { peer.Value, null };
             var connection = lookup == null
-                ? clients.GetType().GetMethod("get_Item", new[] { typeof(int) })?.Invoke(clients, new object[] { peer })
+                ? clients.GetType().GetMethod("get_Item", new[] { typeof(int) })?.Invoke(clients, new object[] { peer.Value })
                 : lookup.Invoke(clients, values) is true ? values[1] : null;
-            if (connection == null || !Authenticated(connection) || (int)Member(connection, "ClientId") != peer)
-                throw new InvalidOperationException("Waiting for an authenticated joining player.");
-            return connection;
+            return connection != null && Authenticated(connection) && (int)Member(connection, "ClientId") == peer
+                ? connection : null;
         }
 
         internal void ToClient(int peer, string message) =>
@@ -174,8 +182,7 @@ namespace Schedule2.Properties
         internal bool TryToHost(string message)
         {
             // The Unity scene can outlive the FishNet connection during teardown.
-            if (_client == null || GameBridge.GetMember(_client, "Connection") is not { } connection ||
-                !Authenticated(connection)) return false;
+            if (ConnectionFor(null) == null) return false;
             Send(_client!, _toHost!, message, new[] { NewPacket(), _reliable });
             return true;
         }
@@ -217,7 +224,7 @@ namespace Schedule2.Properties
             _received = null;
             if (text == null || GameBridge.IsHost) return;
             if (text[0] == 'S' && text.Length <= 128) BunkerJoin.Receive(text);
-            else CoopLink.Enqueue(null, text);
+            else if (ConnectionFor(null) is { } local) CoopLink.Enqueue(new CoopMessage(null, local, text));
         }
 
         private void ReceiveReceipt<TConnection, TPacket>(TConnection sender, TPacket packet)
@@ -227,7 +234,7 @@ namespace Schedule2.Properties
             if (text == null || sender == null || !GameBridge.IsHost || !Authenticated(sender)) return;
             if (GameBridge.GetMember(sender, "ClientId") is not int peer) return;
             if (text[0] is 'A' or 'P' && text.Length <= 128) BunkerJoin.Reply(peer, sender, text);
-            else CoopLink.Enqueue(peer, text);
+            else CoopLink.Enqueue(new CoopMessage(peer, sender, text));
         }
     }
 }

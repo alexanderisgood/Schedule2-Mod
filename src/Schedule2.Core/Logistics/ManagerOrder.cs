@@ -42,23 +42,41 @@ namespace Schedule2.Core.Logistics
             job.Store = store;
             job.Cart = new Dictionary<string, int>(cart);
             job.Enabled = true;
-            job.Due = now + LeadMinutes;
-            job.Status = "";
+            job.Schedule(now);
             return job;
+        }
+
+        private void Schedule(int now)
+        {
+            Due = now + LeadMinutes;
+            Status = VanId.Length != 0 || HasCargo ? "" : $"Due in {LeadMinutes} min";
+        }
+
+        public int MinutesUntilDue(int now)
+        {
+            // Due is saved in the host's game-minute clock. An order is never
+            // scheduled more than one lead time ahead. After a clock rollback
+            // repair the saved deadline once, even if the bay is still busy.
+            long remaining = (long)Due - now;
+            if (remaining > LeadMinutes)
+            {
+                Due = now;
+                return 0;
+            }
+            return remaining > 0 ? (int)remaining : 0;
         }
 
         public bool CanOrder(string employee, bool paid, bool blocked, int now) =>
             Eligible(Site) && Enabled && paid && !blocked && employee == Employee &&
             Employee.StartsWith(IdPrefix, StringComparison.Ordinal) && VanId.Length == 0 &&
-            !HasCargo && Cart.Count != 0 && now >= Due;
+            !HasCargo && Cart.Count != 0 && MinutesUntilDue(now) == 0;
 
         public void Depart(int now)
         {
             if (HasCargo) throw new InvalidOperationException("There is still cargo in the van.");
             VanId = "";
             Cargo = Array.Empty<string>();
-            Due = now + LeadMinutes;
-            Status = "";
+            Schedule(now);
         }
 
         public readonly struct Listing
