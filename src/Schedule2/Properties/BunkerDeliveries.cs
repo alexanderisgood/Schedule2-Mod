@@ -97,11 +97,10 @@ namespace Schedule2.Properties
             return MotorPoolOrders.Resolve(index, _first, _count, i =>
             {
                 var stop = bays.FirstOrDefault(bay => bay.BayNumber == i - _first + 1);
-                return stop != null && !stop.Dock.IsInUse && !stop.IsBlocked("") &&
+                // Use the same floor-aware occupancy and driver reservations as Manager orders.
+                return stop != null && !stop.ReservedExcept(null) &&
                     !orders.Any(o => o.DestinationCode == BunkerProperty.Code && o.LoadingDockIndex == i &&
-                        o.Status != DeliveryStatus.Completed) &&
-                    DispatchSaveData.Drivers?.Any(d => d.Job != null &&
-                        (d.Job.PickupId == stop.Id || d.Job.DestinationId == stop.Id)) != true;
+                        o.Status != DeliveryStatus.Completed);
             });
         }
 
@@ -114,7 +113,7 @@ namespace Schedule2.Properties
             {
                 int bay = Resolve(index, preview: true);
                 var text = IsBay(index) ? BunkerSigns.BayName(index - _first + 1) :
-                    bay >= 0 ? $"Auto · Bay {bay - _first + 1:00}" : "No free motor pool bay";
+                    bay >= 0 ? "Auto · " + GarageLayout.BayLabel(bay - _first + 1) : "No free motor pool bay";
                 DispatchNative.SetMember(option, "text", text);
                 index++;
             }
@@ -195,7 +194,7 @@ namespace Schedule2.Properties
                     bool moved = index != order.LoadingDockIndex;
                     var original = moved && order.LoadingDockIndex >= 0 && order.LoadingDockIndex < _first
                         ? GameBridge.GetMember(native, "LoadingDock") : null;
-                    bool needsAlignment = moved || (car.transform.position - stop.Marker.position).sqrMagnitude > 4.5f * 4.5f;
+                    bool needsAlignment = moved || !stop.AtMarker(car);
                     if (needsAlignment) vehicle.AlignTo(stop.Marker, stop.Parking.Alignment, true);
                     // The network transform can settle on a later frame. Reserve the
                     // destination now so retries don't pick a new bay for the same van.
@@ -208,7 +207,7 @@ namespace Schedule2.Properties
                     }
                     if (needsAlignment)
                     {
-                        if ((car.transform.position - stop.Marker.position).sqrMagnitude > 4.5f * 4.5f)
+                        if (!stop.AtMarker(car))
                         { Retry(); continue; }
                         Logger.Msg($"Recovered a bunker delivery at {stop.BayName}.");
                     }

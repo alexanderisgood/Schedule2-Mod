@@ -75,7 +75,7 @@ namespace Schedule2.Properties
                     AddWorld($"b{floor}-room-{room + 1}", $"B{floor}  {rooms[level][room]}", point,
                         Quaternion.LookRotation(Vector3.right * side), new Vector2(1.90f, .44f));
                 }
-                if (floor != 1 || !connectedToGarage)
+                if (!connectedToGarage)
                     AddWorld($"b{floor}-level", $"LEVEL B{floor}", new Vector3(0f, y + 1.75f, 11.343f),
                         Quaternion.identity, new Vector2(1.6f, .62f));
             }
@@ -235,7 +235,8 @@ namespace Schedule2.Properties
         internal static string BayName(int number)
         {
             string label = BayCaption(number);
-            return label.Length == 0 ? $"Garage Bay {number:00}" : $"Bay {number:00} · {label}";
+            string bay = GarageLayout.BayLabel(number);
+            return label.Length == 0 ? bay : $"{bay} · {label}";
         }
 
         private static string Caption(Sign sign) => BunkerSignSaveData.Text?.TryGetValue(sign.Id, out var label) == true
@@ -441,7 +442,7 @@ namespace Schedule2.Properties
                 var strip = _status.transform.parent.gameObject;
                 if (strip.activeSelf != (bay != null)) strip.SetActive(bay != null);
                 if (bay == null) return;
-                _status.text = $"{Bay:00}   /   {bay.Caption().ToUpperInvariant()}";
+                _status.text = $"B{GarageLayout.FloorForBay(Bay)} · {Bay:00}  /  {bay.Caption().ToUpperInvariant()}";
                 _status.color = bay.State switch
                 {
                     BayState.Free => Receiving,

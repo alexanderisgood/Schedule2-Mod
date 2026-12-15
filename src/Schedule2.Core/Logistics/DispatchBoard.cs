@@ -62,9 +62,10 @@ namespace Schedule2.Core.Logistics
         public static int Number(string key)
         {
             const string prefix = "garage-bay-";
-            if (!key.StartsWith(prefix, StringComparison.Ordinal) || key.Length != prefix.Length + 2 ||
-                key[prefix.Length] != '0') return 0;
-            int n = key[key.Length - 1] - '0';
+            if (!key.StartsWith(prefix, StringComparison.Ordinal) || key.Length != prefix.Length + 2) return 0;
+            int tens = key[prefix.Length] - '0', units = key[prefix.Length + 1] - '0';
+            if ((uint)tens > 9 || (uint)units > 9) return 0;
+            int n = tens * 10 + units;
             return n is >= 1 and <= GarageLayout.BayCount ? n : 0;
         }
 

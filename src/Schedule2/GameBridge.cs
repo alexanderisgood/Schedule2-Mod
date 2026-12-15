@@ -40,6 +40,30 @@ namespace Schedule2
 
         internal static bool IsHost => ServerState.Value?.Invoke() == true;
 
+        // NPC.IsDealer declares a custom prefab role. Vanilla NPC wrappers default
+        // to false even when their live entity is a recruited dealer.
+        internal static IEnumerable<NPC> RecruitedDealers()
+        {
+            var people = NPC.All;
+            if (people == null || people.Count == 0) yield break;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var npc in people)
+            {
+                try
+                {
+                    if (npc == null || npc.Dealer is not { IsDealer: true } dealer ||
+                        !dealer.IsRecruited() || string.IsNullOrEmpty(npc.ID) || !seen.Add(npc.ID)) continue;
+                }
+                catch (Exception)
+                {
+                    // A character can despawn before its wrapper leaves NPC.All.
+                    // Skip only that entry until the next refresh.
+                    continue;
+                }
+                yield return npc;
+            }
+        }
+
         // Westville's trees have separate, non-trigger audio volumes. Their
         // leaf name is also used by solid scenery, so match the sound hierarchy.
         internal static Transform? MapTreeSound(Transform part)

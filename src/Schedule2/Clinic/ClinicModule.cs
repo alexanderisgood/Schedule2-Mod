@@ -33,9 +33,23 @@ namespace Schedule2.Clinic
         internal static ClinicMemory State => GameBridge.IsHost ? ClinicSaveData.State : ClinicCoop.Snapshot;
         internal static bool Synced => GameBridge.IsHost || ClinicCoop.HasSnapshot;
         internal static bool SeedsUnlocked => Synced && State.SeedsAvailable(Rank);
-        internal static string SeedLockHint =>
-            $"Mara stocks poppies once the Docks recipe unlocks. Complete Second Opinion and reach {OpioidCatalog.Heroin.RankName}, " +
-            $"{OpioidCatalog.Heroin.RequiredVanceTrust}% Vance trust and {OpioidCatalog.Heroin.RequiredDealerTrust}% dealer trust.";
+        internal static string SeedLockHint
+        {
+            get
+            {
+                var recipe = OpioidCatalog.Heroin;
+                int rank = Rank;
+                string next = !State.SecondOpinion
+                    ? "At Hustler II, the host can read the exam room ledger or finish three visits, then confront Vance."
+                    : rank < recipe.RequiredRankIndex
+                        ? "Check your rank on the phone."
+                        : State.VanceTrust < recipe.RequiredVanceTrust
+                            ? $"A successful standard appointment adds {ClinicMemory.SignedTrustGain} trust."
+                            : "Recruit dealers and improve your relationships with them.";
+                return $"{State.MissingSeedRequirement(rank)}. {next}\n" +
+                    $"{recipe.RankName} · Vance {State.VanceTrust}/{recipe.RequiredVanceTrust}% · Dealer {State.DealerTrust}/{recipe.RequiredDealerTrust}%";
+            }
+        }
 
         public int Order => 10;
 
@@ -227,23 +241,28 @@ namespace Schedule2.Clinic
                     else if (now >= refreshAt)
                     {
                         refreshAt = now + 1f;
-                        var doctor = ClinicContacts.Spawned<DrVanceNPC>();
-                        var mara = ClinicContacts.Spawned<SeedDealer>();
-                        ClinicLocation.Refresh(doctor, mara);
                         var phone = ClinicPhoneApp.Visible;
                         bool host = GameBridge.IsHost;
+                        int rank = Rank;
                         if (host)
                         {
-                            int rank = Rank;
                             bool checkDealers = now >= checkDealersAt || rank != lastRank || phone != null ||
                                 ScamMinigameUI.IsOpen || ClinicCoop.Reserved || ClinicLocation.PlayerIsNearby;
                             RefreshProgression(rank, checkDealers);
                             refreshCuts = true;
                             if (checkDealers) checkDealersAt = now + 4f;
+                        }
+                        // Character and map setup can lag behind a co-op join. Update
+                        // the records and the phone even when the NPCs aren't ready.
+                        phone?.RefreshStatus();
+                        var doctor = ClinicContacts.Spawned<DrVanceNPC>();
+                        var mara = ClinicContacts.Spawned<SeedDealer>();
+                        ClinicLocation.Refresh(doctor, mara);
+                        if (host)
+                        {
                             VanceSupply.Refresh(doctor);
                             ClinicContacts.Refresh(doctor, mara, rank);
                         }
-                        phone?.RefreshStatus();
                         refreshed = !refreshCuts;
                     }
                     ScamMinigameUI.Tick(Time.unscaledDeltaTime);

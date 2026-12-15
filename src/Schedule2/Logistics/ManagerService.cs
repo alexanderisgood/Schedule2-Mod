@@ -76,6 +76,8 @@ namespace Schedule2.Logistics
 
         private static void Spawned(object? __result)
         {
+            // CreateEmployee_Server also handles standard employees and drivers.
+            EmployeeWalking.Register(__result);
             if (__result == null || !IsManager(__result)) return;
             _active = true;
             SetWage(__result);

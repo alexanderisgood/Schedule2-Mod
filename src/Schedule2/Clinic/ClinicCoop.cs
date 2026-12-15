@@ -52,7 +52,7 @@ namespace Schedule2.Clinic
             public int Rank;
             public int Trust, Dealer, Scams, Heat, BanUntil, ScriptDay, Filled;
             public int CodeineDay, CodeineIssued;
-            public bool SecondOpinion;
+            public bool SecondOpinion, DocksUnlocked, EliteUnlocked;
             public Dictionary<OpioidTier, int> Cooldowns = new();
             public Dictionary<OpioidTier, int>? Pickups;
             public Guid Ticket;
@@ -91,6 +91,8 @@ namespace Schedule2.Clinic
             result.CodeineDay = state.CodeineDay;
             state.GuestCodeineIssued.TryGetValue(patient, out result.CodeineIssued);
             result.SecondOpinion = state.SecondOpinion;
+            result.DocksUnlocked = state.UnlockedTiers?.Contains(OpioidTier.Heroin) == true;
+            result.EliteUnlocked = state.UnlockedTiers?.Contains(OpioidTier.Fentanyl) == true;
             result.Cooldowns = state.NextScript;
             state.GuestScripts.TryGetValue(patient, out result.Pickups);
             return CoopLink.Send(peer, Channel, result);
@@ -256,6 +258,8 @@ namespace Schedule2.Clinic
                 CodeineDay = result.CodeineDay, CodeineIssued = result.CodeineIssued,
                 ScriptsToClaim = result.Pickups ?? new()
             };
+            if (result.DocksUnlocked) Snapshot.UnlockedTiers.Add(OpioidTier.Heroin);
+            if (result.EliteUnlocked) Snapshot.UnlockedTiers.Add(OpioidTier.Fentanyl);
             HasSnapshot = true;
             if (result.Outstanding != Guid.Empty && result.Outstanding != _pending?.Id)
                 ConfirmPickup(result.Outstanding);

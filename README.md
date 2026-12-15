@@ -2,9 +2,13 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.156 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.156/Schedule2-v0.1.156-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.156)
+**[Download Schedule 2 v0.1.157 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.157/Schedule2-v0.1.157-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.157)
 
-For co-op, update the host and every joining player to v0.1.156 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Hosts and guests can select a Chemist on the clipboard and choose **Lab jobs** to manage a Pill Press or Blotter Station. The same jobs are available under **Crew**. Back up your save before updating. In **Phone → Dispatch → Managers**, hosts and guests can now hire a Manager, assign a locker and manage the same orders at the bunker and Docks Warehouse. Purchases use the shared bank balance. Regular Handlers walk 10% faster.
+For co-op, update the host and every joining player to v0.1.157 and restart both games. Back up your save before updating.
+
+**Three bunker garages and faster employees**
+
+Use the vehicle lift to reach Street, B1, B2 and B3. Select a floor in **Dispatch → Managers → Bunker** to send a van to one of 24 bays. All employees now walk at 1.3× their base speed. **VanceCare → Poppy seeds** shows the next requirement for Mara’s stock and now counts recruited dealers on existing saves.
 
 **Unloading a Manager delivery**
 
@@ -56,7 +60,8 @@ For performance reports, look for `Frame pacing` in `MelonLoader/Latest.log` on 
   - Find Vance Walk-In on the phone map in Westville, or open `VanceCare` and select **Show on map**. The storefront contains a reception and waiting area, exam room, and locked back storage room.
   - Both players can check in at reception or use **VanceCare → Check in** on site. One person can see Vance at a time. Vance trust is shared. Each player has a separate daily Codeine allowance of 4, 8, 12 or 16 bottles at 0%, 25%, 50% or 75% trust. The other clinic products keep their shared limits and cooldowns. Each patient pays their own fee and collects their own prescription. The host manages wholesale orders and clinic planters.
   - New Codeine prescriptions come packed. If you unpack Codeine, repack the loose bottles in baggies or jars at either Packaging Station. List **Codeine Syrup** under **Products → Opioids** for orders.
-  - Mara Finch sells poppy seeds at her stand outside the clinic once the first Docks or Elite recipe unlocks. There is no additional rank requirement.
+  - Check **VanceCare → Poppy seeds** for your next unlock requirement. Mara Finch’s first stock requires **Second Opinion**, **Enforcer I**, **55% Vance trust** and **50% dealer trust**. When it unlocks, tap the same row to find her stand outside Vance Walk-In in Westville or to shop while standing there.
+  - For **Second Opinion**, reach Hustler II and read the exam room ledger or complete three appointments. The host can then ask Dr. Vance about the ledger. The quest adds 10 Vance trust. Standard successful appointments add 10 each. Recruited dealers and their relationships determine dealer trust. Existing saves recalculate it automatically.
   - **Act I (`Hoodlum I`–`Hustler I`):** Scam Dr. Vance during clinic hours (`08:00–18:00`) for Codeine, Percs, and Morphine scripts.
   - **Act II (`"Second Opinion"` Quest at `Hustler II`+):** Flip Dr. Vance into a black-market `NPCSupplier` with dead-drops, precursor sales, and an unlocked Back Storage Door.
 - **Four-Phase Doctor Scam Minigame:**
@@ -64,7 +69,7 @@ For performance reports, look for `Frame pacing` in `MelonLoader/Latest.log` on 
   2. *Diagnostic Interrogation* (timed questions, consistency traps, red herrings, EKG/heartbeat tension)
   3. *Physical Exam Timing Bluff* (moving timing bar with Tier 2–3 fake-out feints)
   4. *Script Pad Risk Check* (walk out clean for `1x` yield or bump the script for `2x` yield at the risk of a 48h ban + police tip-off)
-- **Sublevel Bunker** has three underground floors, an eight-bay motor pool and space for 40 employees. Find it on the phone map and ask Ray about it at Ray's Realty. Its price is 40% above the Docks Warehouse price.
+- **Sublevel Bunker** has three underground floors, a 24-bay motor pool and space for 40 employees. Find it on the phone map and ask Ray about it at Ray's Realty. Its price is 40% above the Docks Warehouse price.
 - **Delivery Drivers** can take a vehicle you own to a property loading bay or a recruited dealer. Hire a driver through Manny and manage the run on the employee clipboard.
 - **Oscar’s arcade equipment** adds the Uzi and RPG with original models, shop icons, animated charge strips, sound effects and vehicle fires.
 - **Lab equipment and products** include the Blotter Station and Pill Press. Oscar carries the equipment and supplies. Both players can load or collect a batch. The host keeps the timer and the player interacting with the machine uses their own inventory.
@@ -166,7 +171,7 @@ For a solo test save, enable **Playtest tools** and choose **Clinic set ×5** or
 
 ## Using the bunker
 
-Enter through Pump 03 on foot. If the service lift is away, call it at the landing. Step clear of the doors and use the panel inside to travel to B1. For vehicles, use the **Bunker Motor Pool** map marker. The vehicle lift leads to the circular garage and the passage to B1.
+Enter through Pump 03 on foot. If the service lift is away, call it at the landing. Step clear of the doors and use the panel inside to travel to B1. For vehicles, use the **Bunker Motor Pool** map marker. Call the empty vehicle lift at the landing, then board and select **Street**, **B1**, **B2** or **B3** on the platform. Each garage has a passage directly into the matching bunker floor.
 
 | Floor | Rooms | Sign stripe |
 | --- | --- | --- |
@@ -186,9 +191,19 @@ On all three floors you can build beneath the recessed vents, along the rear wal
 
 ### Ordering to the bunker
 
-In **Phone → Delivery**, choose the bunker and select a numbered motor pool bay. An **Auto** entry chooses an available bay when you submit the order. Use **Phone → Dispatch → Motor pool** to find the matching sign on B1. The host also checks older bunker orders and can bring an unreachable delivery van into a free bay with its original cargo.
+In **Phone → Delivery**, choose the bunker and select a numbered motor pool bay. An **Auto** entry chooses an available bay when you submit the order. In **Phone → Dispatch → Motor pool**, choose the floor to find the matching sign. The host also checks older bunker orders and can bring an unreachable delivery van into a free bay with its original cargo.
 
-The eight bays are spaced 45° apart. When a Dispatch driver brings a vehicle down, the lift turns at B1 so the driver can back into the assigned bay. On the way out, the empty lift lines up for the van, then turns back to face the street before rising. Keep the striped turntable and its approaches clear.
+| Garage | Bays | Nearest rooms |
+| --- | --- | --- |
+| B1 | 01–08 | Receiving and lockers |
+| B2 | 09–16 | Labs and packing |
+| B3 | 17–24 | Bulk stores and supplies |
+
+Existing orders and bay names stay on B1. For shorter Handler trips, choose the floor where you store the goods. Dispatch drivers can go directly between garage floors. The lift turns to face the assigned bay and straightens before changing floors. Keep the shutters and striped turntable clear.
+
+### Employee walking speed
+
+Cleaners, Botanists, Handlers, Chemists, Managers and Delivery Drivers on foot walk at **1.3×** their original speed at every property. This replaces the previous Handler bonus. Running speed, driving speed and task durations stay the same.
 
 ### Hiring a Manager
 
@@ -200,15 +215,15 @@ If you already hired a Manager, select their property in **Dispatch → Managers
 
 Tap **Assign locker** in Dispatch or on the Manager’s clipboard. The list shows free lockers at that property, nearest first. Stand beside the locker you want to put it at the top of the list. Leave **$1,500 per day** in the locker. Bunker Managers wait on their locker’s floor.
 
-Select a bay, pick a shop and add items. The counter shows how many van slots the whole order uses. A partial stack can still take more of the same item when every slot is occupied. For an oversized saved order, reduce the quantities before resuming.
+For the bunker, tap **B1**, **B2** or **B3** to see that floor’s eight bays. Select a bay, pick a shop and add items. The counter shows how many van slots the whole order uses. A partial stack can still take more of the same item when every slot is occupied. For an oversized saved order, reduce the quantities before resuming.
 
 Tap **Start recurring order**. The first van is due in 30 game minutes. The Manager waits for pay, a clear bay, stock and enough bank funds. Each van is charged on arrival at the shop’s current prices. Open the bay in **Dispatch → Managers** to see the last amount paid from the bank. While **Checking bank** is displayed, the Manager holds that shipment and waits for confirmation without charging it again.
 
 If an older save shows more than 30 minutes left, keep the order in place. On the next unpaused host check, the Manager treats that order as due and checks the usual delivery requirements. Open **Dispatch → Managers** and tap the bay to see what it’s waiting for. A van can take a moment to initialize before the Manager loads it and charges the bank.
 
-Walk up to the rear doors and choose **Open delivery van**. A Handler can also unload it using a route from the loading bay to a shelf. Handlers walk 10% faster on all their routes. Running speed and the pace of other employees stay the same.
+Walk up to the rear doors and choose **Open delivery van**. A Handler can also unload it using a route from the loading bay to a shelf.
 
-Empty the van and close its inventory to start the next 30-minute cycle. Each bay has its own order, so all eight bunker bays can use the same shop. These orders leave the Delivery app and its normal limits unchanged. Tap a bay again to edit or pause its order. Cargo you already paid for stays in the van.
+Empty the van and close its inventory to start the next 30-minute cycle. Each bay has its own order, so all 24 bunker bays can use the same shop. These orders leave the Delivery app and its normal limits unchanged. Tap a bay again to edit or pause its order. Cargo you already paid for stays in the van.
 
 ### Carrying more stock
 
@@ -221,7 +236,7 @@ Buy the **Courier Backpack** for **$1,500** at Dan’s Hardware and equip it as 
 Both players can open **Phone → Dispatch** and manage Chemist lab jobs. The host sets driver routes on the clipboard.
 
 - **Drivers** shows the current step, truckload and destination. Select a driver to check the exact cargo, what is aboard, how much has been delivered and why the driver is waiting.
-- **Motor pool** shows the lift and all eight bunker bays. A strip above each bay sign shows its number and state. Renaming a bay also updates its name on the clipboard and phone.
+- **Motor pool** shows the lift and eight bays per floor. Tap **B1**, **B2** or **B3** to change floors. A strip above each bay sign shows its number and state. Renaming a bay also updates its name on the clipboard and phone.
 - **Crew** shows staff across your properties and how many of the 40 bunker jobs are filled. Tap **Needs help** to filter for unpaid staff and work issues. When a botanist sprays a mushroom bed, check its moisture here. An observed increase stays visible for 30 seconds after the spray.
 
 ### Selecting multiple pots
@@ -246,7 +261,7 @@ Jobs repeat while stocked. Use **Needs help** to find missing supplies, blocked 
 
 1. Assign the driver a locker and leave cash for wages. As host, select the driver on the clipboard and choose **Select vehicle**.
 2. Choose **Set delivery**, then the pickup bay, cargo and drop-off. For eligible products, choose **Dealers** to see recruited dealers. Confirm the quantity and select **Dispatch driver**.
-3. At pickup, load the matching product and packaging, then close the trunk. The driver waits until the complete load is present. In the motor pool, the driver calls the vehicle lift if the platform is upstairs.
+3. At pickup, load the matching product and packaging, then close the trunk. The driver waits until the complete load is present. In the motor pool, the driver calls the vehicle lift if it is on another floor.
 4. At a property, unload the van at the bay yourself or assign a Handler. Rack work is a separate job. At a dealer, the driver transfers the ordered stock directly and waits if the dealer runs out of space.
 
 The clipboard shows the current step and remaining quantity. **Cancel delivery** ends the assignment and leaves the remaining cargo in the van.
@@ -275,7 +290,7 @@ The shop catalogue loads on each player’s machine. Other players can now see t
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.156/Schedule2-v0.1.156-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.157/Schedule2-v0.1.157-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

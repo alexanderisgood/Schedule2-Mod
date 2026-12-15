@@ -14,7 +14,7 @@ namespace Schedule2.Properties
         internal const float LiftWidth = GarageLayout.LiftWidth;
         internal const float LiftLength = GarageLayout.LiftLength;
         internal const int BayCount = GarageLayout.BayCount;
-        private readonly float[] _bayHeadings;
+        private readonly float[][] _bayHeadings = new float[GarageLayout.Floors][];
 
         internal readonly Vector3 Floor;
         internal readonly Vector3 Surface;
@@ -39,20 +39,27 @@ namespace Schedule2.Properties
             Approach = approach;
             RoadConnection = road;
             ApronLength = apronLength;
-            _bayHeadings = GarageLayout.BayHeadings(facing.eulerAngles.y,
-                Quaternion.LookRotation(-CorridorDirection(bunker)).eulerAngles.y);
+            for (int stop = 1; stop <= GarageLayout.Floors; stop++)
+                _bayHeadings[stop - 1] = GarageLayout.BayHeadings(facing.eulerAngles.y,
+                    Quaternion.LookRotation(-CorridorDirection(bunker, stop)).eulerAngles.y);
         }
 
         internal Vector3 ToSurface(Vector3 local) => Surface + Facing * local;
-        internal Vector3 LiftPoint(int stop, float depth) =>
-            (stop == 0 ? Surface : Floor) + Facing * Vector3.forward * depth;
-        internal bool IsGarageFloor(Vector3 point) =>
-            Mathf.Abs(point.y - Floor.y) < 1.45f && Vector3.ProjectOnPlane(point - Floor, Vector3.up).sqrMagnitude < Radius * Radius;
+        internal Vector3 Landing(int stop) => stop == 0 ? Surface :
+            Floor + Vector3.down * GarageLayout.BelowFirst(stop);
+        internal Vector3 LiftPoint(int stop, float depth) => Landing(stop) + Facing * Vector3.forward * depth;
+        internal int FloorAt(Vector3 point)
+        {
+            int stop = GarageLayout.NearestFloor(Floor.y - point.y);
+            return Mathf.Abs(point.y - Landing(stop).y) < 1.45f &&
+                Vector3.ProjectOnPlane(point - Floor, Vector3.up).sqrMagnitude < Radius * Radius ? stop : 0;
+        }
+        internal bool IsGarageFloor(Vector3 point) => FloorAt(point) != 0;
         internal bool IsLiftShaft(Vector3 point)
         {
             var local = Quaternion.Inverse(Facing) * (point - Surface);
             return Mathf.Abs(local.x) < LiftWidth / 2f && Mathf.Abs(local.z) < LiftLength / 2f &&
-                point.y >= Floor.y - .25f && point.y <= Surface.y + 1.65f;
+                point.y >= Landing(GarageLayout.Floors).y - .25f && point.y <= Surface.y + 1.65f;
         }
         internal float Ground(Vector3 point) => _terrain.SampleHeight(point) + _terrain.transform.position.y;
         internal bool OverlapsEntranceFoliage(Vector3 point)
@@ -66,12 +73,18 @@ namespace Schedule2.Properties
             Vector3 local = Quaternion.Inverse(Facing) * (point - Surface);
             return Mathf.Abs(local.x) <= 4.1f && local.z >= -5.7f && local.z <= ApronLength + .55f;
         }
-        internal Vector3 CorridorStart(BunkerSite bunker) => bunker.At(new Vector3(0f, 2f * BunkerSite.FloorRise, BunkerWall - .42f));
-        internal Vector3 CorridorDirection(BunkerSite bunker) => (Floor - CorridorStart(bunker)).normalized;
-        internal Vector3 CorridorEnd(BunkerSite bunker) => Floor - CorridorDirection(bunker) * (Radius - .65f);
+        internal Vector3 CorridorStart(BunkerSite bunker, int stop = 1) => bunker.At(new Vector3(0f,
+            (GarageLayout.Floors - stop) * BunkerSite.FloorRise,
+            BunkerWall + (stop == 3 ? GarageLayout.BottomTurn : -.42f)));
+        internal Vector3 CorridorDirection(BunkerSite bunker, int stop) =>
+            Vector3.ProjectOnPlane(Landing(stop) - CorridorStart(bunker, stop), Vector3.up).normalized;
+        internal Vector3 CorridorEnd(BunkerSite bunker, int stop) =>
+            Landing(stop) - CorridorDirection(bunker, stop) * (Radius - .65f);
 
-        internal Quaternion BayFacing(int index) => Quaternion.Euler(0f, _bayHeadings[index], 0f);
-        internal Vector3 BayPosition(int index) => Floor + BayFacing(index) * (Vector3.forward * GarageLayout.BayRadius);
+        internal Quaternion BayFacing(int index) => Quaternion.Euler(0f,
+            _bayHeadings[index / GarageLayout.BaysPerFloor][index % GarageLayout.BaysPerFloor], 0f);
+        internal Vector3 BayPosition(int index) => Landing(GarageLayout.FloorForBay(index + 1)) +
+            BayFacing(index) * (Vector3.forward * GarageLayout.BayRadius);
 
         internal Bounds NavigationBounds(BunkerSite bunker)
         {
@@ -86,16 +99,24 @@ namespace Schedule2.Properties
 
         internal bool ContainsUnderground(Vector3 point, BunkerSite bunker)
         {
-            if (point.y < Floor.y - .35f || point.y >= Surface.y - .23f) return false;
+            if (point.y < Landing(GarageLayout.Floors).y - .35f || point.y >= Surface.y - .23f) return false;
             Vector3 local = point - Floor;
             if (local.y < WallHeight)
             {
-                Vector3 connection = point - CorridorStart(bunker);
-                var direction = CorridorDirection(bunker);
+                int stop = Mathf.Clamp(1 + Mathf.CeilToInt((-local.y - .35f) / BunkerSite.FloorRise), 1, GarageLayout.Floors);
+                Vector3 start = CorridorStart(bunker, stop);
+                Vector3 connection = point - start;
+                var direction = CorridorDirection(bunker, stop);
+                if (stop == GarageLayout.Floors)
+                {
+                    var p = bunker.InteriorOffset(point);
+                    if (Mathf.Abs(p.x) < 1.9f && p.z >= BunkerWall - .2f &&
+                        p.z <= BunkerWall + GarageLayout.BottomTurn) return true;
+                }
                 float along = Vector3.Dot(connection, direction);
                 if (new Vector2(local.x, local.z).sqrMagnitude < (Radius + .18f) * (Radius + .18f) ||
                     (Vector3.Dot(connection, bunker.Facing * Vector3.forward) >= 0f &&
-                    along < Vector3.Distance(CorridorStart(bunker), CorridorEnd(bunker)) &&
+                    along < Vector3.Distance(start, CorridorEnd(bunker, stop)) &&
                     Mathf.Abs(Vector3.Dot(connection, Vector3.Cross(Vector3.up, direction))) < 1.9f)) return true;
             }
             local = Quaternion.Inverse(Facing) * (point - Surface);

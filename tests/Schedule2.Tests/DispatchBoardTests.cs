@@ -34,10 +34,16 @@ public sealed class DispatchBoardTests
     [InlineData("garage-bay-01", 1)]
     [InlineData("garage-bay-08", 8)]
     [InlineData("garage-bay-00", 0)]
-    [InlineData("garage-bay-09", 0)]
+    [InlineData("garage-bay-09", 9)]
+    [InlineData("garage-bay-10", 10)]
+    [InlineData("garage-bay-24", 24)]
+    [InlineData("garage-bay-25", 0)]
+    [InlineData("garage-bay-1/", 0)]
+    [InlineData("garage-bay-0:", 0)]
+    [InlineData("garage-bay-001", 0)]
     [InlineData("garage-bay-04extra", 0)]
     [InlineData("b1-garage", 0)]
-    public void OnlyTheEightMotorPoolDocksHaveNumbers(string id, int number) =>
+    public void OnlyTheNumberedMotorPoolDocksAreAccepted(string id, int number) =>
         Assert.Equal(number, DispatchBoard.Number(id));
 
     [Fact]
@@ -110,7 +116,7 @@ public sealed class DispatchBoardTests
             {
                 Name = "Worker " + n, Site = "Bunker", Role = "Delivery Driver", Note = new string('x',120)
             }).ToArray(),
-            Bays = Enumerable.Range(1, 8).Select(n => new DispatchBoard.Bay { Name = "Café " + n, Number = n }).ToArray(),
+            Bays = Enumerable.Range(1, GarageLayout.BayCount).Select(n => new DispatchBoard.Bay { Name = "Café " + n, Number = n }).ToArray(),
             Drivers = Enumerable.Range(1, 35).Select(n => new DispatchBoard.Run
             {
                 Driver = "Driver " + n, Key = "ID" + n, Status = new string('x', 200), Quantity = 99, Aboard = 9
@@ -126,6 +132,7 @@ public sealed class DispatchBoardTests
         Assert.True(result.Valid());
         Assert.Equal("Worker 35", result.Crew[34].Name);
         Assert.Equal("Café 8", result.Bays[7].Name);
+        Assert.Equal("Café 24", result.Bays[23].Name);
         Assert.Equal("Driver 35", result.Drivers[34].Driver);
     }
 

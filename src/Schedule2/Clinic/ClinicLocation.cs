@@ -44,6 +44,7 @@ namespace Schedule2.Clinic
 
         internal static string Address => _site?.Address ?? "Westville";
         internal static Vector3? SeedStandPosition => _seedStandSpot ?? _seedDealerSpot;
+        internal static MapPOI? SeedMarker => _seedDealerMarker;
 
         internal static void TickPlacement()
         {
@@ -105,6 +106,14 @@ namespace Schedule2.Clinic
 
             if (doctor != null) PositionDoctor(doctor);
             if (dealer != null) PositionSeedDealer(dealer);
+            if (IsPlaced && SeedStandPosition is { } pin &&
+                (_seedDealerMarker == null || _seedDealerMarker.IsRemoved))
+            {
+                _seedDealerMarker = new MapPOIBuilder("schedule2:seed_dealer")
+                    .WithLabel("Mara Finch · Seed Stand").WithTextVisibility(MapPOITextVisibility.Always)
+                    .WithPosition(pin).Build();
+                Logger.Msg($"Registered Mara's seed stand on the phone map at {pin}.");
+            }
             if (ClinicModule.State.SecondOpinion)
                 OpenBackRoom();
             _poppies?.Refresh();
@@ -195,6 +204,12 @@ namespace Schedule2.Clinic
                 if (stand.HasValue)
                     Prompt(_building.AddSeedStand(stand.Value), "Browse Mara's seeds", () => ScamMinigameUI.OpenSeedDealer());
             }
+            else
+            {
+                // A busy frontage can leave no legal space for a separate stall.
+                // Keep the seed counter reachable from VanceCare at the entrance.
+                _seedStandSpot = site.Entrance;
+            }
         }
 
         private static void PositionSeedDealer(SeedDealer dealer)
@@ -211,16 +226,6 @@ namespace Schedule2.Clinic
                     dealer.Movement.FaceDirection(site.Facing * Vector3.back);
                 }
                 if (!dealer.IsVisible) GameBridge.ShowClinicContact(dealer, networked: host);
-            }
-
-            if (_seedDealerMarker == null || _seedDealerMarker.IsRemoved)
-            {
-                var marker = new MapPOIBuilder("schedule2:seed_dealer")
-                    .WithLabel("Mara Finch · Seed Stand")
-                    .WithTextVisibility(MapPOITextVisibility.Always);
-                _seedDealerMarker = (SeedStandPosition is { } pin
-                    ? marker.WithPosition(pin) : marker.WithTarget(dealer.Transform)).Build();
-                Logger.Msg($"Registered Mara's seed stand on the phone map at {SeedStandPosition ?? dealer.Position}.");
             }
         }
 

@@ -124,7 +124,7 @@ namespace Schedule2.Properties
                     // Build the passage before cutting the opening, so there is always a
                     // floor behind the threshold. Its exit faces away from the freight car.
                     MarketTunnel? tunnel = null;
-                    try { tunnel = new MarketTunnel(site, _root.transform, -wing, finishes, concrete); }
+                    try { tunnel = new MarketTunnel(site, _root.transform, -wing, finishes, concrete, garage != null); }
                     catch (System.Exception error)
                     {
                         Logger.Warning($"Market tunnel unavailable. {error.GetBaseException().Message}");
@@ -137,11 +137,11 @@ namespace Schedule2.Properties
                     else
                     {
                         tunnel?.Dispose();
-                        if (garage != null && !OpenRearWalls(shell, true, 0, null, interiorConcrete))
+                        if (garage != null)
                         {
                             garage.Dispose();
                             garage = null;
-                            Logger.Warning("The B1 wall could not be opened for the motor pool.");
+                            Logger.Warning("The rear walls could not be opened for the motor pool.");
                         }
                     }
                     _garage = garage;
@@ -326,6 +326,22 @@ namespace Schedule2.Properties
         internal void RestoreLanding(BunkerSite site, BunkerSite? previous)
         {
             if (Player.Local is not { } player) return;
+            if (_garage is { } garage && !player.IsInVehicle && garage.Site.IsLiftShaft(player.Position) &&
+                player.Position.y < garage.Site.Surface.y - .25f)
+            {
+                int stop = GarageLayout.NearestFloor(garage.Site.Floor.y - player.Position.y);
+                RecoverPlayer(garage.Site.LiftPoint(stop, 7f) + Vector3.up * .06f, garage.Site.Facing);
+                return;
+            }
+            if (_market != null && _garage != null && !ContainsUnderground(player.Position))
+            {
+                var local = site.InteriorOffset(player.Position);
+                if (MarketPassage.Contains(local.x - _market.X, local.y, local.z - BunkerGarageSite.BunkerWall))
+                {
+                    RecoverPlayer(site.At(new Vector3(_market.X, .06f, 10.28f)), site.Facing);
+                    return;
+                }
+            }
             // The car starts at B1. A player saved inside the shaft returns to
             // the nearest landing, even when another player saved during travel.
             if (Freight?.Contains(player.Position) == true)
@@ -345,7 +361,6 @@ namespace Schedule2.Properties
             const float edge = BunkerGarageSite.BunkerWall;
             const float doorwayHalfWidth = 1.54f;
             const float doorwayHeight = 2.78f;
-            int lowest = wing == 0 && !marketX.HasValue ? 2 : 0;
             var read = AccessTools.Method(typeof(Mesh), "GetTriangles", new[] { typeof(int), typeof(bool) });
             var write = typeof(Mesh).GetMethods().FirstOrDefault(method => method.Name == "SetTriangles" &&
                 method.GetParameters() is var args && args.Length == 4 && args[1].ParameterType == typeof(int) &&
@@ -381,7 +396,7 @@ namespace Schedule2.Properties
                             continue;
                         }
                         int level = (int)Mathf.Floor((a.y + .01f) / BunkerSite.FloorRise);
-                        if (level >= lowest && level <= 2)
+                        if (level >= 0 && level < GarageLayout.Floors)
                         {
                             float height = level * BunkerSite.FloorRise;
                             bool wall = IsRearWall(a, height) && IsRearWall(b, height) && IsRearWall(c, height);
@@ -403,17 +418,16 @@ namespace Schedule2.Properties
                 if (changed) wallParts.Add((filter, mesh, sections));
             }
             // Verify every requested floor before changing any shared geometry.
-            // Older artwork can still use just the original garage opening.
-            if (concreteFaces.Skip(lowest).Any(faces => faces < 8)) return false;
+            if (concreteFaces.Any(faces => faces < 8)) return false;
             var material = concrete != null ? concrete : wallParts[0].Filter.GetComponent<Renderer>().sharedMaterial;
-            for (int level = lowest; level < 3; level++)
+            for (int level = 0; level < GarageLayout.Floors; level++)
             {
                 var replacement = BunkerGarage.Child(Interior, $"B{3 - level} rear wall",
                     _site.At(new Vector3(0f, level * BunkerSite.FloorRise, edge)), _site.Facing);
                 var openings = new List<(float X, float Half, float Height)>();
                 if (level == 0 && marketX.HasValue)
                     openings.Add((marketX.Value, MarketPassage.HalfWidth, MarketPassage.Height));
-                if (garage && level == 2) openings.Add((0f, doorwayHalfWidth, doorwayHeight));
+                if (garage) openings.Add((0f, doorwayHalfWidth, doorwayHeight));
                 if (wing != 0) openings.Add((wing * BunkerLayout.FreightX, 1.25f, 2.42f));
                 float left = -13f;
                 foreach (var door in openings.OrderBy(d => d.X))

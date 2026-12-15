@@ -26,7 +26,9 @@ namespace Schedule2.Logistics
 
         private RectTransform _root = null!, _list = null!, _pool = null!, _trip = null!, _underline = null!;
         private readonly DriverRow[] _drivers = new DriverRow[Rows];
-        private readonly BayTile[] _bays = new BayTile[GarageLayout.BayCount];
+        private readonly BayTile[] _bays = new BayTile[GarageLayout.BaysPerFloor];
+        private readonly Button[] _floors = new Button[GarageLayout.Floors];
+        private int _poolFloor = 1;
         private Text _summary = null!, _empty = null!, _pages = null!, _lift = null!, _driver = null!,
             _vehicle = null!, _from = null!, _to = null!, _cargo = null!, _info = null!, _amount = null!;
         private Button _prev = null!, _next = null!;
@@ -66,6 +68,13 @@ namespace Schedule2.Logistics
 
                 _pool = Box(_root, "Motor pool", Color.clear, .035f, .02f, .965f, .775f);
                 _lift = Label(_pool, "", 23, Ink, .01f, .91f, .99f, .998f, true, TextAnchor.MiddleCenter);
+                for (int i = 0; i < _floors.Length; i++)
+                {
+                    int floor = i + 1;
+                    float x = i * .34f;
+                    _floors[i] = Control(_pool, $"B{floor}", () => { _poolFloor = floor; Draw(); },
+                        x, .811f, x + .32f, .90f, Muted);
+                }
                 for (int i = 0; i < _bays.Length; i++) _bays[i] = new BayTile(_pool, i);
                 BuildTrip();
                 BuildCrew();
@@ -321,7 +330,10 @@ namespace Schedule2.Logistics
                 _summary.text = bays.Length == 0 ? "" : $"{bays.Count(b => b.State == BayState.Free)} of {bays.Length} free";
                 if (bays.Length == 0) { _empty.text = "The motor pool opens when you own the Sublevel Bunker."; return; }
                 _lift.text = "Vehicle lift  ·  " + _data.Lift;
-                for (int i = 0; i < _bays.Length; i++) _bays[i].Show(Array.Find(bays, b => b.Number == i + 1));
+                for (int i = 0; i < _floors.Length; i++)
+                    _floors[i].targetGraphic.color = i + 1 == _poolFloor ? Teal : Muted;
+                int first = GarageLayout.FirstBay(_poolFloor);
+                for (int i = 0; i < _bays.Length; i++) _bays[i].Show(Array.Find(bays, b => b.Number == first + i));
                 return;
             }
             var drivers = _data.Drivers;
@@ -396,9 +408,9 @@ namespace Schedule2.Logistics
 
             internal BayTile(Transform parent, int index)
             {
-                float top = .895f - index / 2 * .224f;
+                float top = .795f - index / 2 * .199f;
                 float left = index % 2 == 0 ? 0 : .513f;
-                _root = Box(parent, "Bay", Color.white, left, top - .205f, left + .487f, top);
+                _root = Box(parent, "Bay", Color.white, left, top - .18f, left + .487f, top);
                 ClinicUI.Round(_root.GetComponent<Image>());
                 _bar = Box(_root, "Signal", Teal, .045f, .665f, .084f, .895f).GetComponent<Image>();
                 _tag = Label(_root, "", 19, Teal, .115f, .62f, .97f, .96f, true);
@@ -410,7 +422,7 @@ namespace Schedule2.Logistics
             {
                 _root.gameObject.SetActive(bay != null);
                 if (bay == null) return;
-                _tag.text = $"{bay.Number:00}  /  {bay.Caption()}";
+                _tag.text = $"B{GarageLayout.FloorForBay(bay.Number)} · {bay.Number:00}  /  {bay.Caption()}";
                 _tag.color = _bar.color = bay.State switch
                 {
                     BayState.Free => Teal, BayState.Parked => Muted, BayState.Blocked => Red,

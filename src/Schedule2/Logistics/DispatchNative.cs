@@ -83,8 +83,12 @@ namespace Schedule2.Logistics
                         GameBridge.GetMember(nativeSpot, "AlignmentPoint") is not Transform marker || marker == null ||
                         GameBridge.GetMember(nativeSpot, "Alignment") is not Enum alignment) continue;
                     string lotId = ReadString(parking, "GUID");
-                    if (string.IsNullOrEmpty(lotId) ||
-                        (marker.position - property.ExteriorSpawnPosition).sqrMagnitude > 80f * 80f) continue;
+                    // The far end of a surveyed garage can be over 80 m from Pump 03.
+                    // Only the numbered motor pool docks are usable inside the bunker.
+                    if (string.IsNullOrEmpty(lotId)) continue;
+                    if (BunkerProperty.IsBunker(property)
+                        ? DispatchBoard.Number(native.gameObject.name) == 0
+                        : (marker.position - property.ExteriorSpawnPosition).sqrMagnitude > 80f * 80f) continue;
                     // Map expansions can register parking directly with the game, bypassing S1API's static list.
                     yield return new Stop(dock, property, native, parking, lotId,
                         (ParkingAlignment)Convert.ToInt32(alignment), nativeSpot, marker);
@@ -107,8 +111,7 @@ namespace Schedule2.Logistics
         }
 
         internal static IEnumerable<NPC> Dealers() =>
-            NPC.All.Where(npc => !string.IsNullOrEmpty(npc.ID) && npc.Dealer.IsDealer && npc.Dealer.IsRecruited())
-                .OrderBy(npc => npc.FullName);
+            GameBridge.RecruitedDealers().OrderBy(npc => npc.FullName);
 
         // The native trade screen shows NPCInventory. Dealer.ItemSlots hold reserve stock
         // that can refill those visible slots when the player finishes trading.
@@ -451,7 +454,15 @@ namespace Schedule2.Logistics
                     DispatchSaveData.DriverReserves(Id);
             }
 
-            private float DistanceSquared(Component vehicle) => (vehicle.transform.position - Marker.position).sqrMagnitude;
+            internal bool AtMarker(Component vehicle, float radius = 4.5f) =>
+                DistanceSquared(vehicle) <= radius * radius;
+
+            private float DistanceSquared(Component vehicle)
+            {
+                var delta = vehicle.transform.position - Marker.position;
+                // A van directly overhead is closer than the normal 4.5 m parking tolerance.
+                return BayNumber != 0 && !GarageLayout.SameFloor(delta.y) ? float.MaxValue : delta.sqrMagnitude;
+            }
 
             // The parking wrapper can wrap an empty native slot in a LandVehicle with a null backing reference.
             private string? OccupantId(object holder, string member, bool requireAtBay = false)

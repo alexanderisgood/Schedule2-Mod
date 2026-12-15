@@ -140,10 +140,34 @@ namespace Schedule2.Core.Clinic
             OpioidEconomyRules.CanAccessTier(tier, rank, VanceTrust, DealerTrust, SecondOpinion, ScamCount);
 
         public bool SeedsAvailable(int rank) =>
+            UnlockedTiers?.Contains(OpioidTier.Heroin) == true || UnlockedTiers?.Contains(OpioidTier.Fentanyl) == true ||
             CanAccess(OpioidTier.Heroin, rank) || CanAccess(OpioidTier.Fentanyl, rank);
+
+        public string? MissingSeedRequirement(int rank)
+        {
+            if (SeedsAvailable(rank)) return null;
+            var recipe = OpioidCatalog.Heroin;
+            if (!SecondOpinion) return "Complete Second Opinion";
+            if (rank < recipe.RequiredRankIndex) return $"Reach {recipe.RankName}";
+            if (VanceTrust < recipe.RequiredVanceTrust) return $"Vance trust {VanceTrust}/{recipe.RequiredVanceTrust}%";
+            return $"Dealer trust {DealerTrust}/{recipe.RequiredDealerTrust}%";
+        }
+
+        public static int ScoreDealers(IEnumerable<float> relationships)
+        {
+            float total = 0f;
+            foreach (float value in relationships)
+            {
+                float relationship = float.IsNaN(value) ? 0f : Math.Clamp(value, 0f, 1f);
+                total += 12f + 18f * relationship;
+                if (total >= 100f) return 100;
+            }
+            return (int)Math.Round(total);
+        }
 
         public void RefreshProgression(int rank, int dealerTrust)
         {
+            UnlockedTiers ??= new();
             DealerTrust = Math.Max(DealerTrust, Math.Clamp(dealerTrust, 0, 100));
             Prestige = Math.Max(Prestige, rank);
             foreach (OpioidDefinitionSpec spec in OpioidCatalog.All)

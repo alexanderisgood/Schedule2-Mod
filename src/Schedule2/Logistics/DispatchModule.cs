@@ -59,13 +59,8 @@ namespace Schedule2.Logistics
             DriverHiring.Install(harmony);
         }
 
-        private static bool AllowHandlerWork(object __instance)
-        {
-            if (!Ready || !GameBridge.IsHost) return true;
-            bool handler = !IsDriver(__instance) && !ManagerService.IsManager(__instance);
-            if (__instance is Component worker && worker != null) HandlerWalking.Update(worker, handler);
-            return handler;
-        }
+        private static bool AllowHandlerWork(object __instance) =>
+            !Ready || !GameBridge.IsHost || (!IsDriver(__instance) && !ManagerService.IsManager(__instance));
 
         private static bool AllowGateToClose(Component __instance)
         {
@@ -110,6 +105,7 @@ namespace Schedule2.Logistics
         public void OnPreLoad()
         {
             Ready = false;
+            EmployeeWalking.Clear();
             ClientConfigurationSync.Clear();
             ClientVehicleVisibility.BeginLoad();
         }
@@ -123,8 +119,11 @@ namespace Schedule2.Logistics
             if (GameBridge.IsHost)
             {
                 ManagerService.Loaded();
-                foreach (var employee in DispatchNative.Employees().Where(IsDriver))
-                    RegisterDriver(DispatchNative.ReadString(employee, "ID"));
+                foreach (var employee in DispatchNative.Employees())
+                {
+                    EmployeeWalking.Register(employee);
+                    if (IsDriver(employee)) RegisterDriver(DispatchNative.ReadString(employee, "ID"));
+                }
                 if (DispatchSaveData.Drivers is { Count: > 0 } drivers)
                 {
                     foreach (var driver in drivers.Where(driver => driver.Job is { DockRun: false }))
@@ -140,7 +139,7 @@ namespace Schedule2.Logistics
 
         public void OnPreSceneChange()
         {
-            HandlerWalking.Clear();
+            EmployeeWalking.Clear();
             ClientConfigurationSync.Clear();
             ManagementUiGuards.Clear();
             ClientVehicleVisibility.Clear();
@@ -158,7 +157,6 @@ namespace Schedule2.Logistics
         {
             if (string.IsNullOrEmpty(id) || DispatchSaveData.Drivers is not { } drivers ||
                 drivers.Any(driver => driver.Id == id)) return;
-            if (Employee(id) is Component worker && worker != null) HandlerWalking.Update(worker, false);
             drivers.Add(new DispatchSaveData.DeliveryDriver
             {
                 Id = id,
@@ -264,6 +262,7 @@ namespace Schedule2.Logistics
                 }
                 if (updateJobs)
                 {
+                    EmployeeWalking.RetryPending();
                     DispatchClipboard.Refresh();
                     nextJobUpdate = Time.unscaledTime + .65f;
                 }
@@ -808,7 +807,7 @@ namespace Schedule2.Logistics
                     var dock = DispatchNative.LoadingStops().FirstOrDefault(stop =>
                     {
                         float distance = (stop.Marker.position - position).sqrMagnitude;
-                        return distance <= 4.5f * 4.5f && (stop.DockVehicle == driver.VehicleId ||
+                        return stop.AtMarker(Car) && (stop.DockVehicle == driver.VehicleId ||
                             stop.ParkedVehicle == driver.VehicleId ||
                             (distance <= 3.5f * 3.5f && stop.Id == driver.Job?.PickupId && !stop.IsBlocked(driver.VehicleId)));
                     });

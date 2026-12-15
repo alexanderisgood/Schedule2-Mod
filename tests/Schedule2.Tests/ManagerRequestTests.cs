@@ -18,6 +18,24 @@ public sealed class ManagerRequestTests
     private static ManagerBay View(ManagerOrder order) => ManagerBay.Capture("bay1", "Bay 1", WorkerId, order);
 
     [Theory]
+    [InlineData(Bunker, 1, true)]
+    [InlineData(Bunker, 2, true)]
+    [InlineData(Bunker, 3, true)]
+    [InlineData(Bunker, 0, false)]
+    [InlineData(Bunker, 4, false)]
+    [InlineData(Docks, 1, true)]
+    [InlineData(Docks, 2, false)]
+    public void ViewAndEditOnlyValidFloors(string site, int floor, bool valid)
+    {
+        var order = NewOrder();
+        order.Site = site;
+        order.GarageFloor = floor;
+        Assert.Equal(valid, order.Valid());
+        var view = new ManagerRequest { Site = site, GarageFloor = floor, Ticket = order.Ticket };
+        Assert.Equal(valid, view.Valid());
+    }
+
+    [Theory]
     [InlineData(Bunker, true)]
     [InlineData(Docks, true)]
     [InlineData("bungalow", false)]

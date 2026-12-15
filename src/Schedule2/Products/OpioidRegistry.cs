@@ -136,43 +136,18 @@ namespace Schedule2.Products
         {
             try
             {
-                var people = NPC.All;
-                if (people == null || people.Count == 0)
-                {
-                    return 0;
-                }
-
-                float total = 0f;
-                int recruitedCount = 0;
-                foreach (NPC npc in people)
-                {
-                    if (npc == null || !npc.IsDealer)
-                    {
-                        continue;
-                    }
-
-                    var dealer = npc.Dealer;
-                    if (dealer == null || !dealer.IsRecruited())
-                    {
-                        continue;
-                    }
-
-                    recruitedCount++;
-                    var relationship = npc.Relationship;
-                    float relNormalized = relationship != null ? Mathf.Clamp01(relationship.Normalized) : 0.5f;
-                    total += 12f + (18f * relNormalized);
-                }
-
-                if (recruitedCount == 0)
-                {
-                    return 0;
-                }
-
-                return Mathf.Clamp(Mathf.RoundToInt(total), 0, 100);
+                return ClinicMemory.ScoreDealers(GameBridge.RecruitedDealers().Select(Relationship));
             }
-            catch
+            catch (Exception)
             {
+                // NPC.All can be unavailable during a scene change. The save retains its high score.
                 return 0;
+            }
+
+            static float Relationship(NPC npc)
+            {
+                try { return npc.Relationship?.Normalized ?? .5f; }
+                catch (Exception) { return 0f; } // Count recruitment while the relationship loads.
             }
         }
 
@@ -420,7 +395,8 @@ namespace Schedule2.Products
             foreach (var seed in PoppyGarden.SeedVarieties)
             {
                 var info = PoppyGarden.SeedInfo(seed);
-                if (ItemManager.IsItemRegistered(info.Id)) continue;
+                // RegisterPrecursor rebinds previously registered packets after a reload.
+                if (RegisteredPrecursors.ContainsKey(info.Id) && ItemManager.IsItemRegistered(info.Id)) continue;
                 RegisterPrecursor(info.Id, info.Name, "Plant in the tray at Vance Walk-In.",
                     info.Price, LegalStatus.Legal, new Color(.82f, .25f, .31f), false,
                     info.Id.Substring("schedule2:".Length));

@@ -18,6 +18,7 @@ namespace Schedule2.Logistics
         private string _site = ManagerOrder.Bunker, _worker = "", _dock = "", _bay = "", _shop = "";
         private Dictionary<string, int> _cart = new();
         private ManagerMenu _menu = new();
+        private int _garageFloor = 1;
         private string _revision = "", _waiting = "";
         private float _timeout, _nextRefresh;
         private Action? _live;
@@ -75,6 +76,7 @@ namespace Schedule2.Logistics
         {
             Cancel();
             request.Site = _site;
+            request.GarageFloor = _site == ManagerOrder.Bunker ? _garageFloor : 1;
             if (request.Kind is not (ManagerAction.View or ManagerAction.Hire)) request.Worker = _worker;
             if (!refresh && !GameBridge.IsHost)
             {
@@ -203,11 +205,21 @@ namespace Schedule2.Logistics
                 assigned.gameObject.SetActive(_menu.Assigned);
                 if (_menu.Assigned) assigned.text = _menu.Floor + "Locker assigned · Change on clipboard";
             };
+            bool bunker = _site == ManagerOrder.Bunker;
+            if (bunker)
+                for (int i = 0; i < GarageLayout.Floors; i++)
+                {
+                    int floor = i + 1;
+                    float x = i * .34f;
+                    Button($"B{floor}", () => { _garageFloor = floor; Sites(); },
+                        x, .588f, x + .32f, .665f, floor == _garageFloor ? Teal : Muted);
+                }
             for (int i = 0; i < shown.Bays.Length; i++)
             {
                 string dock = shown.Bays[i].Dock, name = shown.Bays[i].Name;
-                float x = i % 2 * .513f, top = .666f - i / 2 * .121f;
-                var control = Button(name, () => Review(dock), x, top - .109f, x + .487f, top, Teal);
+                float x = i % 2 * .513f, height = bunker ? .098f : .121f;
+                float top = (bunker ? .58f : .666f) - i / 2 * height;
+                var control = Button(name, () => Review(dock), x, top - height + .009f, x + .487f, top, Teal);
                 var text = control.GetComponentInChildren<Text>();
                 update += () =>
                 {

@@ -403,8 +403,9 @@ namespace Schedule2.Properties
             docks.Clear();
             var bounds = List(_garageExtension!, "Bounds");
             bounds.Clear();
-            bounds.Add(new Bounds(garage.Floor + Vector3.up * 1.85f,
-                new Vector3(2f * BunkerGarageSite.Radius, 3.8f, 2f * BunkerGarageSite.Radius)));
+            for (int floor = 1; floor <= GarageLayout.Floors; floor++)
+                bounds.Add(new Bounds(garage.Landing(floor) + Vector3.up * 1.85f,
+                    new Vector3(2f * BunkerGarageSite.Radius, 3.8f, 2f * BunkerGarageSite.Radius)));
 
             Quaternion sourceFacing = source.transform.rotation;
             Vector3 markerOffset = Quaternion.Inverse(sourceFacing) * (marker.position - source.transform.position);

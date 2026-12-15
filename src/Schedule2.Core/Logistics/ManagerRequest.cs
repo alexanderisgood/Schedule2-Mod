@@ -10,6 +10,7 @@ namespace Schedule2.Core.Logistics
     public sealed class ManagerRequest
     {
         public ManagerAction Kind;
+        public int GarageFloor = 1;
         public string Ticket = "", Site = "", Worker = "", Dock = "", Revision = "", Shop = "", Locker = "";
         public Dictionary<string, int> Cart = new();
 
@@ -19,6 +20,7 @@ namespace Schedule2.Core.Logistics
         public bool Valid()
         {
             if (!Token(Ticket) || Site is not (ManagerOrder.Bunker or ManagerOrder.Docks) ||
+                GarageFloor is < 1 or > GarageLayout.Floors || Site != ManagerOrder.Bunker && GarageFloor != 1 ||
                 Cart == null || (Kind != ManagerAction.Save && Cart.Count != 0)) return false;
             if (Kind is ManagerAction.View or ManagerAction.Hire) return Worker == "";
             if (!Key(Worker) || !Worker.StartsWith(ManagerOrder.IdPrefix, StringComparison.Ordinal)) return false;

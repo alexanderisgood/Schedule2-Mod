@@ -7,75 +7,94 @@ namespace Schedule2.Properties
     internal sealed partial class BunkerVehicleLift
     {
         internal const char LiftChannel = 'V';
-        private readonly float[] _open = { 0f, 0f };
+        private readonly float[] _open = new float[Stops];
         private LiftPose? _remote;
         private float _observedAt, _sendAt;
         private bool _published;
 
-        // Only Dispatch drives the remote replica. The game's vehicle network
-        // owns the van itself. No guest message can move a host platform.
+        // The host also owns manual trips. Periodic idle snapshots place late
+        // joiners at the correct landing without moving any networked vehicle.
         private void SendPose()
         {
-            if (_reservation == null && !_published) return;
-            if (!GameBridge.IsHost || Player.All.Count < 2) { _published = false; return; }
-            bool active = Reserved;
-            if (!active && !_published || active && _published && Time.unscaledTime < _sendAt) return;
+            bool driver = Reserved;
+            bool active = driver || _motion != Motion.Idle;
+            if (_published == active && Time.unscaledTime < _sendAt) return;
             _published = active;
-            _sendAt = Time.unscaledTime + (_motion == Motion.Idle ? .7f : .10f);
+            _sendAt = Time.unscaledTime + (_motion != Motion.Idle ? .10f : driver ? .7f : 1.5f);
+            if (Player.All.Count < 2) return;
             CoopLink.Broadcast(LiftChannel, new LiftPose
             {
-                Depth = Mathf.Clamp01(_deck.localPosition.y / Lower), Yaw = GarageLayout.Normalize(_yaw),
-                Street = _open[0], Garage = _open[1], Reserved = active
+                Depth = _motion == Motion.Moving ? LiftPose.Encode(_deck.localPosition.y, Height(1)) : _stop,
+                Yaw = GarageLayout.Normalize(_yaw), Street = _open[0],
+                Garage = _stop == 0 ? 0f : _open[_stop], Reserved = active, Driver = driver
             });
         }
 
         internal static void ReceivePose(int? peer, string message)
         {
-            if (peer.HasValue || GameBridge.IsHost || message.Length > 180 ||
-                BunkerProperty.Garage?.Lift is not { } lift || lift._motion != Motion.Idle ||
-                CoopLink.Read<LiftPose>(message) is not { } pose || !pose.Valid()) return;
+            if (message.Length > 180 || BunkerProperty.Garage?.Lift is not { } lift) return;
+            if (peer is int sender)
+            {
+                if (GameBridge.IsHost && CoopLink.PlayerFor(sender) is { IsLocal: false } player &&
+                    CoopLink.Read<LiftPose.Button>(message) is { } button) lift.Request(player, button);
+                return;
+            }
+            if (GameBridge.IsHost || CoopLink.Read<LiftPose>(message) is not { } pose || !pose.Valid()) return;
             lift._observedAt = Time.unscaledTime;
-            lift._remote = pose;
+            // An unchanged idle heartbeat must not briefly disable the controls.
+            lift._remote = !pose.Reserved && pose.Landing() == lift._stop && lift._open[lift._stop] == 1f &&
+                lift._deck.localPosition.y == lift.Height(lift._stop) && lift._yaw == pose.Yaw ? null : pose;
         }
 
-        private bool FollowHost()
+        private void ShutLandings()
         {
-            if (_remote is not { } pose) return false;
+            for (int i = 0; i < Stops; i++) SetGate(i, 0f);
+        }
+
+        private void FollowHost()
+        {
+            if (_remote is not { } pose) return;
             if (Time.unscaledTime - _observedAt > 3f)
             {
-                // Lost the driver snapshot. Restore a complete, callable landing.
-                _remote = null;
-                _stop = _deck.localPosition.y < Lower * .5f ? 1 : 0;
-                if (_stop == 0) RotateDeck(0f);
+                // Leave the local deck at a complete landing if traffic stops.
+                ShutLandings();
+                if (_yaw != 0f) RotateDeck(0f);
+                _stop = Mathf.RoundToInt(LiftPose.Encode(_deck.localPosition.y, Height(1)));
                 MoveDeck(Height(_stop));
-                SetGate(0, 1 - _stop);
-                SetGate(1, _stop);
-                return false;
+                SetGate(_stop, 1f);
+                _remote = null;
+                return;
             }
             float dt = Mathf.Clamp(Time.deltaTime, .001f, .10f);
-            float angle = GarageLayout.ShortTurn(_yaw, pose.Yaw);
-            if (_deck.localPosition.y == Lower && Mathf.Abs(angle) > .001f)
-            {
-                SetGate(1, 0f);
-                float step = 85f * dt;
-                RotateDeck(Mathf.Abs(angle) <= step ? pose.Yaw : _yaw + Mathf.Sign(angle) * step);
-                return true;
-            }
-            float goal = Lower * pose.Depth;
+            int landing = pose.Landing();
+            float goal = landing < 0 ? pose.Height(Height(1)) : Height(landing);
+            // A late packet can span a complete trip between two rotated floors.
+            // Straighten the old table before moving, then turn only the new one.
             if (_deck.localPosition.y != goal)
             {
-                SetGate(0, 0f);
-                SetGate(1, 0f);
-                // Catch up a late join before applying the landing angle.
+                ShutLandings();
+                if (_yaw != 0f) { FollowAngle(0f, dt); return; }
                 MoveDeck(Mathf.MoveTowards(_deck.localPosition.y, goal, 7f * dt));
-                return true;
+                return;
             }
-            if (pose.Depth != 0f && pose.Depth != 1f) return true;
-            _stop = pose.Depth == 1f ? 1 : 0;
-            SetGate(0, pose.Street);
-            SetGate(1, pose.Garage);
+            if (landing < 0) { ShutLandings(); return; }
+            _stop = landing;
+            if (_yaw != pose.Yaw)
+            {
+                ShutLandings();
+                FollowAngle(pose.Yaw, dt);
+                return;
+            }
+            for (int i = 0; i < Stops; i++)
+                SetGate(i, i == 0 ? pose.Street : i == _stop ? pose.Garage : 0f);
             if (!pose.Reserved) _remote = null;
-            return true;
+        }
+
+        private void FollowAngle(float target, float dt)
+        {
+            float angle = GarageLayout.ShortTurn(_yaw, target);
+            float step = 85f * dt;
+            RotateDeck(Mathf.Abs(angle) <= step ? target : _yaw + Mathf.Sign(angle) * step);
         }
     }
 }

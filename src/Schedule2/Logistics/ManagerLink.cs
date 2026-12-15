@@ -42,7 +42,10 @@ namespace Schedule2.Logistics
             if (request.Kind is not (ManagerAction.View or ManagerAction.Hire) && id != request.Worker)
                 return new ManagerMenu { Error = "The Manager changed. Reopen this property." };
 
-            var bays = Bays(site).ToArray();
+            // Keep the host scheduler on all 24 docks. Only send the eight carts
+            // in the selected view, and validate edits against that same floor.
+            var bays = Bays(site).Where(b => site != ManagerOrder.Bunker ||
+                GarageLayout.FloorForBay(b.BayNumber) == request.GarageFloor).ToArray();
             ManagerOrder? Job(string dock) => orders.FirstOrDefault(o => o != null && o.Site == site && o.Dock == dock);
             switch (request.Kind)
             {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using S1API.Interaction;
+using Schedule2.Core.Logistics;
 using UnityEngine;
 using static Schedule2.Logistics.DispatchNative;
 
@@ -67,7 +68,8 @@ namespace Schedule2.Logistics
 
             private void Interact()
             {
-                if (!_enabled || !Active || (Car.transform.position - _parkedAt).sqrMagnitude > 25f ||
+                if (!_enabled || !Active || !GarageLayout.SameFloor(Car.transform.position.y - _parkedAt.y) ||
+                    (Car.transform.position - _parkedAt).sqrMagnitude > 25f ||
                     GameBridge.GetMember(Car, "IsPlayerOwned") is not false || GameBridge.GetMember(Car, "IsOccupied") is true ||
                     !Ready(Car) || Open(_storage) || Method(_storage, "CanBeOpened", 0)?.Invoke(_storage, null) is not true) return;
                 // Use the game's own accessor RPC, menu, locks and inventory.

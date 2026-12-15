@@ -82,25 +82,32 @@ public sealed class BunkerExpansionTests
     [InlineData(5)]
     public void ExplicitDeliveryBayKeepsNativeIndexEvenIfOccupied(int first)
     {
-        for (int i = first; i < first + 8; i++)
-            Assert.Equal(i, MotorPoolOrders.Resolve(i, first, 8, _ => false));
+        for (int i = first; i < first + GarageLayout.BayCount; i++)
+            Assert.Equal(i, MotorPoolOrders.Resolve(i, first, GarageLayout.BayCount, _ => false));
     }
 
     [Fact]
     public void OldBarnOrderGoesToFirstFreeGarageBayAndNeverToTheTemplate()
     {
         var occupied = new HashSet<int> { 2, 3, 5, 6, 7, 8 };
-        int first = MotorPoolOrders.Resolve(0, 2, 8, slot => !occupied.Contains(slot));
+        int first = MotorPoolOrders.Resolve(0, 2, 24, slot => !occupied.Contains(slot));
         Assert.Equal(4, first);
         occupied.Add(first);
-        int second = MotorPoolOrders.Resolve(1, 2, 8, slot => !occupied.Contains(slot));
+        int second = MotorPoolOrders.Resolve(1, 2, 24, slot => !occupied.Contains(slot));
         Assert.Equal(9, second);
         occupied.Add(second);
-        Assert.Equal(-1, MotorPoolOrders.Resolve(0, 2, 8, slot => !occupied.Contains(slot)));
+        for (int bay = 10; bay <= 25; bay++)
+        {
+            Assert.Equal(bay, MotorPoolOrders.Resolve(0, 2, 24, slot => !occupied.Contains(slot)));
+            occupied.Add(bay);
+        }
+        Assert.Equal(-1, MotorPoolOrders.Resolve(0, 2, 24, slot => !occupied.Contains(slot)));
     }
 
     [Theory]
-    [InlineData(-1, 8)]
+    [InlineData(-1, 24)]
+    [InlineData(2, 8)]
+    [InlineData(2, 23)]
     [InlineData(2, 0)]
     [InlineData(2, 6)]
     public void NoPaymentWhenGarageFailedToRegister(int first, int total) =>

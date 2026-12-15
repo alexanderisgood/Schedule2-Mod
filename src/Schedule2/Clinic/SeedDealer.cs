@@ -75,13 +75,19 @@ namespace Schedule2.Clinic
             return CheckAccess(player.Position);
         }
 
+        internal static bool AtStand(Vector3 position) =>
+            ClinicModule.Ready && ClinicLocation.IsPlaced && ClinicLocation.SeedStandPosition is { } stand &&
+            (position - stand).sqrMagnitude <= 16f;
+
         internal static string? CheckAccess(Vector3 playerPosition)
         {
-            if (!ClinicModule.Ready || !ClinicLocation.IsPlaced ||
-                ClinicContacts.Spawned<SeedDealer>() is not { IsVisible: true, IsConscious: true } dealer ||
-                dealer.IsPanicking || dealer.Supplier?.Status == SupplierStatus.Meeting ||
-                (playerPosition - (ClinicLocation.SeedStandPosition ?? dealer.Position)).sqrMagnitude > 16f)
+            // The counter is fixed. S1API can hide idle suppliers during a join.
+            // Never use a missing stand as permission to buy from anywhere.
+            if (!AtStand(playerPosition))
                 return "Visit Mara Finch's seed stand outside Vance Walk-In.";
+            if (ClinicContacts.Spawned<SeedDealer>() is { } dealer && (!dealer.IsConscious || dealer.IsPanicking ||
+                dealer.Supplier?.Status == SupplierStatus.Meeting))
+                return "Mara is busy. Try again shortly.";
             return ClinicModule.SeedsUnlocked ? null : ClinicModule.SeedLockHint;
         }
 

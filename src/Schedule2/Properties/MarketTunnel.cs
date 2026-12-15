@@ -30,16 +30,22 @@ namespace Schedule2.Properties
         internal float X { get; }
         internal bool Visiting { get; private set; }
 
-        internal MarketTunnel(BunkerSite site, Transform root, int wing, LandingFinishes f, Material? concrete)
+        internal MarketTunnel(BunkerSite site, Transform root, int wing, LandingFinishes f, Material? concrete,
+            bool besideGarage)
         {
             X = wing * BunkerLayout.FreightX;
-            _passage = Child(root, "Market service passage",
-                site.At(new Vector3(X, 0, BunkerGarageSite.BunkerWall)), site.Facing);
+            var entrance = new Vector3(X, 0, BunkerGarageSite.BunkerWall);
+            // Retain the B3 doorway. Run along the outside of the bunker so
+            // neither the passage nor its ladder can intersect a parking bay.
+            var start = besideGarage ? entrance + new Vector3(-wing * MarketPassage.HalfWidth, 0,
+                GarageLayout.MarketOffset) : entrance;
+            _passage = Child(root, "Market service passage", site.At(start),
+                site.Facing * Quaternion.Euler(0, besideGarage ? wing * 90f : 0f, 0));
             _hatch = Child(root, "Warehouse return hatch", Vector3.zero);
             _hatch.gameObject.SetActive(false);
             try
             {
-                BuildPassage(f, concrete ?? f.Steel);
+                BuildPassage(f, concrete ?? f.Steel, besideGarage ? wing : 0);
                 _ladder = Child(_passage, "Warehouse ladder", new Vector3(0, 1.17f, End - .21f));
                 AddCollision(_ladder, Vector3.zero, new Vector3(.94f, 2.34f, .18f));
                 _status = Sign(_passage, "Market access", new Vector3(0, 2.39f, End - .31f),
@@ -49,7 +55,7 @@ namespace Schedule2.Properties
             catch { Dispose(); throw; }
         }
 
-        private void BuildPassage(LandingFinishes f, Material concrete)
+        private void BuildPassage(LandingFinishes f, Material concrete, int turn)
         {
             const float w = MarketPassage.HalfWidth, h = MarketPassage.Height;
             var trim = new Details();
@@ -57,22 +63,39 @@ namespace Schedule2.Properties
             Box(_passage, "Walkway", new Vector3(0, -.11f, End / 2), new Vector3(w * 2 + .4f, .22f, End + .26f), concrete);
             Box(_passage, "Soffit", new Vector3(0, h + .10f, End / 2), new Vector3(w * 2 + .4f, .2f, End + .26f), concrete);
             Box(_passage, "Headwall", new Vector3(0, h / 2, End + .08f), new Vector3(w * 2 + .4f, h, .16f), concrete);
-            Sign(_passage, "B3 entrance", new Vector3(0, 2.98f, -.18f), Quaternion.identity,
+            var entry = turn == 0 ? _passage : Child(_passage, "B3 market doorway",
+                new Vector3(turn * GarageLayout.MarketOffset, 0, w), Quaternion.Euler(0, -turn * 90f, 0));
+            if (turn != 0)
+            {
+                Box(_passage, "End wall", new Vector3(0, h / 2, -.095f), new Vector3(w * 2 + .4f, h, .19f), concrete);
+                float gap = GarageLayout.MarketOffset - w;
+                Box(entry, "Threshold", new Vector3(0, -.11f, gap / 2), new Vector3(w * 2, .22f, gap + .24f), concrete);
+                Box(entry, "Entry soffit", new Vector3(0, h + .10f, gap / 2), new Vector3(w * 2, .2f, gap + .24f), concrete);
+                foreach (int side in new[] { -1, 1 })
+                    Box(entry, "Door lining", new Vector3(side * (w + .09f), h / 2, gap / 2),
+                        new Vector3(.18f, h, gap + .16f), concrete);
+            }
+            Sign(entry, "B3 entrance", new Vector3(0, 2.98f, -.18f), Quaternion.identity,
                 new Vector2(2.36f, .43f), "MARKET   /   SHOPS", f.Dark);
-            Sign(_passage, "Bunker return", new Vector3(0, 2.30f, .30f), Quaternion.Euler(0, 180, 0),
+            Sign(entry, "Bunker return", new Vector3(0, 2.30f, .30f), Quaternion.Euler(0, 180, 0),
                 new Vector2(1.8f, .30f), "B3   /   BUNKER", f.Dark);
             foreach (int side in new[] { -1, 1 })
             {
-                Box(_passage, "Lining", new Vector3(side * (w + .10f), h / 2, End / 2 + .045f),
-                    new Vector3(.20f, h, End + .09f), concrete);
-                trim.Block(f.Stripe[0], new Vector3(side * 1.205f, 1.02f, End / 2), new Vector3(.05f, .18f, End));
+                float cut = side == turn ? w * 2 : 0f;
+                Box(_passage, "Lining", new Vector3(side * (w + .10f), h / 2, (End + cut) / 2 + .045f),
+                    new Vector3(.20f, h, End - cut + .09f), concrete);
+                trim.Block(f.Stripe[0], new Vector3(side * 1.205f, 1.02f, (End + cut) / 2),
+                    new Vector3(.05f, .18f, End - cut));
                 trim.Block(f.Yellow, new Vector3(side * .90f, .003f, End / 2), new Vector3(.054f, .006f, End));
                 trim.Block(f.Steel, new Vector3(side * .98f, h - .14f, End / 2), new Vector3(.14f, .14f, End));
                 trim.Block(f.Yellow, new Vector3(side * .40f, 1.27f, End - .21f), new Vector3(.074f, 2.54f, .085f));
                 for (float z = .18f; z < End; z += 2.72f)
                 {
-                    trim.Block(f.Dark, new Vector3(side * 1.17f, h / 2, z), new Vector3(.12f, h, .12f));
-                    trim.Block(f.Lamp, new Vector3(side * 1.10f, .32f, z), new Vector3(.025f, .16f, .09f));
+                    if (z >= cut)
+                    {
+                        trim.Block(f.Dark, new Vector3(side * 1.17f, h / 2, z), new Vector3(.12f, h, .12f));
+                        trim.Block(f.Lamp, new Vector3(side * 1.10f, .32f, z), new Vector3(.025f, .16f, .09f));
+                    }
                     trim.Block(f.Dark, new Vector3(side * .55f, h - .055f, z), new Vector3(1.1f, .11f, .12f));
                     trim.Block(f.Paper, new Vector3(side * .155f, .005f, z + .70f),
                         new Vector3(.40f, .006f, .064f), Quaternion.Euler(0, side * 32, 0));

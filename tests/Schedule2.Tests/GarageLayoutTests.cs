@@ -23,8 +23,9 @@ public class GarageLayoutTests
         // rectangle, including sites the road or terrain may rule out later.
         for (int depth = 32; depth <= 58; depth += 2)
         for (int lateral = -22; lateral <= 22; lateral += 2)
+        foreach (float start in new[] { 11.50f - .42f, 11.50f + GarageLayout.BottomTurn })
         {
-            float passage = 180f + MathF.Atan2(lateral, depth - (11.50f - .42f)) * 180f / MathF.PI;
+            float passage = 180f + MathF.Atan2(lateral, depth - start) * 180f / MathF.PI;
             var bays = GarageLayout.BayHeadings(street, passage);
             Assert.Equal(8, bays.Length);
             Assert.True(Separation(bays[2], street + 180) * 180 / Math.PI <= 22.501);
@@ -74,6 +75,13 @@ public class GarageLayoutTests
     [Theory]
     [InlineData(0, 0, 1, 0, false, true)]
     [InlineData(1, 224, 0, 1, false, true)]
+    [InlineData(2, 74, 0, 1, false, true)]
+    [InlineData(3, 300, 0, .4f, true, true)]
+    [InlineData(2.5f, 0, 0, 0, true, true)]
+    [InlineData(1.5f, 0, 0, 1, true, false)]
+    [InlineData(2.5f, 180, 0, 0, true, false)]
+    [InlineData(3, 0, 1, 0, true, false)]
+    [InlineData(3.01f, 0, 0, 0, true, false)]
     [InlineData(.5f, 0, 0, 0, true, true)]
     [InlineData(.5f, 90, 0, 0, true, false)]
     [InlineData(.5f, 0, 0, 1, true, false)]
@@ -84,6 +92,69 @@ public class GarageLayoutTests
         float garage, bool reserved, bool expected) =>
         Assert.Equal(expected, new LiftPose { Depth = depth, Yaw = yaw, Street = street, Garage = garage,
             Reserved = reserved }.Valid());
+
+    [Fact]
+    public void EachDockKeepsItsOwnNumberAndFloor()
+    {
+        Assert.Equal(24, GarageLayout.BayCount);
+        for (int i = 1; i <= 24; i++)
+        {
+            int floor = (i - 1) / 8 + 1;
+            Assert.Equal(floor, GarageLayout.FloorForBay(i));
+            Assert.Equal(i, GarageLayout.FirstBay(floor) + (i - 1) % 8);
+            Assert.Equal($"B{floor} · Bay {i:00}", GarageLayout.BayLabel(i));
+            Assert.Equal(i, DispatchBoard.Number($"garage-bay-{i:00}"));
+        }
+        Assert.Equal(0, GarageLayout.FloorForBay(0));
+        Assert.Equal(0, GarageLayout.FloorForBay(25));
+    }
+
+    [Fact]
+    public void TrafficDirectlyAboveOrBelowCannotOccupyTheBay()
+    {
+        for (int floor = 1; floor <= 3; floor++)
+        for (int other = 1; other <= 3; other++)
+        foreach (float offset in new[] { -.5f, 0f, .75f, 1.4f })
+        {
+            float y = GarageLayout.BelowFirst(floor) + offset;
+            Assert.Equal(floor, GarageLayout.NearestFloor(y));
+            Assert.Equal(floor == other, GarageLayout.SameFloor(y - GarageLayout.BelowFirst(other)));
+        }
+    }
+
+    [Theory]
+    [InlineData(-4.2f)]
+    [InlineData(-6.9f)]
+    [InlineData(-11.5f)]
+    public void AllTwelveTripsRoundTripThroughTheCoopPose(float first)
+    {
+        float Height(int stop) => stop == 0 ? 0f : first - GarageLayout.BelowFirst(stop);
+        for (int from = 0; from <= 3; from++)
+        for (int to = 0; to <= 3; to++)
+        {
+            var button = new LiftPose.Button { From = from, To = to };
+            Assert.Equal(from != to, button.Valid(from));
+            Assert.False(button.Valid((from + 1) % 4));
+            if (from == to) continue;
+            for (int i = 0; i <= 100; i++)
+            {
+                float y = Height(from) + (Height(to) - Height(from)) * i / 100f;
+                var pose = new LiftPose { Depth = LiftPose.Encode(y, first), Reserved = true };
+                Assert.True(pose.Valid());
+                Assert.InRange(Math.Abs(pose.Height(first) - y), 0f, .00001f);
+            }
+        }
+        Assert.False(new LiftPose.Button { From = 0, To = 4 }.Valid(0));
+        Assert.False(new LiftPose.Button { From = 1, To = -1 }.Valid(1));
+    }
+
+    [Fact]
+    public void BottomCorridorClearsTheMarketAndTheClosestGarageWall()
+    {
+        Assert.True(GarageLayout.MarketOffset + MarketPassage.HalfWidth + .2f < GarageLayout.BottomTurn);
+        Assert.True(11.50f + GarageLayout.BottomTurn + .15f < 32f - 16f - .16f);
+        Assert.True(BunkerLayout.FreightX - MarketPassage.HalfWidth - .19f > 1.73f);
+    }
 
     private static double Separation(double a, double b) =>
         Math.Abs(Math.IEEERemainder(a - b, 360)) * Math.PI / 180;

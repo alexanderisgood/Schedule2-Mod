@@ -14,7 +14,8 @@ namespace Schedule2.Properties
         private const int Segments = 32;
         private const float CorridorWidth = 3.20f;
         private readonly Transform _root;
-        private readonly Transform _floor;
+        private readonly Transform[] _floors = new Transform[GarageLayout.Floors];
+        private readonly Transform[] _turntables = new Transform[GarageLayout.Floors];
         private readonly Material _concrete;
         private readonly Material _asphalt;
         private readonly Material _steel;
@@ -23,16 +24,16 @@ namespace Schedule2.Properties
         private readonly Material _paint;
         private readonly Material _diffuser;
         private readonly List<Object> _resources = new();
-        private readonly List<Light> _garageLights = new();
+        private readonly List<(Light Lamp, int Stop)> _garageLights = new();
         private readonly List<Light> _entranceLights = new();
         private readonly Vector3 _corridorEntrance;
         private bool _entranceLit;
-        private bool _garageLit;
+        private int _litFloor;
         private readonly BunkerVehicleLift _lift;
 
         internal BunkerGarageSite Site { get; }
-        internal Transform Interior => _floor;
-        internal Transform Turntable { get; private set; } = null!;
+        internal Transform Interior { get; }
+        internal Transform Turntable(int stop) => _turntables[stop - 1];
         internal BunkerVehicleLift Lift => _lift;
         internal Material SignMaterial => _steel;
 
@@ -41,19 +42,19 @@ namespace Schedule2.Properties
             Site = site;
             _corridorEntrance = site.CorridorStart(bunker);
             _root = Child(parent, "Bunker motor pool", Vector3.zero);
-            _floor = Child(_root, "Circular garage and B1 corridor", site.Floor);
+            Interior = Child(_root, "Motor pool navigation", Vector3.zero);
             string stage = "materials";
             try
             {
                 _concrete = concrete != null ? concrete : Finish("Cast concrete", new Color(.40f, .43f, .42f), null);
                 _asphalt = Finish("Epoxy floor", new Color(.32f, .35f, .36f), _concrete);
                 _steel = Finish("Painted steel", new Color(.19f, .25f, .27f), _concrete);
-                _teal = Finish("B1 enamel", new Color(.14f, .44f, .48f), _concrete);
+                _teal = Finish("Motor pool enamel", new Color(.14f, .44f, .48f), _concrete);
                 _yellow = Finish("Safety yellow", new Color(.95f, .70f, .14f), _concrete);
                 _paint = Finish("Bay stripes", new Color(.88f, .86f, .75f), _concrete);
                 _diffuser = LampFinish("Strip light diffuser", new Color(.88f, .93f, .85f));
                 stage = "circular floor and corridor";
-                GarageFloor(bunker);
+                for (int stop = 1; stop <= GarageLayout.Floors; stop++) GarageFloor(bunker, stop);
                 stage = "surface driveway";
                 var entrance = SurfaceEntrance();
                 stage = "vehicle lift";
@@ -69,8 +70,8 @@ namespace Schedule2.Properties
         internal void Refresh(bool owned, Vector3 playerPosition)
         {
             _lift.Refresh(owned);
-            // Keep the full connector lit even on plots far from the B1 doorway.
-            bool interior = playerPosition.y >= Site.Floor.y - 1.2f && playerPosition.y < Site.Surface.y - .45f &&
+            // Keep the full connector lit even on plots far from the bunker doorway.
+            bool interior = playerPosition.y >= Site.Landing(GarageLayout.Floors).y - 1.2f && playerPosition.y < Site.Surface.y - .45f &&
                 ((playerPosition - Site.Floor).sqrMagnitude < 36f * 36f ||
                  (playerPosition - _corridorEntrance).sqrMagnitude < 22f * 22f);
             bool nearEntrance = playerPosition.y > Site.Surface.y - 3.2f &&
@@ -79,10 +80,12 @@ namespace Schedule2.Properties
             interior |= BunkerWorld.CompareUnrestrictedRendering;
             nearEntrance |= BunkerWorld.CompareUnrestrictedRendering;
 #endif
-            if (interior != _garageLit)
+            // Keep the travelling deck lit without paying for three levels of point lights.
+            int floor = interior ? GarageLayout.NearestFloor(Site.Floor.y - playerPosition.y + 1f) : 0;
+            if (floor != _litFloor)
             {
-                _garageLit = interior;
-                foreach (var light in _garageLights) light.enabled = interior;
+                _litFloor = floor;
+                foreach (var (lamp, stop) in _garageLights) lamp.enabled = interior && (stop == 0 || stop == floor);
             }
             if (nearEntrance != _entranceLit)
             {
@@ -127,12 +130,14 @@ namespace Schedule2.Properties
                 material.SetColor("_EmissionColor", color.linear * .8f);
         }
 
-        private void GarageFloor(BunkerSite bunker)
+        private void GarageFloor(BunkerSite bunker, int stop)
         {
+            Vector3 centerPoint = Site.Landing(stop);
+            var floor = _floors[stop - 1] = Child(Interior, $"B{stop} motor pool", centerPoint);
+            var turntable = _turntables[stop - 1] = Child(_root, $"B{stop} turntable", centerPoint);
             float radius = BunkerGarageSite.Radius;
             float height = BunkerGarageSite.WallHeight;
             var well = new Vector2(BunkerGarageSite.LiftWidth * .5f, BunkerGarageSite.LiftLength * .5f);
-            const float radiusB1 = GarageLayout.TurntableRadius;
             var shaftAngles = new List<float>(128 + 4);
             for (int i = 0; i < 128; i++) shaftAngles.Add(i * (360f / 128));
             foreach (float x in new[] { -well.x, well.x })
@@ -145,14 +150,14 @@ namespace Schedule2.Properties
 
             // The steel apron is flush with the floor. Keep it outside the pedestrian
             // bake so staff clear the moving shutters and both projecting call boxes.
-            Ring(_floor, "Garage floor", 0f, shaftAngles, _asphalt, null);
-            Turntable = Child(_root, "B1 turntable", Site.Floor);
-            Ring(Turntable, "Lift apron", 0f, shaftAngles, _steel, well, radiusB1);
-            Ring(_floor, "Garage ceiling", height, shaftAngles, _concrete, well, ceiling: true);
+            Ring(floor, "Garage floor", 0f, shaftAngles, _asphalt, null);
+            Ring(turntable, "Lift apron", 0f, shaftAngles, _steel, well, GarageLayout.TurntableRadius);
+            Ring(floor, "Garage ceiling", height, shaftAngles, _concrete, well, ceiling: true);
             // The shallow sump catches objects. Keep it outside the walkable
             // hierarchy or crew take a shortcut through the closed shutters.
-            Box(_root, "Lift sump", Site.Floor + Vector3.down * .30f, new Vector3(8.9f, .23f, 8.9f), _concrete);
-            var liftMarkings = Child(Turntable, "Vehicle lift loading lanes", Vector3.zero, Site.Facing);
+            if (stop == GarageLayout.Floors)
+                Box(_root, "Lift sump", centerPoint + Vector3.down * .36f, new Vector3(8.9f, .23f, 8.9f), _concrete);
+            var liftMarkings = Child(turntable, "Vehicle lift loading lanes", Vector3.zero, Site.Facing);
             var lanes = new Details();
             foreach (float endSign in new[] { -1f, 1f })
             {
@@ -168,11 +173,11 @@ namespace Schedule2.Properties
                             new Vector3(.94f, .012f, .15f), Quaternion.Euler(0f, -side * endSign * 30f, 0f));
                 }
                 Light(liftMarkings, new Vector3(0f, height - .19f, endSign * (door + .85f)),
-                    8.3f, 2.65f, new Color(1f, .91f, .77f));
+                    8.3f, 2.65f, new Color(1f, .91f, .77f), stop: stop);
             }
             lanes.Install(this, liftMarkings, "Loading guides");
             var trim = new Details();
-            var corridorDirection = Site.CorridorDirection(bunker);
+            var corridorDirection = Site.CorridorDirection(bunker, stop);
             float corridorYaw = Quaternion.LookRotation(corridorDirection).eulerAngles.y;
             for (int i = 0; i < Segments; i++)
             {
@@ -185,16 +190,16 @@ namespace Schedule2.Properties
                 bool doorway = i == Segments / 2 - 1 || i == Segments / 2;
                 if (doorway)
                 {
-                    Box(_floor, "Corridor lintel", outward * inset + Vector3.up * 3.33f,
+                    Box(floor, "Corridor lintel", outward * inset + Vector3.up * 3.33f,
                         new Vector3(chord + .05f, 1.1f, .32f), _concrete, rotation);
-                    Box(_floor, "Wall beside corridor", outward * inset + Vector3.up * 1.39f +
+                    Box(floor, "Wall beside corridor", outward * inset + Vector3.up * 1.39f +
                         rotation * Vector3.right * (i == Segments / 2 ? .80f : -.80f),
                         new Vector3(chord - 1.56f, 2.78f, .32f), _concrete, rotation);
                     continue;
                 }
-                Box(_floor, "Faceted retaining wall", outward * inset + Vector3.up * (height * .5f),
+                Box(floor, "Faceted retaining wall", outward * inset + Vector3.up * (height * .5f),
                     new Vector3(chord + .08f, height + .08f, .32f), _concrete, rotation);
-                Box(_floor, "Wall bumper", outward * (inset - .20f) + Vector3.up * .30f,
+                Box(floor, "Wall bumper", outward * (inset - .20f) + Vector3.up * .30f,
                     new Vector3(chord + .015f, .14f, .14f), _steel, rotation);
                 trim.Block(_teal, outward * (inset - .17f) + Vector3.up * 1.05f,
                     new Vector3(chord, .24f, .03f), rotation);
@@ -213,10 +218,11 @@ namespace Schedule2.Properties
                 }
             }
 
-            for (int bay = 0; bay < BunkerGarageSite.BayCount; bay++)
+            int first = GarageLayout.FirstBay(stop) - 1;
+            for (int bay = first; bay < first + GarageLayout.BaysPerFloor; bay++)
             {
                 var facing = Site.BayFacing(bay);
-                var center = Site.BayPosition(bay) - Site.Floor;
+                var center = Site.BayPosition(bay) - centerPoint;
                 Vector3 Point(float x, float y, float z) => center + facing * new Vector3(x, y, z);
                 foreach (float side in new[] { -1f, 1f })
                 {
@@ -237,25 +243,32 @@ namespace Schedule2.Properties
                     trim.Quad(_asphalt, Point(x - .030f, .012f, -2.48f), Point(x - .030f, .012f, -2.29f),
                         Point(x + .030f, .012f, -2.29f), Point(x + .030f, .012f, -2.48f));
                 }
-                Light(_floor, Point(0f, height - .19f, -.7f), 8.1f, 2.3f, new Color(.93f, .98f, 1f), facing);
+                Light(floor, Point(0f, height - .19f, -.7f), 8.1f, 2.3f, new Color(.93f, .98f, 1f), facing, stop: stop);
             }
-            trim.Install(this, _floor, "Bay fittings");
+            trim.Install(this, floor, "Bay fittings");
 
-            Corridor(bunker);
+            Corridor(bunker, stop, floor);
         }
 
-        private void Corridor(BunkerSite bunker)
+        private void Corridor(BunkerSite bunker, int stop, Transform floor)
         {
-            var end = Site.CorridorEnd(bunker);
-            float distance = Vector3.Distance(_corridorEntrance, end);
-            var direction = Site.CorridorDirection(bunker);
-            var corridor = Child(_floor, "B1 garage access", (_corridorEntrance + end) * .5f - Site.Floor,
+            var start = Site.CorridorStart(bunker, stop);
+            var end = Site.CorridorEnd(bunker, stop);
+            float distance = Vector3.Distance(start, end);
+            var direction = Site.CorridorDirection(bunker, stop);
+            var corridor = Child(floor, $"B{stop} garage access", (start + end) * .5f - Site.Landing(stop),
                 Quaternion.LookRotation(direction));
-            // The road survey can place the garage up to 22 m off axis. Cut the
-            // passage at the plane of the B1 wall so neither corner opens into a void.
-            Vector3 axis = Quaternion.Inverse(bunker.Facing) * direction;
-            float wall = BunkerGarageSite.BunkerWall - bunker.InteriorOffset(_corridorEntrance).z;
-            float Cut(float x, float inset) => -distance * .5f + (wall - inset + x * axis.x) / axis.z;
+            // Cut the connector at the plane of the rear wall. B3 has a short
+            // straight throat first, to clear both the freight car and market.
+            var relative = Quaternion.Inverse(corridor.localRotation) * bunker.Facing;
+            float wall = BunkerGarageSite.BunkerWall - bunker.InteriorOffset(start).z;
+            Vector3 Cut(float x, float y, float inset)
+            {
+                if (stop == 3)
+                    return relative * new Vector3(x, y, -inset) - Vector3.forward * (distance * .5f);
+                Vector3 axis = Quaternion.Inverse(bunker.Facing) * direction;
+                return new Vector3(x, y, -distance * .5f + (wall - inset + x * axis.x) / axis.z);
+            }
             var shell = new Details();
             var trim = new Details();
             const float corridorFloor = .035f;
@@ -263,7 +276,7 @@ namespace Schedule2.Properties
             Span(shell, _concrete, 0f, 2.88f, CorridorWidth + .32f, .20f, .06f, .15f);
             trim.Block(_steel, new Vector3(0f, corridorFloor + .003f, distance / 2f),
                 new Vector3(CorridorWidth, .018f, .34f));
-            Box(_floor, "B1 doorway threshold", _corridorEntrance - Site.Floor +
+            Box(floor, $"B{stop} doorway threshold", start - Site.Landing(stop) +
                 bunker.Facing * new Vector3(0f, corridorFloor + .003f, wall - .16f),
                 new Vector3(3.08f, .018f, .34f), _steel, bunker.Facing, solid: false);
             foreach (float x in new[] { -1.63f, 1.63f })
@@ -278,20 +291,37 @@ namespace Schedule2.Properties
             }
             trim.Block(_teal, new Vector3(0f, 3.11f, distance / 2f + .08f), new Vector3(3.45f, .67f, .24f));
             trim.Block(_diffuser, new Vector3(0f, 2.81f, distance / 2f + .21f), new Vector3(2.72f, .055f, .045f));
-            shell.Install(this, corridor, "B1 passage", solid: true);
-            trim.Install(this, corridor, "B1 passage trim");
+            if (stop == 3)
+            {
+                float length = GarageLayout.BottomTurn;
+                var throat = Child(floor, "B3 straight access", start - Site.Landing(stop) -
+                    bunker.Facing * Vector3.forward * (length / 2f), bunker.Facing);
+                Box(throat, "Walkway", Vector3.up * (corridorFloor - .11f),
+                    new Vector3(CorridorWidth, .22f, length + .14f), _asphalt);
+                Box(throat, "Soffit", Vector3.up * 2.88f, new Vector3(CorridorWidth + .32f, .2f, length + .14f), _concrete);
+                foreach (float side in new[] { -1f, 1f })
+                {
+                    Box(throat, "Side wall", new Vector3(side * 1.63f, 1.39f, 0f),
+                        new Vector3(.2f, 2.78f, length + .12f), _concrete);
+                    Box(throat, "Side stripe", new Vector3(side * 1.52f, 1.05f, 0f),
+                        new Vector3(.04f, .24f, length), _teal, solid: false);
+                }
+                Light(throat, Vector3.up * 2.6f, 5.9f, 1.75f, new Color(1f, .91f, .77f), stop: stop);
+            }
+            shell.Install(this, corridor, $"B{stop} passage", solid: true);
+            trim.Install(this, corridor, $"B{stop} passage trim");
             int count = Mathf.CeilToInt(distance / 4f);
             for (int i = 0; i < count; i++)
             {
                 float z = ((i + .5f) / count - .5f) * distance;
-                Light(corridor, new Vector3(0f, 2.60f, z), 5.9f, 1.75f, new Color(1f, .91f, .77f));
+                Light(corridor, new Vector3(0f, 2.60f, z), 5.9f, 1.75f, new Color(1f, .91f, .77f), stop: stop);
             }
 
             void Span(Details batch, Material finish, float x, float y, float width, float height, float inset, float overlap)
             {
                 float left = x - width * .5f, right = x + width * .5f, bottom = y - height * .5f;
-                var a = new Vector3(left, bottom, Cut(left, inset));
-                var b = new Vector3(right, bottom, Cut(right, inset));
+                var a = Cut(left, bottom, inset);
+                var b = Cut(right, bottom, inset);
                 var c = new Vector3(right, bottom, distance * .5f + overlap);
                 var d = new Vector3(left, bottom, c.z);
                 var up = Vector3.up * height;
@@ -306,19 +336,26 @@ namespace Schedule2.Properties
 
         internal void AddSigns(BunkerSigns signs, BunkerSite bunker)
         {
-            for (int bay = 0; bay < BunkerGarageSite.BayCount; bay++)
+            for (int bay = 0; bay < GarageLayout.BayCount; bay++)
             {
+                int stop = GarageLayout.FloorForBay(bay + 1);
                 var facing = Site.BayFacing(bay);
-                signs.Add(_floor, $"garage-bay-{bay + 1:00}", $"BAY {bay + 1:00}",
-                    Site.BayPosition(bay) - Site.Floor + facing * new Vector3(0, 2.35f, 3.12f),
+                signs.Add(_floors[stop - 1], $"garage-bay-{bay + 1:00}", $"B{stop}  /  BAY {bay + 1:00}",
+                    Site.BayPosition(bay) - Site.Landing(stop) + facing * new Vector3(0, 2.35f, 3.12f),
                     facing, new Vector2(1.93f, .52f), _steel);
             }
-            if (_floor.Find("B1 garage access") is not { } corridor || corridor == null) return;
-            float distance = Vector3.Distance(Site.CorridorStart(bunker), Site.CorridorEnd(bunker));
-            signs.Add(corridor, "garage-b1", "B1  /  BUNKER", new Vector3(0f, 3.14f, distance / 2f + .22f),
-                Quaternion.Euler(0, 180f, 0f), new Vector2(2.52f, .45f), _steel);
-            signs.Add(_floor, "b1-garage", "MOTOR POOL", _corridorEntrance - Site.Floor +
-                bunker.Facing * new Vector3(0f, 3.13f, .25f), bunker.Facing, new Vector2(2.51f, .41f), _steel);
+            for (int stop = 1; stop <= GarageLayout.Floors; stop++)
+            {
+                var floor = _floors[stop - 1];
+                if (floor.Find($"B{stop} garage access") is not { } corridor || corridor == null) continue;
+                float distance = Vector3.Distance(Site.CorridorStart(bunker, stop), Site.CorridorEnd(bunker, stop));
+                signs.Add(corridor, $"garage-b{stop}", $"B{stop}  /  BUNKER", new Vector3(0f, 3.14f, distance / 2f + .22f),
+                    Quaternion.Euler(0, 180f, 0f), new Vector2(2.52f, .45f), _steel);
+                int first = GarageLayout.FirstBay(stop);
+                signs.Add(floor, $"b{stop}-garage", $"B{stop}  /  BAYS {first:00}-{first + GarageLayout.BaysPerFloor - 1:00}",
+                    _corridorEntrance - Site.Floor + bunker.Facing * new Vector3(0f, 3.13f, .25f),
+                    bunker.Facing, new Vector2(2.51f, .41f), _steel);
+            }
         }
 
         private void Ring(Transform parent, string name, float y, List<float> angles, Material material,
@@ -564,7 +601,7 @@ namespace Schedule2.Properties
             Light(deck, position, 6.1f, 1.55f, new Color(1f, .93f, .81f), Quaternion.Euler(0f, 90f, 0f));
 
         private void Light(Transform parent, Vector3 position, float range, float intensity, Color color,
-            Quaternion? facing = null, bool exterior = false)
+            Quaternion? facing = null, bool exterior = false, int stop = 0)
         {
             var fixture = Child(parent, "Strip light", position, facing);
             Box(fixture, "Strip light housing", Vector3.up * .14f, new Vector3(1.42f, .10f, .24f), _steel, solid: false);
@@ -576,7 +613,8 @@ namespace Schedule2.Properties
             light.color = color;
             light.shadows = LightShadows.None;
             light.enabled = false;
-            (exterior ? _entranceLights : _garageLights).Add(light);
+            if (exterior) _entranceLights.Add(light);
+            else _garageLights.Add((light, stop));
         }
 
         internal static Transform Child(Transform parent, string name, Vector3 position, Quaternion? facing = null)

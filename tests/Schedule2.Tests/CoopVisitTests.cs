@@ -7,6 +7,66 @@ namespace Schedule2.Tests;
 
 public sealed class CoopVisitTests
 {
+    [Fact]
+    public void MaraShowsTheMissingStepAndRemembersAnEarnedUnlockAfterReload()
+    {
+        var state = new ClinicMemory();
+        var first = OpioidCatalog.Heroin;
+        int rank = first.RequiredRankIndex;
+        Assert.Equal("Complete Second Opinion", state.MissingSeedRequirement(rank));
+        state.SecondOpinion = true;
+        Assert.Equal("Reach " + first.RankName, state.MissingSeedRequirement(rank - 1));
+        Assert.Equal("Vance trust 0/55%", state.MissingSeedRequirement(rank));
+        state.VanceTrust = first.RequiredVanceTrust;
+        Assert.Equal("Dealer trust 0/50%", state.MissingSeedRequirement(rank));
+        state.RefreshProgression(rank, first.RequiredDealerTrust);
+        var json = System.Text.Json.JsonSerializer.Serialize(state);
+        var loaded = System.Text.Json.JsonSerializer.Deserialize<ClinicMemory>(json)!;
+        Assert.True(loaded.SeedsAvailable(0));
+        Assert.Null(loaded.MissingSeedRequirement(0));
+        loaded.UnlockedTiers.Clear();
+        loaded.UnlockedTiers.Add(OpioidTier.Fentanyl);
+        Assert.True(loaded.SeedsAvailable(0));
+    }
+
+    [Fact]
+    public void ExistingClinicWithZeroDealerTrustUnlocksMaraOnRosterRefresh()
+    {
+        const string oldSave = """{"SecondOpinion":true,"VanceTrust":55,"DealerTrust":0,"UnlockedTiers":null}""";
+        var state = System.Text.Json.JsonSerializer.Deserialize<ClinicMemory>(oldSave)!;
+        int rank = OpioidCatalog.Heroin.RequiredRankIndex;
+        Assert.False(state.SeedsAvailable(rank));
+        state.RefreshProgression(rank, ClinicMemory.ScoreDealers(new[] { 1f, .40f }));
+        Assert.Equal(49, state.DealerTrust);
+        Assert.False(state.SeedsAvailable(rank));
+        state.RefreshProgression(rank, ClinicMemory.ScoreDealers(new[] { 1f, .45f }));
+        Assert.Equal(50, state.DealerTrust);
+        Assert.True(state.SeedsAvailable(rank));
+        Assert.Contains(OpioidTier.Heroin, state.UnlockedTiers);
+        state.RefreshProgression(0, ClinicMemory.ScoreDealers(Array.Empty<float>()));
+        Assert.Equal(50, state.DealerTrust);
+        Assert.True(state.SeedsAvailable(0));
+        Assert.Equal(100, ClinicMemory.ScoreDealers(new[] { 1f, 1f, 1f, 1f }));
+        Assert.Equal(54, ClinicMemory.ScoreDealers(new[] { 1f, float.NaN, -1f }));
+    }
+
+    [Fact]
+    public void DealerNetworkCannotReplaceVanceQuestTrustOrRank()
+    {
+        var state = new ClinicMemory { VanceTrust = 54 };
+        int rank = OpioidCatalog.Heroin.RequiredRankIndex;
+        state.RefreshProgression(rank, 100);
+        Assert.False(state.SeedsAvailable(rank));
+        state.SecondOpinion = true;
+        state.RefreshProgression(rank, 100);
+        Assert.False(state.SeedsAvailable(rank));
+        state.VanceTrust++;
+        state.RefreshProgression(rank - 1, 100);
+        Assert.False(state.SeedsAvailable(rank - 1));
+        state.RefreshProgression(rank, 100);
+        Assert.True(state.SeedsAvailable(rank));
+    }
+
     private static ScamSession NewVisit(OpioidTier tier, int seed = 1) =>
         new(tier, AilmentDatabase.All[0], "", 12, 0, 1, new Random(seed));
 

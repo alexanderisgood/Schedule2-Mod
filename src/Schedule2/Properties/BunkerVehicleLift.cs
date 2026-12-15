@@ -18,28 +18,27 @@ namespace Schedule2.Properties
         private readonly BunkerGarageSite _site;
         private readonly Transform _shaft;
         private readonly Transform _deck;
-        private readonly Transform _turntable;
-        private readonly Transform _lowerFrame;
+        private const int Stops = GarageLayout.Floors + 1;
+        private const int Panels = GarageLayout.Floors * 2 + 1;
+        private readonly Transform[] _turntables = new Transform[Stops];
+        private readonly Transform[] _frames = new Transform[Stops];
         private float _yaw, _requestedYaw, _turnStart, _turnSweep;
-        private bool _turnOnly;
+        private int _destination;
         private Quaternion _cargoRotation;
-        private readonly Shutter[][] _gates = { new Shutter[1], new Shutter[2] };
+        private readonly Shutter[][] _gates = new Shutter[Stops][];
         private static readonly Color Locked = new(1f, .28f, .18f);
         private static readonly Color Busy = new(1f, .68f, .16f);
         private static readonly Color Ready = new(.37f, 1f, .61f);
         private static readonly Color Callable = new(.51f, .8f, 1f);
-        private readonly Material[] _signals = new Material[3];
-        private readonly Transform[] _promptAnchors = new Transform[3];
-        private readonly Transform _onboardAnchor;
-        private readonly string?[] _captions = new string?[3];
-        private readonly GameObject[] _panels = new GameObject[3];
-        private readonly InteractionPrompt?[] _controls = new InteractionPrompt?[3];
-        private readonly UnityEngine.UI.Text?[] _displays = new UnityEngine.UI.Text?[3];
-        private readonly GameObject _onboardPanel;
-        private readonly UnityEngine.UI.Text? _onboardDisplay;
-        private string? _onboardCaption;
+        private readonly Material[] _signals = new Material[Panels];
+        private readonly Transform[] _promptAnchors = new Transform[Panels];
+        private readonly string?[] _captions = new string?[Panels];
+        private readonly GameObject[] _panels = new GameObject[Panels];
+        private readonly InteractionPrompt?[] _controls = new InteractionPrompt?[Panels];
+        private readonly UnityEngine.UI.Text?[] _displays = new UnityEngine.UI.Text?[Panels];
+        private readonly Transform[] _keys = new Transform[Stops];
+        private readonly InteractionPrompt?[] _inside = new InteractionPrompt?[Stops];
         private float _blockedUntil;
-        private InteractionPrompt? _onboardControl;
         private readonly Collider? _collider;
         private Rigidbody? _cargo;
         private Component? _cargoVehicle;
@@ -65,23 +64,40 @@ namespace Schedule2.Properties
             _site = garage.Site;
             _shaft = Child(root, "Vehicle lift", _site.Surface, _site.Facing);
             _deck = Child(_shaft, "Moving vehicle platform", Vector3.zero);
-            _collider = Box(_deck, "Vehicle lift deck", new Vector3(0f, -.12f, 0f),
-                new Vector3(BunkerGarageSite.LiftWidth - .025f, .24f, BunkerGarageSite.LiftLength - .025f), steel)
+            _collider = Box(_deck, "Vehicle lift deck", new Vector3(0f, -.09f, 0f),
+                new Vector3(BunkerGarageSite.LiftWidth - .025f, .18f, BunkerGarageSite.LiftLength - .025f), steel)
                 .GetComponent<Collider>();
-            _onboardPanel = Box(_deck, "Onboard lift controls", new Vector3(HalfWidth - .20f, 1.12f, -.80f),
-                new Vector3(.17f, .41f, .44f), steel).gameObject;
-            _onboardAnchor = Child(_deck, "Platform prompt", new Vector3(HalfWidth - .32f, 1.50f, -.80f));
-            Box(_deck, "Onboard button", new Vector3(HalfWidth - .30f, 1.17f, -.80f),
-                new Vector3(.045f, .12f, .12f), yellow, solid: false);
-            _onboardDisplay = Sign(_deck, "Vehicle lift destination", new Vector3(HalfWidth - .30f, 1.02f, -.80f),
-                Quaternion.Euler(0f, 90f, 0f), new Vector2(.38f, .14f), "B1", steel);
             var platform = new Details();
-            platform.Block(steel, new Vector3(HalfWidth - .10f, 1.31f, -.80f), new Vector3(.11f, 2.62f, .20f));
-            garage.PlatformLight(_deck, new Vector3(HalfWidth - .19f, 2.47f, -.80f));
-            // Keep the whole swept area out of the pedestrian navigation bake.
-            _turntable = garage.Turntable;
-            _lowerFrame = Child(_turntable, "Rotating lower landing", Vector3.down * Lower, _site.Facing);
-            var guards = Child(_turntable, "B1 lift guards", Vector3.zero, _site.Facing);
+            var console = Child(_deck, "Vehicle lift destinations", new Vector3(HalfWidth - .16f, 1.22f, 0f),
+                Quaternion.Euler(0f, 90f, 0f));
+            platform.Block(steel, new Vector3(HalfWidth - .10f, 1.31f, 0f), new Vector3(.11f, 2.62f, .20f));
+            Box(console, "Control rail", Vector3.zero, new Vector3(3.06f, .52f, .12f), steel, solid: false);
+            garage.PlatformLight(_deck, new Vector3(HalfWidth - .19f, 2.47f, 0f));
+            _frames[0] = _shaft;
+            var trims = new Details[Stops];
+            for (int stop = 0; stop < Stops; stop++)
+            {
+                string name = GarageLayout.Landing(stop);
+                float x = (stop - 1.5f) * .75f;
+                var key = Child(console, name, new Vector3(x, 0, -.09f));
+                _keys[stop] = Box(key, name + " selection", Vector3.zero, new Vector3(.66f, .42f, .06f), steel);
+                Sign(key, "Destination", new Vector3(0f, .067f, -.052f), Quaternion.identity,
+                    new Vector2(.57f, .18f), name.ToUpperInvariant(), steel);
+                Box(key, "Button", new Vector3(0f, -.112f, -.055f), new Vector3(.23f, .088f, .05f), yellow, solid: false);
+                trims[stop] = new Details();
+                _gates[stop] = new Shutter[stop == 0 ? 1 : 2];
+                if (stop == 0) continue;
+                // Only a docked car can turn. Every other aperture stays aligned with the shaft.
+                var table = _turntables[stop] = garage.Turntable(stop);
+                var frame = _frames[stop] = Child(table, name + " landing", Vector3.zero, _site.Facing);
+                foreach (float side in new[] { -1f, 1f })
+                {
+                    Box(frame, "Shaft side guard", new Vector3(side * (HalfWidth + .09f), .49f, 0f),
+                        new Vector3(.14f, .98f, BunkerGarageSite.LiftLength - .16f), steel);
+                    Box(frame, "Top rail", new Vector3(side * (HalfWidth + .09f), 1.01f, 0f),
+                        new Vector3(.20f, .10f, BunkerGarageSite.LiftLength - .10f), yellow);
+                }
+            }
             foreach (float side in new[] { -1f, 1f })
             {
                 platform.Block(yellow, new Vector3(side * (HalfWidth - .23f), .013f, 0f),
@@ -91,33 +107,26 @@ namespace Schedule2.Properties
                 for (int i = 0; i < 9; i++)
                     platform.Block(yellow, new Vector3((i - 4) * .53f, .016f, side * (HalfLength - .12f)),
                         new Vector3(.28f, .024f, .12f), Quaternion.Euler(0f, side * 20f, 0f));
-                Box(guards, "Lower shaft side guard", new Vector3(side * (HalfWidth + .09f), .49f, 0f),
-                    new Vector3(.14f, .98f, BunkerGarageSite.LiftLength - .16f), steel);
-                Box(guards, "Top rail", new Vector3(side * (HalfWidth + .09f), 1.01f, 0f),
-                    new Vector3(.20f, .10f, BunkerGarageSite.LiftLength - .10f), yellow);
                 foreach (float depth in new[] { -2.20f, 2.20f })
                 {
-                    Box(_shaft, "Platform guide rail", new Vector3(side * (HalfWidth - .015f), (Lower + BunkerGarageSite.WallHeight) * .5f, depth),
-                        new Vector3(.09f, -Lower - BunkerGarageSite.WallHeight + .18f, .17f), steel, solid: false);
+                    Box(_shaft, "Platform guide rail", new Vector3(side * (HalfWidth - .015f), (Height(1) + BunkerGarageSite.WallHeight) * .5f, depth),
+                        new Vector3(.09f, -Height(1) - BunkerGarageSite.WallHeight + .18f, .17f), steel, solid: false);
                     platform.Block(yellow, new Vector3(side * (HalfWidth - .065f), -.19f, depth),
                         new Vector3(.11f, .23f, .34f));
                 }
             }
             platform.Install(garage, _deck, "Platform fittings");
-            var upperTrim = new Details();
-            var lowerTrim = new Details();
-            _gates[0][0] = Gate(garage, upperTrim, "Surface safety shutter", 0f, HalfLength + .08f, steel, slate, yellow);
-            _gates[1][0] = Gate(garage, lowerTrim, "Lower safety shutter", Lower, HalfLength + .08f, steel, slate, yellow);
-            _gates[1][1] = Gate(garage, lowerTrim, "Lower rear safety shutter", Lower, -HalfLength - .08f, steel, slate, yellow);
             for (int index = 0; index < _panels.Length; index++)
             {
-                int stop = index == 0 ? 0 : 1;
-                var landing = stop == 0 ? _shaft : _lowerFrame;
-                var fittings = stop == 0 ? upperTrim : lowerTrim;
-                float side = index == 2 ? -1f : 1f;
+                int stop = PanelStop(index);
+                var landing = _frames[stop];
+                var fittings = trims[stop];
+                float side = index != 0 && index % 2 == 0 ? -1f : 1f;
+                _gates[stop][side > 0 ? 0 : 1] = Gate(garage, fittings, landing, "Vehicle shutter",
+                    side * (HalfLength + .08f), steel, slate, yellow);
                 var facing = Quaternion.Euler(0f, side > 0f ? 180f : 0f, 0f);
                 float signalZ = stop == 0 ? entranceHalfSize.y + .27f : HalfLength + .27f;
-                float signalY = stop == 0 ? 3.30f : Lower + DoorHeight + .14f;
+                float signalY = stop == 0 ? 3.30f : DoorHeight + .14f;
                 // Keep each material on its two lenses through scene loading. Unity can
                 // unload spare materials that only a managed state table references.
                 _signals[index] = garage.LampFinish($"Vehicle lift lamps {index}", Locked);
@@ -129,15 +138,15 @@ namespace Schedule2.Properties
                     Box(landing, "Lift indicator", centre,
                         new Vector3(.61f, .125f, .05f), _signals[index], solid: false);
                 }
-                if (stop == 1)
+                if (stop > 0)
                     Sign(landing, "Vehicle lift header", new Vector3(0f, signalY, side * signalZ),
-                        facing, new Vector2(2.20f, .28f), "VEHICLE LIFT", steel);
+                        facing, new Vector2(2.20f, .28f), $"B{stop}  /  VEHICLE LIFT", steel);
                 // Terrain cells vary in size. Keep the surface controls on the face of the jamb.
-                // Keep the B1 posts alongside the shutter tracks. A post out in
+                // Keep the garage posts alongside the shutter tracks. A post out in
                 // the aisle catches the van's front corner as it backs into line.
                 float width = stop == 0 ? Mathf.Max(HalfWidth + .55f, entranceHalfSize.x - .32f) : GarageLayout.CallStationX;
                 float depth = stop == 0 ? Mathf.Max(HalfLength + 1.13f, entranceHalfSize.y + .23f) : GarageLayout.CallStationZ;
-                var panel = Child(landing, "Landing call station", new Vector3(side * width, Height(stop) + 1.30f, side * depth),
+                var panel = Child(landing, "Landing call station", new Vector3(side * width, 1.30f, side * depth),
                     facing);
                 // Ground the post and fasten the raised nameplate to the hood.
                 fittings.Block(steel, panel.localPosition + facing * new Vector3(0f, -1.266f, .025f),
@@ -153,37 +162,38 @@ namespace Schedule2.Properties
                 Box(panel, "Call button", new Vector3(0f, -.159f, -.09f), new Vector3(.15f, .11f, .045f),
                     yellow, solid: false);
                 Sign(panel, "Landing designation", new Vector3(0f, .46f, -.09f), Quaternion.identity,
-                    new Vector2(.63f, .20f), stop == 0 ? "STREET" : "B1 LIFT", steel);
+                    new Vector2(.63f, .20f), stop == 0 ? "STREET" : $"B{stop} LIFT", steel);
             }
-            upperTrim.Install(garage, _shaft, "Surface lift fittings");
-            lowerTrim.Install(garage, _lowerFrame, "B1 lift fittings");
+            for (int stop = 0; stop < Stops; stop++)
+                trims[stop].Install(garage, _frames[stop], GarageLayout.Landing(stop) + " lift fittings");
         }
 
-        private float Lower => _site.Floor.y - _site.Surface.y;
-        private float Height(int stop) => stop == 0 ? 0f : Lower;
+        private static int PanelStop(int index) => (index + 1) / 2;
+        private float Height(int stop) => _site.Landing(stop).y - _site.Surface.y;
         internal bool IsMoving => _motion is Motion.Moving or Motion.Turning;
         internal Quaternion BoardingFacing => _deck.rotation;
         internal bool InShaft(Vector3 position)
         {
-            if (!_site.IsGarageFloor(position)) return _site.IsLiftShaft(position);
-            var delta = Quaternion.Inverse(_lowerFrame.rotation) * (position - _site.Floor);
+            int floor = _site.FloorAt(position);
+            if (floor == 0) return _site.IsLiftShaft(position);
+            var delta = _frames[floor].InverseTransformPoint(position);
             return Mathf.Abs(delta.x) < HalfWidth && Mathf.Abs(delta.z) < HalfLength;
         }
         internal string DispatchStatus => !_owned ? "Locked" : Time.unscaledTime < _blockedUntil ? "Blocked" :
             _motion switch
             {
-                Motion.Moving => _stop == 0 ? "Descending to B1" : "Going up to street",
+                Motion.Moving => $"Going to {GarageLayout.Landing(_destination)}",
                 Motion.Turning => "Aligning turntable",
                 Motion.Closing => "Doors closing",
                 Motion.Opening => "Doors opening",
-                _ => Reserved ? "In use" : _stop == 0 ? "At street level" : "At B1"
+                _ => Reserved ? "In use" : _stop == 0 ? "At street level" : $"At B{_stop}"
             };
         internal bool Carries(Component car) => _cargoVehicle != null && _cargoVehicle == car;
         private bool Reserved => _remote != null || _reservation != null && (_motion != Motion.Idle || Time.unscaledTime < _reservedUntil);
 
         internal bool ReadyFor(Component car, int landing, float? approachYaw = null)
         {
-            if (!_owned || Reserved && _reservation != car) return false;
+            if ((uint)landing >= Stops || !_owned || Reserved && _reservation != car) return false;
             if (_motion != Motion.Idle)
             {
                 if (_reservation == car) Reserve(car);
@@ -195,8 +205,7 @@ namespace Schedule2.Properties
                 // containment only when closing the shutters, while still checking other vehicles.
                 var approaching = _stop == landing ? BodyOf(car) : null;
                 if (!VehicleOnDeck(out var occupant, approaching) || occupant != null) return false;
-                if (_stop != landing && (occupant != null ||
-                    Player.Local is { } player && InShaft(player.Position))) return false;
+                if (_stop != landing && DeckOccupied()) return false;
             }
             if (!Reserve(car)) return false;
             if (_stop == landing)
@@ -205,18 +214,18 @@ namespace Schedule2.Properties
                     Mathf.Abs(GarageLayout.ShortTurn(_yaw, approachYaw.Value)) < .1f) return true;
                 if (!VehicleOnDeck(out var existing) || existing != null || !SweepClear()) return false;
             }
-            Start(landing, approachYaw ?? 0f);
+            Start(landing, approachYaw ?? 0f, empty: true);
             return false;
         }
 
         internal bool SendVehicle(Component car, int destination, float? bayYaw = null)
         {
-            if (!Reserve(car) || _motion != Motion.Idle || _stop == destination || BodyOf(car) is not { } body ||
+            if ((uint)destination >= Stops || !Reserve(car) || _motion != Motion.Idle || _stop == destination || BodyOf(car) is not { } body ||
                 !VehicleOnDeck(out var cargo, docking: body) || cargo != body) return false;
             SecureVehicle(body, car);
-            float yaw = bayYaw.HasValue && destination == 1
+            float yaw = bayYaw.HasValue && destination > 0
                 ? GarageLayout.DockYaw(_site.Facing.eulerAngles.y, bayYaw.Value,
-                    Vector3.Dot(car.transform.forward, _shaft.forward) >= 0f) : 0f;
+                    Vector3.Dot(car.transform.forward, _deck.forward) >= 0f) : 0f;
             Start(destination, yaw);
             return true;
         }
@@ -257,12 +266,11 @@ namespace Schedule2.Properties
             }
         }
 
-        private Shutter Gate(BunkerGarage garage, Details fittings, string name, float bottom, float z,
+        private Shutter Gate(BunkerGarage garage, Details fittings, Transform parent, string name, float z,
             Material steel, Material slate, Material yellow)
         {
             float side = Mathf.Sign(z);
-            var parent = bottom == 0f ? _shaft : _lowerFrame;
-            var frame = Child(parent, name + " frame", new Vector3(0f, bottom, z),
+            var frame = Child(parent, name + " frame", new Vector3(0f, 0f, z),
                 Quaternion.Euler(0f, side > 0f ? 0f : 180f, 0f));
             foreach (float x in new[] { -HalfWidth - .12f, HalfWidth + .12f })
             {
@@ -280,11 +288,13 @@ namespace Schedule2.Properties
             }
             Box(frame, "Shutter motor housing", new Vector3(0f, DoorHeight + .14f, 0f),
                 new Vector3(BunkerGarageSite.LiftWidth + .42f, .28f, .34f), steel, solid: false);
-            var gate = Child(parent, name, new Vector3(0f, bottom, z));
-            var barrier = gate.gameObject.AddComponent<BoxCollider>();
+            var gate = Child(parent, name, new Vector3(0f, 0f, z));
+            // Roll the collision volume up with the panel. A full-height
+            // translating collider would enter the next garage while opening.
+            var curtain = Child(gate, "Roll-up curtain", Vector3.zero);
+            var barrier = curtain.gameObject.AddComponent<BoxCollider>();
             barrier.center = Vector3.up * (DoorHeight * .5f);
             barrier.size = new Vector3(BunkerGarageSite.LiftWidth + .14f, DoorHeight, .13f);
-            var curtain = Child(gate, "Roll-up curtain", Vector3.zero);
             Box(curtain, "Steel shutter", barrier.center, barrier.size, slate, solid: false, castsShadow: true);
             var ribs = new Details();
             for (int i = 0; i < 10; i++)
@@ -298,7 +308,7 @@ namespace Schedule2.Properties
 
         internal void Refresh(bool owned)
         {
-            if (owned && !_owned && _motion == Motion.Idle)
+            if (owned && !_owned && _motion == Motion.Idle && GameBridge.IsHost)
             {
                 _elapsed = 0f;
                 _motion = Motion.Opening;
@@ -312,32 +322,30 @@ namespace Schedule2.Properties
             if (_panelState is { } previous && previous == stateNow) return;
             for (int i = 0; i < _controls.Length; i++)
             {
-                int level = i == 0 ? 0 : 1;
+                int level = PanelStop(i);
                 var prompt = _controls[i] ??= InteractionPrompt.CreateBuilder(_panels[i])
                     .WithDisplayLocation(_promptAnchors[i])
                     .WithMessage("Vehicle lift").WithRange(2.75f).WithPriority(8).WithoutAngleLimit()
-                    .OnInteractionStarted(() => Call(level)).Build();
-                string action = !owned ? "Motor pool locked" : reserved ? "Delivery driver using lift" : _motion != Motion.Idle ? "Vehicle lift in use" :
-                    _stop != level ? "Call vehicle lift" : "Vehicle lift ready";
+                    .OnInteractionStarted(() => Press(level, false)).Build();
+                string action = !owned ? "Motor pool locked" : reserved && _remote?.Driver != false ? "Delivery driver using lift" :
+                    reserved || _motion != Motion.Idle ? "Vehicle lift in use" :
+                    _stop != level ? $"Call lift to {GarageLayout.Landing(level)}" : "Vehicle lift ready";
                 if (prompt.Message != action) prompt.SetMessage(action);
                 var state = owned && _motion == Motion.Idle && !reserved && _stop != level
                     ? InteractionPromptState.Default : InteractionPromptState.Label;
                 if (prompt.State != state) prompt.SetState(state);
                 UpdateIndicators(i, level, blocked, reserved);
             }
-            var cabin = _onboardControl ??= InteractionPrompt.CreateBuilder(_onboardPanel)
-                .WithDisplayLocation(_onboardAnchor)
-                .WithMessage("Vehicle lift").WithRange(2.30f).WithPriority(8).WithoutAngleLimit()
-                .OnInteractionStarted(() => Request(_stop)).Build();
-            string cabinAction = _stop == 0 ? "Lower vehicle lift" : "Raise vehicle lift";
-            if (cabin.Message != cabinAction) cabin.SetMessage(cabinAction);
-            var cabinState = owned && _motion == Motion.Idle && !reserved ? InteractionPromptState.Default : InteractionPromptState.Disabled;
-            if (cabin.State != cabinState) cabin.SetState(cabinState);
-            if (_onboardDisplay != null)
+            for (int i = 0; i < Stops; i++)
             {
-                string caption = !owned ? "LOCKED" : blocked ? "BLOCKED" : reserved ? "BUSY" :
-                    _motion != Motion.Idle ? "WAIT" : _stop == 0 ? "B1" : "STREET";
-                if (_onboardCaption != caption) _onboardDisplay.text = _onboardCaption = caption;
+                int level = i;
+                var cabin = _inside[i] ??= InteractionPrompt.CreateBuilder(_keys[i].gameObject)
+                    .WithDisplayLocation(_keys[i]).WithMessage($"Go to {GarageLayout.Landing(i)}")
+                    .WithRange(2.40f).WithPriority(10).WithoutAngleLimit()
+                    .OnInteractionStarted(() => Press(level, true)).Build();
+                var state = owned && _motion == Motion.Idle && !reserved && i != _stop
+                    ? InteractionPromptState.Default : InteractionPromptState.Disabled;
+                if (cabin.State != state) cabin.SetState(state);
             }
             _panelState = stateNow;
         }
@@ -348,7 +356,7 @@ namespace Schedule2.Properties
             {
                 Motion.Turning => "TURN",
                 Motion.Closing => _stop == level ? "CLOSING" : "WAIT",
-                Motion.Moving => _stop == 0 ? "DOWN" : "UP",
+                Motion.Moving => _destination > _stop ? "DOWN" : "UP",
                 Motion.Opening => _stop == level ? "OPENING" : "WAIT",
                 _ => reserved ? "BUSY" : _stop == level ? "READY" : "CALL"
             };
@@ -364,35 +372,65 @@ namespace Schedule2.Properties
             }
         }
 
-        private void Call(int landing)
+        private void Press(int destination, bool inside)
         {
-            if (_stop != landing) Request(landing);
+            if (Player.Local is not { } player || !player.IsLocal || destination == _stop) return;
+            var button = new LiftPose.Button { From = _stop, To = destination, Inside = inside };
+            if (GameBridge.IsHost) Request(player, button);
+            else CoopLink.Send(null, LiftChannel, button);
         }
 
-        private void Request(int stop)
+        private bool Aboard(Player player)
         {
-            if (!_owned || _motion != Motion.Idle || Reserved) return;
-            if (_stop != stop && (!VehicleOnDeck(out var parked) || parked != null))
+            var local = _deck.InverseTransformPoint(player.Position);
+            return Mathf.Abs(local.x) < HalfWidth && Mathf.Abs(local.z) < HalfLength && local.y is > -.3f and < 2.3f;
+        }
+
+        private bool DeckOccupied()
+        {
+            foreach (var player in Player.All)
+                if (player != null && Aboard(player)) return true;
+            return false;
+        }
+
+        private void Request(Player sender, LiftPose.Button button)
+        {
+            if (!_owned || _motion != Motion.Idle || Reserved || !button.Valid(_stop)) return;
+            if (button.Inside)
             {
-                _blockedUntil = Time.unscaledTime + 2f;
-                return;
+                if (!Aboard(sender)) return;
             }
-            Start(1 - _stop);
+            else
+            {
+                bool nearby = false;
+                for (int i = 0; i < _panels.Length; i++)
+                    if (PanelStop(i) == button.To &&
+                        (sender.Position - _panels[i].transform.position).sqrMagnitude < 3.5f * 3.5f) nearby = true;
+                if (!nearby) return;
+                if (DeckOccupied() || !VehicleOnDeck(out var parked) || parked != null)
+                {
+                    _blockedUntil = Time.unscaledTime + 2f;
+                    return;
+                }
+            }
+            Start(button.To, empty: !button.Inside);
         }
 
-        // Gates always close at the current landing, even when called empty from the other level.
-        private void Start(int destination, float yaw = 0f)
+        private bool _emptyCall;
+
+        private void Start(int destination, float yaw = 0f, bool empty = false)
         {
-            _turnOnly = destination == _stop;
-            _requestedYaw = destination == 1 ? yaw : 0f;
-            _blockedUntil = 0f;
-            _elapsed = 0f;
+            _destination = destination;
+            _emptyCall = empty;
+            _requestedYaw = destination == 0 ? 0f : GarageLayout.Normalize(yaw);
+            _blockedUntil = _elapsed = _sendAt = 0f;
             _motion = Motion.Closing;
         }
 
         internal void Tick()
         {
-            if (!_owned || FollowHost()) return;
+            if (!_owned) return;
+            if (!GameBridge.IsHost) { FollowHost(); return; }
             SendPose();
             if (_motion == Motion.Idle) return;
             float dt = Mathf.Min(Time.deltaTime, .07f);
@@ -401,7 +439,8 @@ namespace Schedule2.Properties
             switch (_motion)
             {
                 case Motion.Closing:
-                    if (!VehicleOnDeck(out var body, approaching: _cargo) || _cargo != null && body != null || PlayerInDoor())
+                    if (!VehicleOnDeck(out var body, approaching: _cargo) ||
+                        _cargo != null && body != null || _emptyCall && (body != null || DeckOccupied()) || PlayerInDoor())
                     {
                         _blockedUntil = Time.unscaledTime + 2f;
                         ReleaseVehicle();
@@ -414,7 +453,7 @@ namespace Schedule2.Properties
                     if (_elapsed < DoorTime) break;
                     if (_cargo == null && body != null) SecureVehicle(body);
                     _elapsed = 0f;
-                    if (_stop == 1) BeginTurn();
+                    if (_stop > 0) BeginTurn();
                     else _motion = Motion.Moving;
                     break;
                 case Motion.Turning:
@@ -429,17 +468,14 @@ namespace Schedule2.Properties
                     if (t >= 1f) FinishTurn();
                     break;
                 case Motion.Moving:
-                    float range = Mathf.Abs(Lower);
+                    float range = Mathf.Abs(Height(_destination) - Height(_stop));
                     float progress = Mathf.Clamp01(_elapsed / Mathf.Max(3.4f, range / 1.55f));
-                    MoveDeck(Mathf.SmoothStep(Height(_stop), Height(1 - _stop), progress));
+                    MoveDeck(progress >= 1f ? Height(_destination) :
+                        Mathf.SmoothStep(Height(_stop), Height(_destination), progress));
                     if (progress < 1f) break;
-                    _stop = 1 - _stop;
+                    _stop = _destination;
                     _elapsed = 0f;
-                    if (_stop == 1)
-                    {
-                        _turnOnly = true;
-                        BeginTurn();
-                    }
+                    if (_stop > 0) BeginTurn();
                     else OpenLanding();
                     break;
                 case Motion.Opening:
@@ -455,19 +491,24 @@ namespace Schedule2.Properties
             }
         }
 
+        // A departing turntable returns to zero before vertical movement.
+        // Do not lose the target bay orientation on a basement-to-basement trip.
+        private float TurnTarget => _stop == _destination ? _requestedYaw : 0f;
+
         private void BeginTurn()
         {
+            _checkTraffic = 0f;
             _turnStart = _yaw;
-            _turnSweep = GarageLayout.ShortTurn(_yaw, _requestedYaw);
+            _turnSweep = GarageLayout.ShortTurn(_yaw, TurnTarget);
             if (Mathf.Abs(_turnSweep) < .01f) FinishTurn();
             else _motion = Motion.Turning;
         }
 
         private void FinishTurn()
         {
-            RotateDeck(_requestedYaw);
+            RotateDeck(TurnTarget);
             _elapsed = 0f;
-            if (_turnOnly) OpenLanding();
+            if (_stop == _destination) OpenLanding();
             else _motion = Motion.Moving;
         }
 
@@ -497,7 +538,7 @@ namespace Schedule2.Properties
             {
                 if (GameBridge.GetMember(owned, "S1LandVehicle") is not Component car ||
                     car == null || car == _cargoVehicle) continue;
-                var point = car.transform.position - _site.Floor;
+                var point = car.transform.position - _site.Landing(_stop);
                 if (Mathf.Abs(point.y) > 2f || point.sqrMagnitude > 9.5f * 9.5f) continue;
                 if (BodyOf(car) != _cargo || _cargo == null) return false;
             }
@@ -509,7 +550,8 @@ namespace Schedule2.Properties
             var player = Player.Local;
             var point = player == null ? Vector3.zero : _deck.InverseTransformPoint(player.Position);
             _yaw = yaw;
-            _turntable.localRotation = _deck.localRotation = Quaternion.Euler(0f, yaw, 0f);
+            _deck.localRotation = Quaternion.Euler(0f, yaw, 0f);
+            if (_stop > 0) _turntables[_stop].localRotation = _deck.localRotation;
             CarryVehicle();
             Physics.SyncTransforms();
             if (player != null && Mathf.Abs(point.x) < HalfWidth && Mathf.Abs(point.z) < HalfLength &&
@@ -527,9 +569,8 @@ namespace Schedule2.Properties
             {
                 var gate = shutter.Gate;
                 var point = gate.localPosition;
-                point.y = Height(floor) + travel;
+                point.y = travel;
                 gate.localPosition = point;
-                // Roll the visual panel into its housing, keeping the blocker on its original path.
                 shutter.Curtain.localScale = new Vector3(1f, Mathf.Max(.001f, 1f - travel / DoorHeight), 1f);
                 gate.gameObject.SetActive(open < .999f);
             }
@@ -611,10 +652,14 @@ namespace Schedule2.Properties
 
         private bool PlayerInDoor()
         {
-            if (Player.Local is not { } player) return false;
-            var local = _deck.InverseTransformPoint(player.Position);
-            return Mathf.Abs(local.x) < HalfWidth + .12f &&
-                Mathf.Abs(Mathf.Abs(local.z) - HalfLength) < .39f && Mathf.Abs(local.y) < 2.28f;
+            foreach (var player in Player.All)
+            {
+                if (player == null) continue;
+                var local = _deck.InverseTransformPoint(player.Position);
+                if (Mathf.Abs(local.x) < HalfWidth + .12f &&
+                    Mathf.Abs(Mathf.Abs(local.z) - HalfLength) < .39f && Mathf.Abs(local.y) < 2.28f) return true;
+            }
+            return false;
         }
 
         private void MoveDeck(float height)
@@ -680,7 +725,7 @@ namespace Schedule2.Properties
         {
             ReleaseVehicle();
             foreach (var control in _controls) control?.Dispose();
-            _onboardControl?.Dispose();
+            foreach (var key in _inside) key?.Dispose();
             if (_collider != null) _collider.enabled = false;
         }
     }

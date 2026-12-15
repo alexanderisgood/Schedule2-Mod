@@ -290,7 +290,7 @@ namespace Schedule2.Logistics
                     return Place(job, bay, SavedContents(job), null) ? "Ready to unload" : "Preparing van";
                 }
                 if (GameBridge.GetMember(car, "IsPlayerOwned") is true ||
-                    (car.transform.position - bay.Marker.position).sqrMagnitude > 25f) return "Check van";
+                    !bay.AtMarker(car, 5f)) return "Check van";
                 if (bay.IsBlocked(job.VanId)) return "Waiting for bay";
                 if (!Ready(car)) return "Loading van";
                 van = new Parked(car);
@@ -315,7 +315,7 @@ namespace Schedule2.Logistics
             }
             if (!Ready(van.Car)) return "Loading van";
             if (GameBridge.GetMember(van.Car, "IsPlayerOwned") is true ||
-                (van.Car.transform.position - bay.Marker.position).sqrMagnitude > 25f) return "Check van";
+                !bay.AtMarker(van.Car, 5f)) return "Check van";
             if (van.Door == null || !van.Door.Active)
             {
                 van.Door?.Dispose();

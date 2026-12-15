@@ -4,6 +4,7 @@ using S1API.PhoneApp;
 using Schedule2.Config;
 using Schedule2.Core.Clinic;
 using Schedule2.Core.Opioids;
+using Schedule2.Minigame;
 using Schedule2.Products;
 using Schedule2.UI;
 using UnityEngine;
@@ -28,6 +29,7 @@ namespace Schedule2.Clinic
         private Text? _pickup;
         private Text? _mapLabel;
         private Button? _mapButton;
+        private Text? _seeds;
         private Button? _checkIn;
         private Text? _checkInLabel;
 
@@ -85,9 +87,13 @@ namespace Schedule2.Clinic
                 _shared = Label(panel, "", 21, ClinicUI.SecondaryPrint, .53f, .337f, .945f, .395f, right: true);
                 _trust = Label(panel, "", 21, ClinicUI.SecondaryPrint, .055f, .272f, .5f, .337f, bold: true);
                 _heat = Label(panel, "", 21, ClinicUI.SecondaryPrint, .51f, .272f, .945f, .337f, bold: true, right: true);
-                var note = Box("Pickup note", panel, ClinicUI.Mint, .04f, .13f, .96f, .269f);
+                var note = Box("Pickup note", panel, ClinicUI.Mint, .04f, .194f, .96f, .269f);
                 ClinicUI.Round(note.GetComponent<Image>());
-                _pickup = Label(note, "Checking appointment status…", 23, ClinicUI.Print, .045f, .06f, .955f, .94f);
+                _pickup = Label(note, "Checking appointment status…", 19, ClinicUI.Print, .045f, .04f, .955f, .96f);
+                var seeds = ClinicUI.ClinicButton("Mara's seeds", panel, "Poppy seeds · Checking…", 20, ShowSeeds, out Text seedLabel);
+                _seeds = seedLabel;
+                ClinicUI.Fit(seedLabel, 14);
+                ClinicUI.Stretch(seeds.GetComponent<RectTransform>(), new Vector2(.04f, .121f), new Vector2(.96f, .186f));
                 _mapButton = ClinicUI.ClinicButton("Show on map", panel, "Locating clinic…", 27, OpenMap, out Text mapLabel);
                 _mapLabel = mapLabel;
                 ClinicUI.Stretch(_mapButton.GetComponent<RectTransform>(), new Vector2(.04f, .021f), new Vector2(.49f, .11f));
@@ -146,6 +152,7 @@ namespace Schedule2.Clinic
             }
             if (!ClinicModule.Synced)
             {
+                if (_seeds != null) _seeds.text = "Poppy seeds · Syncing";
                 _quota.text = "Syncing";
                 _shared.text = _heat.text = _trust.text = "";
                 foreach (Text label in _availability) label.text = "—";
@@ -156,6 +163,12 @@ namespace Schedule2.Clinic
             var state = ClinicModule.State;
             int now = ClinicModule.Now;
             int rank = ClinicModule.Rank;
+            if (_seeds != null)
+            {
+                string? missing = state.MissingSeedRequirement(rank);
+                _seeds.text = missing != null ? $"Poppy seeds · {missing}" :
+                    AtSeedStand ? "Browse Mara's poppy seeds" : "Find Mara's seeds on map";
+            }
             int filled = state.DailyScripts(now);
             int limit = OpioidEconomyRules.MaxClinicScriptsPerDay;
             var today = state.CodeineToday(now);
@@ -202,21 +215,47 @@ namespace Schedule2.Clinic
         private void CheckIn()
         {
             if (ClinicModule.CheckVisit() != null) { RefreshStatus(); return; }
+            ClosePhone(ClinicModule.OpenIntake, "Check in at the reception desk.");
+        }
+
+        private static bool AtSeedStand => S1API.Entities.Player.Local is { } player && SeedDealer.AtStand(player.Position);
+
+        private void ShowSeeds()
+        {
+            if (!ClinicModule.Ready || !ClinicModule.Synced) return;
+            if (ClinicModule.SeedsUnlocked && !AtSeedStand)
+            {
+                OpenMap(seeds: true);
+                return;
+            }
+            ClosePhone(() =>
+            {
+                if (!ClinicModule.SeedsUnlocked) ScamMinigameUI.ShowNotice(ClinicModule.SeedLockHint);
+                else ScamMinigameUI.OpenSeedDealer();
+            }, "Visit Mara outside Vance Walk-In.");
+        }
+
+        private void ClosePhone(Action action, string fallback)
+        {
             try
             {
                 var phone = GameBridge.NativeSingleton("ScheduleOne.UI.Phone.Phone");
                 var close = phone?.GetType().GetMethod("SetIsOpen", new[] { typeof(bool) });
-                if (close == null) { if (_pickup != null) _pickup.text = "Check in at the reception desk."; return; }
+                if (close == null) { if (_pickup != null) _pickup.text = fallback; return; }
                 CloseApp();
                 close.Invoke(phone, new object[] { false });
-                ClinicModule.OpenIntake();
+                action();
             }
             catch (Exception error) { ClinicUI.ReportFailure("VanceCare check-in", error); }
         }
 
-        private void OpenMap()
+        private void OpenMap() => OpenMap(false);
+
+        private void OpenMap(bool seeds)
         {
-            if (ClinicLocation.MapMarker is not { IsUIReady: true, IsRemoved: false } marker) return;
+            var target = seeds && ClinicLocation.SeedMarker is { IsUIReady: true, IsRemoved: false } stand
+                ? stand : ClinicLocation.MapMarker;
+            if (target is not { IsUIReady: true, IsRemoved: false } marker) return;
             CloseApp();
             try
             {
