@@ -8,6 +8,14 @@ namespace Schedule2.Core.Logistics
         public const float Rise = 4.10f;
         public const float FreightX = 3.54f;
         public const float FreightZ = 13.04f;
+        // Just to the right of the B1 service lift, clear of the centre lane.
+        public const float ManagerX = 1.20f, ManagerZ = -7.42f;
+
+        public static int WaitingLevel(int slot, bool manager, float? lockerHeight)
+        {
+            int fallback = manager ? 2 : IdlePoint(slot).Level;
+            return lockerHeight.HasValue ? LockerLevel(lockerHeight.Value, fallback) : fallback;
+        }
 
         // Use the two sides of the central hall so waiting workers never occupy a rack.
         // B1 has the service shaft at the south end. Only B2 and B3 have space beyond

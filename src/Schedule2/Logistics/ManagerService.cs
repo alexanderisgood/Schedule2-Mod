@@ -27,7 +27,7 @@ namespace Schedule2.Logistics
 
     // Like a driver, a manager has a native employee, home, pay state and save ID.
     // The host creates the employee directly, without paying Manny's Handler fee.
-    internal static class ManagerService
+    internal static partial class ManagerService
     {
         private static readonly Log Logger = new("Schedule2.Managers");
         private static readonly HashSet<string> Warnings = new();
@@ -84,18 +84,30 @@ namespace Schedule2.Logistics
             return SetMember(worker, "DailyWage", (float)ManagerOrder.DailyWage);
         }
 
-        internal static string Hire(string code)
+        internal static string? HiringProblem(string code) => CheckHire(code, out _, out _);
+
+        private static string? CheckHire(string code, out PropertyWrapper? property, out object? building)
         {
+            property = null;
+            building = null;
             if (!DispatchModule.Ready || !GameBridge.IsHost || _hiring || ManagerSaveData.Orders == null)
                 return "Host only. Wait until the save is loaded.";
-            var property = Owned(code);
-            if (property == null || Native(property) is not { } building) return "Property unavailable.";
+            property = Owned(code);
+            building = Native(property);
+            if (property == null || building == null) return "Property unavailable.";
             int staff = Members(building, "Employees").Count();
             bool filled = Worker(property) != null;
             float balance = Money.GetOnlineBalance();
             if (!ManagerOrder.CanHire(code, true, filled, staff, property.EmployeeCapacity, balance))
                 return filled ? "This site already has a Manager." : staff >= property.EmployeeCapacity ?
                     "No employee slots left." : "Need $20,000 in the bank.";
+            return null;
+        }
+
+        internal static string Hire(string code)
+        {
+            var problem = CheckHire(code, out var property, out var building);
+            if (problem != null || property == null || building == null) return problem ?? "Property unavailable.";
             if (GameBridge.NativeSingleton("ScheduleOne.Employees.EmployeeManager") is not { } manager ||
                 Method(manager, "CreateEmployee_Server", 10) is not { } create ||
                 Method(manager, "GetRandomAppearance", 3) is not { } look ||
@@ -108,18 +120,17 @@ namespace Schedule2.Logistics
                 object?[] appearance = { true, 0, null }, names = { true, null, null };
                 look.Invoke(manager, appearance);
                 name.Invoke(manager, names);
-                var idle = Members(building, "EmployeeIdlePoints").OfType<Transform>().Where(t => t != null).ToArray();
-                var point = idle.Length == 0 ? null : idle[staff % idle.Length];
+                if (!MeetingPoint(code, building, out var position, out var rotation))
+                    return "The meeting point isn't ready yet. No charge.";
                 string id = ManagerOrder.IdPrefix + Guid.NewGuid().ToString("N");
                 object?[] args = { building, type, names[1], names[2], id, true, appearance[1],
-                    point == null ? property.ExteriorSpawnPosition : point.position,
-                    point == null ? Quaternion.identity : point.rotation, Guid.NewGuid().ToString() };
+                    position, rotation, Guid.NewGuid().ToString() };
                 if (create.Invoke(manager, args) is not { } worker || ReadString(worker, "ID") != id)
                     return "No employee created. No charge.";
                 _active = true;
                 SetWage(worker);
                 Money.CreateOnlineTransaction("Manager hire", -ManagerOrder.HiringFee, 1, property.PropertyName);
-                return "Hired. Assign a locker and supply $1,500 daily.";
+                return $"Meet {ReadString(worker, "FullName", "your Manager")} {MeetingPlace(code)}. Assign a locker in Dispatch under Managers.";
             }
             catch (Exception error) { Report(code, error); return "Check the roster and bank before retrying."; }
             finally { _hiring = false; }
@@ -144,7 +155,7 @@ namespace Schedule2.Logistics
 
         private static bool Paid(object worker)
         {
-            if (!SetWage(worker) || Method(worker, "GetHome", 0)?.Invoke(worker, null) == null) return false;
+            if (!SetWage(worker) || Home(worker) == null) return false;
             if (GameBridge.GetMember(worker, "PaidForToday") is true) return true;
             if (Method(worker, "IsPayAvailable", 0)?.Invoke(worker, null) is not true ||
                 Method(worker, "RemoveDailyWage", 0) is not { } debit || Method(worker, "SetIsPaid", 0) is not { } paid)

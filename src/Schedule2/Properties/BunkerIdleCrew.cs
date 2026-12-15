@@ -26,11 +26,16 @@ namespace Schedule2.Properties
         private sealed class Entry
         {
             internal readonly Component Worker;
+            internal readonly bool Manager;
             internal DispatchNative.Courier? Walker;
             internal Vector3? Home;
             internal bool Placed, Waiting;
             internal float Retry, NextPlacement;
-            internal Entry(Component worker) => Worker = worker;
+            internal Entry(Component worker)
+            {
+                Worker = worker;
+                Manager = ManagerService.IsManager(worker);
+            }
         }
 
         internal BunkerIdleCrew(BunkerSite site, object property, Transform?[] anchors)
@@ -72,10 +77,11 @@ namespace Schedule2.Properties
                 GameBridge.GetMember(worker, "AssignedProperty") is not { } property ||
                 DispatchNative.ReadString(property, "PropertyCode") != BunkerProperty.Code ||
                 GameBridge.GetMember(worker, "EmployeeIndex") is not int slot || (uint)slot >= _anchors.Length ||
-                _anchors[slot] is not { } anchor || anchor == null ||
-                GameBridge.GetMember(worker, "WaitOutside") is not { } idle) return;
+                _anchors[slot] is not { } anchor || anchor == null) return;
             var entry = _entries[slot];
             if (entry == null || entry.Worker != worker) entry = _entries[slot] = new Entry(worker);
+            var idle = GameBridge.GetMember(worker, "WaitOutside");
+            if (idle == null && !entry.Manager) return;
             var home = DispatchNative.Method(worker, "GetHome", 0)?.Invoke(worker, null) as Component;
             Vector3? locker = home != null && _site.ContainsInterior(home.transform.position)
                 ? home.transform.position : null;
@@ -83,10 +89,10 @@ namespace Schedule2.Properties
             if (changed)
             {
                 if (entry.Home == locker && Time.unscaledTime < entry.NextPlacement) return;
-                var fallback = BunkerLayout.IdlePoint(slot);
-                int level = locker.HasValue ? BunkerLayout.LockerLevel(_site.InteriorOffset(locker.Value).y, fallback.Level) : fallback.Level;
+                int level = BunkerLayout.WaitingLevel(slot, entry.Manager,
+                    locker.HasValue ? _site.InteriorOffset(locker.Value).y : null);
                 entry.Home = locker;
-                entry.Placed = Place(anchor, slot, level, locker);
+                entry.Placed = Place(anchor, slot, level, locker, entry.Manager);
                 entry.NextPlacement = Time.unscaledTime + 4f;
                 if (!entry.Placed) return;
                 entry.Retry = 0;
@@ -94,12 +100,13 @@ namespace Schedule2.Properties
 
             // Loaded employees may hold an old reference to the template's street
             // marker even after EmployeeIdlePoints has been expanded by S1API.
-            if (GameBridge.GetMember(idle, "IdlePoint") as Transform != anchor)
+            if (idle != null && GameBridge.GetMember(idle, "IdlePoint") as Transform != anchor)
             {
                 if (!DispatchNative.SetMember(idle, "IdlePoint", anchor)) return;
                 changed = true;
             }
-            bool waiting = GameBridge.GetMember(idle, "Active") is true;
+            // Managers skip the native Handler work loop, which normally starts WaitOutside.
+            bool waiting = entry.Manager || idle != null && GameBridge.GetMember(idle, "Active") is true;
             bool start = waiting && !entry.Waiting;
             entry.Waiting = waiting;
             if (!waiting || !worker.gameObject.activeInHierarchy || Time.unscaledTime < entry.Retry) return;
@@ -123,7 +130,7 @@ namespace Schedule2.Properties
             else walker.SetDestination(anchor.position);
         }
 
-        private bool Place(Transform anchor, int slot, int level, Vector3? locker)
+        private bool Place(Transform anchor, int slot, int level, Vector3? locker, bool manager)
         {
             float height = level * BunkerLayout.Rise;
             bool Try(Vector3 local, float yaw)
@@ -141,6 +148,9 @@ namespace Schedule2.Properties
                 anchor.SetPositionAndRotation(floor.position, _site.Facing * Quaternion.Euler(0, yaw, 0));
                 return true;
             }
+
+            if (manager && !locker.HasValue &&
+                Try(new Vector3(BunkerLayout.ManagerX, height, BunkerLayout.ManagerZ), -90f)) return true;
 
             // Prefer a dedicated hall spot on the correct deck. If the whole crew
             // shares a floor, also sample clear walkable space around their lockers.

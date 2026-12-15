@@ -1,3 +1,5 @@
+using System.Linq;
+using Schedule2.Assets;
 using Schedule2.Core.Logistics;
 using UnityEngine;
 using static Schedule2.Properties.BunkerGarage;
@@ -10,7 +12,41 @@ namespace Schedule2.Properties
     internal static class BunkerFitout
     {
         internal static readonly float[] HallLights = { -7.45f, -3.65f, .35f, 4.40f, 8.63f };
-        internal static readonly float[] RoomLights = { -4.1f, 7.35f };
+
+        // The shell spans all three floors in a single mesh. Retain some textured
+        // bounce light at night even when the renderer drops distant local lights.
+        // Only the underground instance gets these materials, never the shared prefab.
+        internal static Material? AddSurfaceFill(GameObject shell, LandingFinishes finish)
+        {
+            Material? concrete = null;
+            foreach (var renderer in GameBridge.ComponentsInHierarchy<MeshRenderer>(shell.transform))
+            {
+                var materials = BundleLoader.Materials(renderer).ToArray();
+                bool changed = false;
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    var source = materials[i];
+                    if (source == null || !source.HasProperty("_EmissionMap") ||
+                        !source.HasProperty("_EmissionColor")) continue;
+                    var texture = source.mainTexture;
+                    if (texture == null) continue;
+                    bool wall = texture.name == "label_bunker_concrete";
+                    if (!wall && texture.name is not ("label_bunker_receiving_floor" or
+                        "label_bunker_lab_floor" or "label_bunker_utility_floor")) continue;
+
+                    var surface = new Material(source) { name = source.name + " (underground)" };
+                    finish.Remember(surface);
+                    surface.EnableKeyword("_EMISSION");
+                    surface.SetTexture("_EmissionMap", texture);
+                    surface.SetColor("_EmissionColor", new Color(.37f, .38f, .39f).linear * (wall ? 1f : .6f));
+                    materials[i] = surface;
+                    if (wall) concrete = surface;
+                    changed = true;
+                }
+                if (changed) GameBridge.SetUnityArray(renderer, "sharedMaterials", materials);
+            }
+            return concrete;
+        }
 
         internal static void Build(BunkerSite site, Transform root, LandingFinishes finish)
         {
@@ -36,11 +72,11 @@ namespace Schedule2.Properties
                 foreach (float z in HallLights)
                     Light(0, z, .46f, level == 2 && z < -7 ? .65f : 1.66f);
                 if (level > 0) Light(level == 1 ? 2.625f : -2.625f, 6.05f, 1.82f, .42f);
+                foreach (var (x, z, _) in BunkerRoomLighting.Fixtures())
+                    Light(x, z, 2.2f, .43f);
 
                 foreach (int side in new[] { -1, 1 })
                 {
-                    foreach (float z in RoomLights) Light(side * 8.38f, z, 2.2f, .43f);
-
                     // The nearest louvre is still behind the back edge of the last tile (11.25).
                     float x = side * 9.47f;
                     Part(finish.Dark, x, 3.54f, 11.334f, 2.15f, .45f, .044f);

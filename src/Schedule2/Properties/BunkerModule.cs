@@ -624,6 +624,7 @@ namespace Schedule2.Properties
 
         internal static FreightLift? Freight => _gridsReady && _property?.IsOwned == true ? _world?.Freight : null;
         internal static BunkerGarage? Garage => _gridsReady && _property?.IsOwned == true ? _world?.Garage : null;
+        internal static BunkerSite? ReadySite => _gridsReady && _property?.IsOwned == true ? _site : null;
 
         internal static bool IsBunker(PropertyWrapper property) => property.PropertyCode == Code;
 

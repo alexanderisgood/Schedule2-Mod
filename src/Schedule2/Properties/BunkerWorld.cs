@@ -101,6 +101,15 @@ namespace Schedule2.Properties
                 int wing = garage != null && site.InteriorOffset(garage.Site.Floor).x < 0f ? 1 : -1;
                 var finishes = new LandingFinishes(concrete, _landingAssets.Add);
                 BunkerFitout.Build(site, _root.transform, finishes);
+                var interiorConcrete = concrete;
+                try
+                {
+                    interiorConcrete = BunkerFitout.AddSurfaceFill(shell, finishes) ?? concrete;
+                }
+                catch (System.Exception error)
+                {
+                    Logger.Warning($"Using direct bunker lighting only. {error.GetBaseException().Message}");
+                }
                 FreightLift? freight = null;
                 try
                 {
@@ -120,7 +129,7 @@ namespace Schedule2.Properties
                     {
                         Logger.Warning($"Market tunnel unavailable. {error.GetBaseException().Message}");
                     }
-                    if (OpenRearWalls(shell, garage != null, freight != null ? wing : 0, tunnel?.X, concrete))
+                    if (OpenRearWalls(shell, garage != null, freight != null ? wing : 0, tunnel?.X, interiorConcrete))
                     {
                         Freight = freight;
                         _market = tunnel;
@@ -128,7 +137,7 @@ namespace Schedule2.Properties
                     else
                     {
                         tunnel?.Dispose();
-                        if (garage != null && !OpenRearWalls(shell, true, 0, null, concrete))
+                        if (garage != null && !OpenRearWalls(shell, true, 0, null, interiorConcrete))
                         {
                             garage.Dispose();
                             garage = null;
@@ -577,9 +586,12 @@ namespace Schedule2.Properties
                 var white = level == 1 ? new Color(.89f, .97f, 1f) : new Color(1f, .91f, .79f);
                 foreach (float z in BunkerFitout.HallLights)
                     AddCeilingLight(group.transform, _site.At(new Vector3(0f, height, z)), white, 7.4f, 3.4f * InteriorBrightness);
-                foreach (float x in new[] { -8.38f, 8.38f })
-                foreach (float z in BunkerFitout.RoomLights)
-                    AddCeilingLight(group.transform, _site.At(new Vector3(x, height, z)), white, 10.8f, 4.6f * InteriorBrightness);
+                float roomHeight = level * BunkerSite.FloorRise + BunkerRoomLighting.Height;
+                var roomWhite = level == 1 ? new Color(.94f, .98f, 1f) : new Color(1f, .97f, .92f);
+                foreach (var (x, z, intensity) in BunkerRoomLighting.Fixtures())
+                    AddCeilingLight(group.transform, _site.At(new Vector3(x, roomHeight, z)), roomWhite,
+                        BunkerRoomLighting.Range, intensity * InteriorBrightness,
+                        BunkerRoomLighting.InnerAngle, BunkerRoomLighting.OuterAngle);
                 group.SetActive(false);
             }
 
@@ -599,18 +611,20 @@ namespace Schedule2.Properties
             }
             _stairLights.SetActive(false);
             AddCeilingLight(_root.transform, _site.Position + _site.EntranceFacing * new Vector3(0f, 2.59f, -2.20f),
-                new Color(1f, .88f, .67f), 5.7f, 2.1f);
+                new Color(1f, .88f, .67f), 5.7f, 2.1f, 54f, 116f);
         }
 
-        private static void AddCeilingLight(Transform parent, Vector3 position, Color color, float range, float intensity)
+        private static void AddCeilingLight(Transform parent, Vector3 position, Color color, float range,
+            float intensity, float innerAngle = 92f, float outerAngle = 138f)
         {
             var fixture = new GameObject("Overhead light");
             fixture.transform.SetParent(parent, false);
             fixture.transform.SetPositionAndRotation(position, Quaternion.Euler(90f, 0f, 0f));
             var light = fixture.AddComponent<Light>();
             light.type = LightType.Spot;
-            light.spotAngle = range >= 7f ? 138f : 116f;
-            light.innerSpotAngle = range >= 7f ? 92f : 54f;
+            light.spotAngle = outerAngle;
+            light.innerSpotAngle = innerAngle;
+            light.shadows = LightShadows.None;
             light.range = range;
             light.intensity = intensity;
             light.color = color;

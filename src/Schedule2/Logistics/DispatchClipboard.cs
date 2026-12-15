@@ -35,7 +35,9 @@ namespace Schedule2.Logistics
         private static Component? _lastPanel;
         private static LabClipboard? _lab;
         private readonly RectTransform _root;
-        private readonly DispatchSaveData.DeliveryDriver _driver;
+        private readonly DispatchSaveData.DeliveryDriver? _driver;
+        private readonly Component? _manager;
+        private Component? _managerHome;
         private readonly Button? _buttonStyle;
         private readonly Graphic? _nativeLabel;
         private readonly List<GameObject> _hiddenRows = new();
@@ -45,10 +47,12 @@ namespace Schedule2.Logistics
         private Graphic? _loadCount;
         private int _shownRemaining;
 
-        private DispatchClipboard(RectTransform root, DispatchSaveData.DeliveryDriver driver, Button? style, Graphic? nativeLabel)
+        private DispatchClipboard(RectTransform root, DispatchSaveData.DeliveryDriver? driver, Component? manager,
+            Button? style, Graphic? nativeLabel)
         {
             _root = root;
             _driver = driver;
+            _manager = manager;
             _buttonStyle = style;
             _nativeLabel = nativeLabel;
         }
@@ -74,16 +78,16 @@ namespace Schedule2.Logistics
             if (__instance is Component management) _management = management;
         }
 
-        private static DispatchSaveData.DeliveryDriver? SelectedDriver(object management)
+        private static object? SingleSelection(object management)
         {
-            if (DispatchSaveData.Drivers is not { Count: > 0 }) return null;
             using var selected = DispatchNative.Members(management, "Configurables").GetEnumerator();
             if (!selected.MoveNext()) return null;
             var candidate = selected.Current;
-            return selected.MoveNext() ? null : DriverFor(candidate);
+            return selected.MoveNext() ? null : candidate;
         }
 
-        private static void Bind(Component management, Component panel, DispatchSaveData.DeliveryDriver driver)
+        private static void Bind(Component management, Component panel, DispatchSaveData.DeliveryDriver? driver,
+            Component? manager)
         {
             try
             {
@@ -98,8 +102,9 @@ namespace Schedule2.Logistics
                 var nativeButton = GameBridge.ComponentsInHierarchy<Button>(routes.transform).FirstOrDefault();
                 var nativeLabel = GameBridge.Hierarchy(routes.transform).Select(node =>
                     GameBridge.GetNativeComponent(node.gameObject, NativeText) as Graphic).FirstOrDefault(label => label != null);
-                var root = Panel(nativeRect.parent, "Delivery Driver assignments", Color.clear, 0f, 0f, 1f, 1f);
-                var clipboard = new DispatchClipboard(root, driver, nativeButton, nativeLabel);
+                string role = manager != null ? "Manager" : "Delivery Driver";
+                var root = Panel(nativeRect.parent, role + " assignments", Color.clear, 0f, 0f, 1f, 1f);
+                var clipboard = new DispatchClipboard(root, driver, manager, nativeButton, nativeLabel);
                 _instance = clipboard;
                 root.SetSiblingIndex(nativeRect.GetSiblingIndex());
                 var layout = root.gameObject.AddComponent<LayoutElement>();
@@ -130,36 +135,50 @@ namespace Schedule2.Logistics
                     if (root.anchorMin.y == root.anchorMax.y && root.rect.height < layout.minHeight)
                         root.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, layout.minHeight);
                 }
-                clipboard.ShowDriver();
+                if (manager != null) clipboard.ShowManager();
+                else clipboard.ShowDriver();
                 clipboard.HideRow(routes.gameObject);
                 if (stations != null) clipboard.HideRow(stations.gameObject);
-                ReplaceHeading(management);
-                Logger.Msg($"Opened the native Delivery Driver clipboard for {DispatchModule.Name(driver.Id)}.");
+                ReplaceHeading(management, role);
+                Logger.Msg($"Opened the native {role} clipboard.");
             }
             catch (Exception error)
             {
                 Clear();
-                ClinicUI.ReportFailure("Delivery Driver clipboard", error);
+                ClinicUI.ReportFailure("Employee clipboard", error);
             }
         }
 
-        private static DispatchSaveData.DeliveryDriver? DriverFor(object? configurable)
+        private static (DispatchSaveData.DeliveryDriver? Driver, Component? Manager) Selection(object management)
         {
-            if (configurable == null || DispatchSaveData.Drivers is not { Count: > 0 } drivers)
-                return null;
-
-            var id = EmployeeId(configurable, Employee);
-            return id == null ? null : drivers.Find(driver => driver.Id == id);
+            if (SingleSelection(management) is not { } candidate ||
+                EmployeeComponent(candidate, Employee) is not { } worker) return default;
+            string id = DispatchNative.ReadString(worker, "ID");
+            if (id.Length == 0) return default;
+            if (ManagerService.IsManager(id)) return (null, worker);
+            return (DispatchSaveData.Drivers?.Find(d => d.Id == id), null);
         }
 
-        internal static string? EmployeeId(object configurable, string employeeType)
+        private static Component? EmployeeComponent(object configurable, string employeeType)
         {
             object? employee = GameBridge.GetGameType(employeeType) is { } type ? DispatchNative.Cast(configurable, type) : null;
             if (employee == null && GameBridge.GetMember(configurable, "Transform") is Transform owner && owner != null)
                 employee = GameBridge.GetNativeComponent(owner.gameObject, employeeType);
-            if (employee is not Component npc || npc == null) return null;
-            string id = DispatchNative.ReadString(employee, "ID");
+            return employee is Component npc && npc != null ? npc : null;
+        }
+
+        internal static string? EmployeeId(object configurable, string employeeType)
+        {
+            if (EmployeeComponent(configurable, employeeType) is not { } npc) return null;
+            string id = DispatchNative.ReadString(npc, "ID");
             return string.IsNullOrEmpty(id) ? null : id;
+        }
+
+        private static string? CustomRole(object? candidate)
+        {
+            if (candidate == null || EmployeeId(candidate, Employee) is not { } id) return null;
+            if (ManagerService.IsManager(id)) return "Manager";
+            return DispatchSaveData.Drivers?.Exists(d => d.Id == id) == true ? "Delivery Driver" : null;
         }
 
         private static void UpdateHeading(object __instance)
@@ -167,13 +186,12 @@ namespace Schedule2.Logistics
             try
             {
                 CaptureManagement(__instance);
-                if (SelectedDriver(__instance) == null) return;
-                ReplaceHeading(__instance);
+                if (CustomRole(SingleSelection(__instance)) is { } role) ReplaceHeading(__instance, role);
             }
-            catch (Exception error) { ClinicUI.ReportFailure("Delivery Driver clipboard heading", error); }
+            catch (Exception error) { ClinicUI.ReportFailure("Employee clipboard heading", error); }
         }
 
-        private static void ReplaceHeading(object management)
+        private static void ReplaceHeading(object management, string role)
         {
             Transform? canvas = GameBridge.GetMember(management, "Canvas") switch
             {
@@ -181,33 +199,33 @@ namespace Schedule2.Logistics
                 GameObject gameObject => gameObject.transform,
                 _ => (management as Component)?.transform
             };
-            if (canvas != null) ReplaceLabel(canvas, "1x Handler", "1x Delivery Driver");
+            if (canvas != null) ReplaceLabel(canvas, "1x Handler", "1x " + role);
             if (GameBridge.GetMember(management, "EquippedClipboard") is Component clipboard && clipboard != null)
-                ReplaceLabel(clipboard.transform, "1x Handler", "1x Delivery Driver");
+                ReplaceLabel(clipboard.transform, "1x Handler", "1x " + role);
         }
 
         private static void UpdatePrompt(object __instance)
         {
             try
             {
-                if (!DispatchModule.Ready || DispatchSaveData.Drivers is not { Count: > 0 } ||
+                if (!DispatchModule.Ready ||
                     GameBridge.GetMember(__instance, "_currentPromptMessage") is not string message ||
                     message != "Manage Handler") return;
                 using var selected = DispatchNative.Members(__instance, "SelectedConfigurables").GetEnumerator();
                 var candidate = selected.MoveNext() ? selected.Current : GameBridge.GetMember(__instance, "HoveredConfigurable");
-                if (candidate == null || selected.MoveNext() || DriverFor(candidate) == null) return;
+                if (candidate == null || selected.MoveNext() || CustomRole(candidate) is not { } role) return;
 
                 DispatchNative.Method(__instance, "SetCrosshairPromptMessage", 1)
-                    ?.Invoke(__instance, new object[] { "Manage Delivery Driver" });
+                    ?.Invoke(__instance, new object[] { "Manage " + role });
                 if (GameBridge.GetMember(candidate, "WorldspaceUI") is Component world && world != null &&
-                    ReplaceLabel(world.transform, "Assigned Packaging Stations", "Delivery Driver") &&
+                    ReplaceLabel(world.transform, "Assigned Packaging Stations", role) &&
                     GameBridge.GetNativeComponent(world.gameObject, PackagerBadge) is { } badge)
                 {
                     foreach (var station in DispatchNative.Members(badge, "StationRects").OfType<RectTransform>())
                         if (station != null) station.gameObject.SetActive(false);
                 }
             }
-            catch (Exception error) { ClinicUI.ReportFailure("Delivery Driver clipboard prompt", error); }
+            catch (Exception error) { ClinicUI.ReportFailure("Employee clipboard prompt", error); }
         }
 
         private static bool ReplaceLabel(Transform root, string original, string replacement)
@@ -272,17 +290,23 @@ namespace Schedule2.Logistics
                     if (_handlerPanel == null) _lab = LabClipboard.Find(management, loaded);
                 }
                 if (_lab != null) { _lab.Refresh(); return; }
-                if (_handlerPanel == null || DispatchSaveData.Drivers is not { Count: > 0 })
+                if (_handlerPanel == null)
                 {
                     Unbind();
                     return;
                 }
                 // The game can reuse a Handler panel while changing its selection.
-                var selected = SelectedDriver(management);
-                if (_instance?._driver != selected || _instance != null && _instance._root == null)
+                var (driver, manager) = Selection(management);
+                if (_instance?._driver != driver || _instance?._manager != manager ||
+                    _instance != null && _instance._root == null)
                 {
                     Unbind();
-                    if (selected != null) Bind(management, _handlerPanel, selected);
+                    if (driver != null || manager != null) Bind(management, _handlerPanel, driver, manager);
+                    return;
+                }
+                if (manager != null && _instance != null)
+                {
+                    if (_instance._managerHome != ManagerService.Home(manager)) _instance.ShowManager();
                     return;
                 }
             }
@@ -293,7 +317,7 @@ namespace Schedule2.Logistics
                 return;
             }
             if (_instance is not { } current || current._root == null || !current._root.gameObject.activeInHierarchy ||
-                current._status == null) return;
+                current._status == null || current._driver == null) return;
             if (current._shownJob != current._driver.Job)
             {
                 current.ShowDriver();
@@ -311,8 +335,34 @@ namespace Schedule2.Logistics
         private static string LoadCount(DispatchSaveData.Delivery job) => job.Remaining < job.Quantity
             ? $"{job.Remaining:N0} left\nof {job.Quantity:N0}" : $"×{job.Quantity:N0}";
 
+        private void ShowManager(string message = "")
+        {
+            if (_manager == null || GameBridge.GetMember(_manager, "AssignedProperty") is not { } property) return;
+            string code = DispatchNative.ReadString(property, "PropertyCode");
+            string id = DispatchNative.ReadString(_manager, "ID");
+            var page = Begin(DispatchNative.ReadString(_manager, "FullName", "Manager"), "Manager · $1,500 per day", null);
+            _managerHome = ManagerService.Home(_manager);
+            if (_managerHome == null && GameBridge.IsHost)
+            {
+                Button(page, "Assign locker", .06f, .55f, .94f, .74f, () =>
+                {
+                    var options = ManagerService.FreeLockers(code, id)
+                        .Select(o => new Row(o.Label, "Assign to this Manager", _ =>
+                            ShowManager(ManagerService.AssignLocker(code, id, o.Item)))).ToArray();
+                    ShowList("Assign locker", "Free lockers, nearest first", options, () => ShowManager(),
+                        empty: "Place a free locker at this property first.");
+                }, primary: true);
+            }
+            else Label(page, _managerHome != null ? ManagerService.Floor(code, _managerHome) + "Locker assigned"
+                : "The host can assign a locker.", 21, Ink, .06f, .55f, .94f, .74f, true);
+            Label(page, message.Length > 0 ? message : "Leave daily wages in the locker.",
+                18, Muted, .06f, .32f, .94f, .53f);
+            Label(page, "Set bay orders in Phone → Dispatch → Managers.", 18, Ink, .06f, .06f, .94f, .30f);
+        }
+
         private void ShowDriver()
         {
+            if (_driver == null) return;
             var car = DispatchNative.AssignedVehicle(_driver.VehicleId);
             var page = Begin(DispatchModule.Name(_driver.Id), "", null);
             var job = _driver.Job;
@@ -665,7 +715,9 @@ namespace Schedule2.Logistics
             {
                 if (_instance != this) return;
                 // A click can land between selection changes and the next periodic refresh.
-                if (_management == null || SelectedDriver(_management) != _driver) { Refresh(); return; }
+                if (_management == null) return;
+                var (driver, manager) = Selection(_management);
+                if (driver != _driver || manager != _manager) { Refresh(); return; }
                 action();
             });
             return button;

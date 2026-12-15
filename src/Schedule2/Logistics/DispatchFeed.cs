@@ -113,7 +113,9 @@ namespace Schedule2.Logistics
             {
                 staff.Role = "Manager";
                 int recurring = ManagerSaveData.Orders?.Count(o => o.Employee == id && o.Enabled) ?? 0;
-                staff.Note = staff.Unpaid ? "Put $1,500 in my locker." :
+                staff.Issue = ManagerService.Home(employee) == null;
+                staff.Note = staff.Issue ? "Assign a locker in Dispatch → Managers." :
+                    staff.Unpaid ? "Put $1,500 in my locker." :
                     recurring == 0 ? "Set up a bay in Dispatch → Managers." : $"Standing orders · {recurring}";
             }
             else if (run != null)

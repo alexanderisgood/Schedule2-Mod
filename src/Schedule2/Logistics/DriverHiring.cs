@@ -36,6 +36,8 @@ namespace Schedule2.Logistics
             if (create != null) harmony.Patch(create, prefix: Hook(nameof(CreateHire)));
             if (spawn != null) harmony.Patch(spawn, postfix: Hook(nameof(RegisterSpawn)));
             if (text?.ReturnType == typeof(string)) harmony.Patch(text, postfix: Hook(nameof(DriverConfirmation)));
+            try { ManagerHiring.Install(harmony); }
+            catch (Exception error) { Logger.Warning($"Manager hiring available by phone only. {error.GetBaseException().Message}"); }
         }
 
         private static HarmonyMethod Hook(string name) => new(typeof(DriverHiring), name);
@@ -44,11 +46,12 @@ namespace Schedule2.Logistics
         {
             _selectedFixer = null;
             _pending = null;
+            ManagerHiring.Clear();
         }
 
         private static void AddChoice(object[] __args)
         {
-            if (!DispatchModule.Ready || !GameBridge.IsHost || DispatchSaveData.Drivers == null) return;
+            if (!DispatchModule.Ready || !GameBridge.IsHost) return;
             try
             {
                 var choices = __args.FirstOrDefault(argument => argument != null &&
@@ -56,18 +59,22 @@ namespace Schedule2.Logistics
                 if (choices == null) return;
                 var rows = DispatchNative.Items(choices).ToArray();
                 var handlerChoice = rows.FirstOrDefault(row => DispatchNative.ReadString(row, "ChoiceLabel") == HandlerChoice);
-                if (handlerChoice == null || rows.Any(row => DispatchNative.ReadString(row, "ChoiceLabel") == DriverChoice)) return;
+                if (handlerChoice == null) return;
 
                 Clear();
-                var choice = Activator.CreateInstance(handlerChoice.GetType())!;
-                // Reuse the Handler's link to native property selection while keeping a distinct callback label.
-                if (GameBridge.GetMember(handlerChoice, "Guid") is { } guid)
-                    DispatchNative.SetMember(choice, "Guid", guid);
-                DispatchNative.SetMember(choice, "ChoiceLabel", DriverChoice);
-                DispatchNative.SetMember(choice, "ChoiceText", "Delivery Driver (moves stock between properties and dealers)");
-                DispatchNative.Method(choices, "Add", 1)?.Invoke(choices, new[] { choice });
+                if (DispatchSaveData.Drivers != null && !rows.Any(row => DispatchNative.ReadString(row, "ChoiceLabel") == DriverChoice))
+                {
+                    // Only the driver follows the Handler's property and payment path.
+                    var choice = Activator.CreateInstance(handlerChoice.GetType())!;
+                    if (GameBridge.GetMember(handlerChoice, "Guid") is { } guid)
+                        DispatchNative.SetMember(choice, "Guid", guid);
+                    DispatchNative.SetMember(choice, "ChoiceLabel", DriverChoice);
+                    DispatchNative.SetMember(choice, "ChoiceText", "Delivery Driver (moves stock between properties and dealers)");
+                    DispatchNative.Method(choices, "Add", 1)?.Invoke(choices, new[] { choice });
+                }
+                ManagerHiring.Offer(choices, handlerChoice.GetType());
             }
-            catch (Exception error) { ClinicUI.ReportFailure("Manny's delivery driver option", error); }
+            catch (Exception error) { ClinicUI.ReportFailure("Manny's hiring options", error); }
         }
 
         private static void ChooseRole(object __instance, ref string __0, out bool __state)
@@ -129,13 +136,14 @@ namespace Schedule2.Logistics
 
         private static IEnumerable<string> EmployeeIds(UnityEngine.Object property) =>
             DispatchNative.Members(property, "Employees").Select(employee => DispatchNative.ReadString(employee, "ID"))
-                .Where(id => id.Length > 0);
+                .Where(id => id.Length > 0 && !ManagerService.IsManager(id));
 
         private static void RegisterSpawn(object __0, object __1, object? __result)
         {
             if (_pending is not { } hire || __0 is not UnityEngine.Object property || property != hire.Property ||
                 __1?.ToString() != "Handler" || __result is not UnityEngine.Component employee || employee == null) return;
-            if (DispatchNative.ReadString(employee, "ID") is { Length: > 0 } id && !hire.PreviousEmployees.Contains(id))
+            if (DispatchNative.ReadString(employee, "ID") is { Length: > 0 } id &&
+                !ManagerService.IsManager(id) && !hire.PreviousEmployees.Contains(id))
                 Register(id);
         }
 

@@ -5,6 +5,33 @@ namespace Schedule2.Tests;
 
 public sealed class BunkerExpansionTests
 {
+    [Fact]
+    public void EveryManagerWithoutALockerMeetsAtTheB1LiftRegardlessOfHireOrder()
+    {
+        for (int slot = 0; slot < BunkerLayout.Employees; slot++)
+        {
+            Assert.Equal(2, BunkerLayout.WaitingLevel(slot, true, null));
+            Assert.Equal(BunkerLayout.IdlePoint(slot).Level, BunkerLayout.WaitingLevel(slot, false, null));
+        }
+        Assert.False(BunkerLayout.CanBuild(2, BunkerLayout.ManagerX, BunkerLayout.ManagerZ));
+        Assert.InRange(BunkerLayout.ManagerZ, -7.8f, -7f);
+        Assert.InRange(BunkerLayout.ManagerX, .9f, 1.6f);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void ManagersAndOtherEmployeesFollowTheirAssignedLocker(int level)
+    {
+        for (int slot = 0; slot < BunkerLayout.Employees; slot++)
+        {
+            float y = level * BunkerLayout.Rise + .35f;
+            Assert.Equal(level, BunkerLayout.WaitingLevel(slot, true, y));
+            Assert.Equal(level, BunkerLayout.WaitingLevel(slot, false, y));
+        }
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

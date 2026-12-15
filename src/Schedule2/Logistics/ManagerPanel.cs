@@ -104,17 +104,30 @@ namespace Schedule2.Logistics
                 return;
             }
             _worker = ReadString(worker, "ID");
-            var title = Note("", .657f, .772f);
-            _live = () => title.text = ReadString(worker, "FullName", "Manager") + "  ·  " +
-                (GameBridge.GetMember(worker, "PaidForToday") is true ? "Paid today" : "Locker needs $1,500");
+            var title = Note("", .674f, .772f);
+            var assign = Button("Assign locker", () => Lockers(), 0, .09f, .487f, .18f, Teal);
+            var call = Button(_site == ManagerOrder.Bunker ? "Call to B1 lift" : "Call to entrance",
+                () => Sites(ManagerService.CallManager(_site, _worker)), .513f, .09f, 1, .18f, Muted);
+            var assigned = Note("", .09f, .18f);
+            _live = () =>
+            {
+                var home = ManagerService.Home(worker);
+                string status = home == null ? "No locker" :
+                    GameBridge.GetMember(worker, "PaidForToday") is true ? "Paid today" : "Locker needs $1,500";
+                title.text = ReadString(worker, "FullName", "Manager") + "  ·  " + status;
+                assign.gameObject.SetActive(home == null);
+                call.gameObject.SetActive(home == null);
+                assigned.gameObject.SetActive(home != null);
+                if (home != null) assigned.text = ManagerService.Floor(_site, home) + "Locker assigned · Change on clipboard";
+            };
             var bays = ManagerService.Bays(_site).ToArray();
             for (int i = 0; i < bays.Length; i++)
             {
                 var stop = bays[i];
                 string name = stop.BayNumber > 0 ? stop.BayName : $"Dock {i+1} · {stop.BayName}";
-                float x = i % 2 * .513f, top = .645f - i / 2 * .137f;
+                float x = i % 2 * .513f, top = .666f - i / 2 * .121f;
                 var control = Button(name, () => { _dock = stop.Id; _bay = name; Review(); },
-                    x, top - .12f, x + .487f, top, Teal);
+                    x, top - .109f, x + .487f, top, Teal);
                 var text = control.GetComponentInChildren<Text>();
                 _live += () =>
                 {
@@ -129,7 +142,24 @@ namespace Schedule2.Logistics
             }
             Refresh();
             if (bays.Length == 0) Note("Waiting for the loading bays.", .3f, .6f);
-            Note(message.Length > 0 ? message : "Select a bay to set or pause its order.", 0, .098f);
+            Note(message.Length > 0 ? message : "Select a bay to set or pause its order.", 0, .082f);
+        }
+
+        private void Lockers(int page = 0)
+        {
+            var options = ManagerService.FreeLockers(_site, _worker);
+            Start("Assign locker · Nearest first");
+            if (options.Length == 0)
+                Note("No free lockers here. Place an unassigned locker at this property, then reopen this list.", .31f, .78f);
+            page = Math.Min(page, Math.Max(0, (options.Length - 1) / 5));
+            int i = 0;
+            foreach (var option in options.Skip(page * 5).Take(5))
+            {
+                float top = .866f - i++ * .143f;
+                Button(option.Label, () => Sites(ManagerService.AssignLocker(_site, _worker, option.Item)),
+                    .02f, top - .123f, .98f, top, Teal);
+            }
+            Pager(page, options.Length, Lockers, () => Sites());
         }
 
         private void Review(string error = "")
