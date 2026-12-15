@@ -82,4 +82,30 @@ public sealed class ManagerRecruitmentTests
         Assert.True(Select(Choice("Choose another")));
         Assert.Empty(_hires);
     }
+
+    [Fact]
+    public void FindsCloseMethodAcrossDialogueCanvasVersions()
+    {
+        Assert.Equal("EndDialogue", ManagerRecruitment.FindCloseMethod(typeof(LegacyDialogueCanvas))?.Name);
+        Assert.Equal("OnClose", ManagerRecruitment.FindCloseMethod(typeof(ModernDialogueCanvas))?.Name);
+        Assert.Equal("OnStateDeactivated", ManagerRecruitment.FindCloseMethod(typeof(FallbackDialogueCanvas))?.Name);
+        Assert.Null(ManagerRecruitment.FindCloseMethod(typeof(object)));
+    }
+
+    private sealed class LegacyDialogueCanvas
+    {
+        public void EndDialogue() { }
+        public void OnClose() { }
+    }
+
+    private sealed class ModernDialogueCanvas
+    {
+        public void OnClose() { }
+        public void OnStateDeactivated() { }
+    }
+
+    private sealed class FallbackDialogueCanvas
+    {
+        private void OnStateDeactivated() { }
+    }
 }

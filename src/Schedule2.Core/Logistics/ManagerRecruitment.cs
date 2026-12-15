@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 
 namespace Schedule2.Core.Logistics
 {
@@ -8,6 +9,7 @@ namespace Schedule2.Core.Logistics
     public sealed class ManagerRecruitment
     {
         public const string Role = "Schedule2_Manager";
+        private static readonly string[] CloseMethodNames = { "EndDialogue", "OnClose", "OnStateDeactivated" };
         private const string Back = Role + "_Back", Pay = Role + "_Pay_";
         private readonly List<(string Label, string Text)> _choices = new();
         private string? _quote;
@@ -54,5 +56,17 @@ namespace Schedule2.Core.Logistics
         }
 
         private static string Name(string code) => code == ManagerOrder.Bunker ? "Bunker" : "Docks Warehouse";
+
+        public static MethodInfo? FindCloseMethod(Type canvasType)
+        {
+            if (canvasType == null) return null;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            foreach (string name in CloseMethodNames)
+            {
+                if (canvasType.GetMethod(name, flags, null, Type.EmptyTypes, null) is { } method)
+                    return method;
+            }
+            return null;
+        }
     }
 }

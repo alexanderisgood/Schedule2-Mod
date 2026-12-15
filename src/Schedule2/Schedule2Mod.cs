@@ -76,6 +76,8 @@ namespace Schedule2
         public override void OnDeinitializeMelon()
         {
             Logistics.ClientConfigurationSync.Clear();
+            Logistics.ManagementUiGuards.Clear();
+            Properties.GuestPlacementSync.Clear();
             SteamGuestSessions.Unbind();
             UnsubscribeLifecycleEvents();
             CartelPresence.Stop();
