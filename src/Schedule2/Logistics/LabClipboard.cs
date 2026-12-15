@@ -40,7 +40,7 @@ namespace Schedule2.Logistics
 
         private string? Selection()
         {
-            if (!GameBridge.IsHost || !DispatchModule.Ready || _management == null || _loaded == null ||
+            if (!DispatchModule.Ready || _management == null || _loaded == null ||
                 _panel == null || !_panel.gameObject.activeInHierarchy || _stations == null ||
                 GameBridge.GetMember(_management, "loadedPanel") as Component != _loaded) return null;
             var selected = DispatchNative.Members(_management, "Configurables").Take(2).ToArray();
@@ -59,7 +59,7 @@ namespace Schedule2.Logistics
             }
             _editor?.Refresh();
             if (id == null || _detail == null) return;
-            var jobs = LabSaveData.Orders;
+            var jobs = GameBridge.IsHost ? LabSaveData.Orders : null;
             int presses = jobs?.Count(o => o.Chemist == id && o.Equipment == LabRecipe.PillPress) ?? 0;
             int blotters = jobs?.Count(o => o.Chemist == id && o.Equipment == LabRecipe.BlotterStation) ?? 0;
             _detail.text = presses + blotters == 0 ? "Pill Press · Blotter Station" :

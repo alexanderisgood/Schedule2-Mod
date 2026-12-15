@@ -100,7 +100,7 @@ namespace Schedule2.Logistics
                 Site = bunker ? "Bunker" : property == null ? "Unassigned" :
                     Clean(DispatchNative.ReadString(property, "PropertyName", "Property"), 60),
                 Bunker = bunker,
-                LocalChemist = role == "Chemist" && GameBridge.IsHost ? id : null,
+                ChemistId = role == "Chemist" && run == null ? id : null,
                 Unpaid = GameBridge.GetMember(employee, "PaidForToday") is false,
                 Role = run != null ? "Delivery Driver" : role switch
                 {

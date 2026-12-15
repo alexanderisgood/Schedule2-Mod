@@ -2,6 +2,7 @@ using System;
 using S1API.Items;
 using S1API.Leveling;
 using S1API.Logging;
+using S1API.Shops;
 using Schedule2.Core.Arcade;
 using Schedule2.Products;
 using UnityEngine;
@@ -96,7 +97,13 @@ namespace Schedule2.Arcade
         internal static bool TryStock()
         {
             var shop = OpioidRegistry.FindOscarShop();
-            if (shop == null) return false;
+            if (shop == null)
+            {
+                // S1API caches even an empty AllShops during joins. Allow the next
+                // bounded retry to see a store created after that first lookup.
+                HarmonyLib.AccessTools.Method(typeof(ShopManager), "InvalidateCache")?.Invoke(null, null);
+                return false;
+            }
             bool complete = true;
             foreach (string id in new[] { Uzi, Rpg })
             {

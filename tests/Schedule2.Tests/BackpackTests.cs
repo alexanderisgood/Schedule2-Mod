@@ -6,13 +6,83 @@ namespace Schedule2.Tests;
 public sealed class BackpackTests
 {
     [Theory]
-    [InlineData(5)]
-    [InlineData(8)]
-    [InlineData(10)]
-    public void DealerCapacityUsesTheNativeSizeBeforeSlotsAreAllocated(int count)
+    [InlineData(5, 0, 5, 10)]
+    [InlineData(0, 5, 5, 10)]
+    [InlineData(0, 0, 5, 10)]
+    [InlineData(8, 0, 0, 16)]
+    [InlineData(10, 5, 13, 20)]
+    [InlineData(5, 0, 10, 10)]
+    [InlineData(5, 0, 12, 12)]
+    [InlineData(0, 0, 0, 0)]
+    public void DealersRetainLoadedItemsAndGrowOnlyOnce(int configured, int data, int actual, int expected)
     {
-        Assert.Equal(count * 2, CarryCapacity.DealerSlots(count, 0));
-        Assert.Equal(count * 2, CarryCapacity.DealerSlots(count * 2, count * 2));
+        var inventory = Enumerable.Range(1, actual).ToList();
+        var prior = inventory.ToArray();
+        var plan = new DealerCapacity(configured, data, actual);
+        for (int i = 0; i < 3; i++) plan.Fill(() => inventory.Count, () => inventory.Add(0));
+        Assert.Equal(expected, inventory.Count);
+        Assert.Equal(prior, inventory.Take(actual));
+        Assert.All(inventory.Skip(actual), slot => Assert.Equal(0, slot));
+    }
+
+    [Fact]
+    public void DealerSlotRegistrationStopsIfTheGameDoesNotAttachASlot()
+    {
+        var plan = new DealerCapacity(5, 0, 5);
+        Assert.Throws<InvalidOperationException>(() => plan.Fill(() => 5, () => { }));
+        int total = 5;
+        plan.Fill(() => total, () => total++);
+        Assert.Equal(10, total);
+        total = 5;
+        plan.Fill(() => total, () => total++);
+        Assert.Equal(10, total);
+    }
+
+    private sealed class WrappedSlot(int id)
+    {
+        public IntPtr Pointer => (IntPtr)id;
+    }
+
+    [Fact]
+    public void QuickMoveRecognisesAFilteredHotbarThroughDifferentNativeWrappers()
+    {
+        var bar = Enumerable.Range(1, 8).Select(i => new WrappedSlot(i)).ToArray();
+        var pack = Enumerable.Range(9, 8).Select(i => new WrappedSlot(i)).ToArray();
+        object[] original = { new WrappedSlot(6), new WrappedSlot(9) };
+        var expanded = QuickMoveTargets.Expand(original, bar, pack)!;
+        Assert.Equal(2, original.Length);
+        Assert.Equal(9, expanded.Count);
+        Assert.Same(original[0], expanded[0]);
+        Assert.Same(original[1], expanded[1]);
+        Assert.Same(pack[7], expanded[^1]);
+        Assert.Null(QuickMoveTargets.Expand(expanded, bar, pack));
+        Assert.Null(QuickMoveTargets.Expand(new object[] { new WrappedSlot(42) }, bar, pack));
+        Assert.Null(QuickMoveTargets.Expand(new object[] { new WrappedSlot(0) },
+            new[] { new WrappedSlot(0) }, pack));
+    }
+
+    [Theory]
+    [InlineData(20, 0, 0, 0)]
+    [InlineData(18, 19, 0, 0)]
+    [InlineData(20, 19, 19, 12)]
+    [InlineData(20, 20, 20, 20)]
+    public void QuickMoveRespectsAvailableSpaceAndKeepsRemainder(int lastBar, int first, int rest, int expected)
+    {
+        var hotbar = Enumerable.Range(0, 8).Select(i => new[] { i == 7 ? lastBar : 20 }).ToArray();
+        var pack = Enumerable.Range(0, 8).Select(i => new[] { i == 0 ? first : rest }).ToArray();
+        var targets = QuickMoveTargets.Expand(hotbar, hotbar, pack)!;
+        int source = 20, before = targets.Cast<int[]>().Sum(s => s[0]);
+        foreach (var slot in targets.Cast<int[]>())
+        {
+            int amount = Math.Min(source, 20 - slot[0]);
+            slot[0] += amount;
+            source -= amount;
+        }
+        Assert.Equal(before + 20, targets.Cast<int[]>().Sum(s => s[0]) + source);
+        Assert.Equal(expected, source);
+        Assert.Equal(20, hotbar[^1][0]);
+        Assert.Equal(20, pack[0][0]);
+        if (first == 19 && rest == 0) Assert.Equal(17, pack[1][0]);
     }
 
     [Fact]

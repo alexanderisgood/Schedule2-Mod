@@ -94,7 +94,7 @@ namespace Schedule2.Logistics
         private void OpenLab(string id)
         {
             bool Selected() => ReferenceEquals(_instance, this) && _view == Screen.Crew && IsOpen();
-            if (!GameBridge.IsHost || !Selected()) return;
+            if (!Selected()) return;
             CloseLab();
             _crew.gameObject.SetActive(false);
             _empty.text = "";
@@ -144,7 +144,7 @@ namespace Schedule2.Logistics
                 ClinicUI.Round(_root.GetComponent<Image>());
                 _button = _root.gameObject.AddComponent<Button>();
                 _button.targetGraphic = _root.GetComponent<Image>();
-                GameBridge.OnButtonClick(_button, () => { if (_key != null && GameBridge.IsHost) manage(_key); });
+                GameBridge.OnButtonClick(_button, () => { if (_key != null) manage(_key); });
                 _name = Label(_root, "", 24, Ink, .04f, .635f, .65f, .976f, true);
                 _status = Label(_root, "", 19, Teal, .65f, .635f, .96f, .976f, true, TextAnchor.MiddleRight);
                 _site = Label(_root, "", 19, Muted, .04f, .424f, .96f, .673f);
@@ -156,7 +156,7 @@ namespace Schedule2.Logistics
             {
                 _root.gameObject.SetActive(person != null);
                 if (person == null) return;
-                _key = GameBridge.IsHost ? person.LocalChemist : null;
+                _key = person.ChemistId;
                 _button.enabled = _button.targetGraphic.raycastTarget = !string.IsNullOrEmpty(_key);
                 _name.text = person.Name;
                 _site.text = $"{person.Role}  ·  {person.Site}" + (_button.enabled ? "    Lab jobs ›" : "");
@@ -222,10 +222,11 @@ namespace Schedule2.Logistics
                     return;
                 }
                 app._refresh = Time.unscaledTime + .4f;
+                if (app._lab != null) { app._lab.Refresh(); return; }
                 var data = DispatchFeed.View();
                 if (!app._open || !ReferenceEquals(data, app._data))
                 {
-                    bool redraw = !app._open || app._lab != null || app.Changed(data);
+                    bool redraw = !app._open || app.Changed(data);
                     app._data = data;
                     if (redraw) app.Draw();
                     app._open = true;
@@ -253,7 +254,7 @@ namespace Schedule2.Logistics
                     !Same(_data.Crew, next.Crew, static (a, b) =>
                         a.Name == b.Name && a.Role == b.Role && a.Site == b.Site && a.Note == b.Note &&
                         a.Issue == b.Issue && a.Unpaid == b.Unpaid && a.Bunker == b.Bunker &&
-                        a.LocalChemist == b.LocalChemist);
+                        a.ChemistId == b.ChemistId);
             return !Same(_data.Drivers, next.Drivers, static (a, b) =>
                 a.Key == b.Key && a.Driver == b.Driver && a.Vehicle == b.Vehicle && a.Stage == b.Stage &&
                 a.Pickup == b.Pickup && a.Drop == b.Drop && a.Cargo == b.Cargo && a.Status == b.Status &&
@@ -274,7 +275,7 @@ namespace Schedule2.Logistics
 
         private void Draw()
         {
-            if (_lab != null && GameBridge.IsHost && _view == Screen.Crew)
+            if (_lab != null && _view == Screen.Crew)
             {
                 _lab.Refresh();
                 return;

@@ -11,7 +11,7 @@ namespace Schedule2.Inventory
     internal static class BackpackArt
     {
         private static readonly int[] Palette = { 0x162532, 0x23414f, 0x356373, 0x50899a, 0xe39737, 0xffca63, 0xdddaca };
-        private static readonly Dictionary<int, GameObject> Worn = new();
+        private static readonly List<Wearer> Worn = new();
         private static Mesh? _mesh;
         private static Material? _fabric;
         private static Texture2D? _swatches;
@@ -108,39 +108,77 @@ namespace Schedule2.Inventory
             if (_fabric.HasProperty("_Smoothness")) _fabric.SetFloat("_Smoothness", .08f);
         }
 
+        // The mesh is in metres. Some imported skeletons carry a 100x scale,
+        // sometimes with different scales on each axis. Follow the animated chest
+        // in world space without inheriting a single transform from the rig.
+        private sealed class Wearer
+        {
+            internal readonly Transform Avatar;
+            internal readonly GameObject Pack;
+            internal bool Seen;
+            private readonly Transform? _chest;
+
+            internal Wearer(Transform avatar)
+            {
+                Avatar = avatar;
+                var animator = avatar.GetComponentInChildren<Animator>();
+                if (animator != null && animator.isHuman)
+                    _chest = animator.GetBoneTransform(HumanBodyBones.Chest);
+                if (_chest == null)
+                    _chest = GameBridge.Hierarchy(avatar).FirstOrDefault(t =>
+                        t.name is "Spine2" or "Spine.002" or "Chest" or "mixamorig:Spine2");
+                Pack = new GameObject("Courier Backpack") { layer = avatar.gameObject.layer };
+                Pack.AddComponent<MeshFilter>().sharedMesh = _mesh;
+                Pack.AddComponent<MeshRenderer>().sharedMaterial = _fabric;
+                Follow();
+            }
+
+            internal void Follow()
+            {
+                if (Pack == null) return;
+                bool visible = Avatar != null && Avatar.gameObject.activeInHierarchy;
+                if (Pack.activeSelf != visible) Pack.SetActive(visible);
+                if (!visible || Avatar == null) return;
+                var center = _chest != null ? _chest.position - Vector3.up * .07f :
+                    Avatar.position + Vector3.up * 1.20f;
+                Pack.transform.SetPositionAndRotation(center - Avatar.forward * .239f, Avatar.rotation);
+            }
+        }
+
+        internal static void LateUpdate()
+        {
+            foreach (var wearer in Worn) wearer.Follow();
+        }
+
         internal static void Refresh()
         {
+            foreach (var wearer in Worn) wearer.Seen = false;
             foreach (var player in Player.All)
             {
                 if (player == null || player.IsLocal || GameBridge.GetMember(player, "S1Player") is not { } native ||
-                    GameBridge.GetMember(native, "Avatar") is not Component avatar || avatar == null) continue;
-                int id = avatar.GetInstanceID();
-                Worn.TryGetValue(id, out var bag);
-                if (BackpackModule.Equipped(player) == null)
+                    GameBridge.GetMember(native, "Avatar") is not Component avatar || avatar == null ||
+                    BackpackModule.Equipped(player) == null) continue;
+                var root = avatar.transform;
+                var wearer = Worn.Find(w => w.Avatar == root && w.Pack != null);
+                if (wearer == null)
                 {
-                    if (bag != null) Object.Destroy(bag);
-                    Worn.Remove(id);
-                    continue;
+                    Prepare();
+                    Worn.Add(wearer = new Wearer(root));
                 }
-                if (bag != null) continue;
-                Prepare();
-                var animator = avatar.GetComponentInChildren<Animator>();
-                var chest = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Chest) : null;
-                chest ??= GameBridge.Hierarchy(avatar.transform).FirstOrDefault(t =>
-                    t.name is "Spine2" or "Spine.002" or "Chest" or "mixamorig:Spine2");
-                bag = new GameObject("Courier Backpack") { layer = avatar.gameObject.layer };
-                bag.transform.SetParent(chest ?? avatar.transform, false);
-                bag.transform.SetPositionAndRotation((chest != null ? chest.position - Vector3.up * .07f :
-                    player.Position + Vector3.up * 1.20f) - avatar.transform.forward * .239f, avatar.transform.rotation);
-                bag.AddComponent<MeshFilter>().sharedMesh = _mesh;
-                bag.AddComponent<MeshRenderer>().sharedMaterial = _fabric;
-                Worn[id] = bag;
+                wearer.Seen = true;
+            }
+            // The unparented visual also needs retiring on disconnect and avatar replacement.
+            for (int i = Worn.Count - 1; i >= 0; i--)
+            {
+                if (Worn[i].Seen) continue;
+                if (Worn[i].Pack != null) Object.Destroy(Worn[i].Pack);
+                Worn.RemoveAt(i);
             }
         }
 
         internal static void Clear()
         {
-            foreach (var go in Worn.Values) if (go != null) Object.Destroy(go);
+            foreach (var wearer in Worn) if (wearer.Pack != null) Object.Destroy(wearer.Pack);
             Worn.Clear();
             if (_mesh != null) Object.Destroy(_mesh);
             if (_fabric != null) Object.Destroy(_fabric);

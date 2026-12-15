@@ -10,13 +10,15 @@ public sealed class FreightTripTests
     {
         Assert.Equal(40, BunkerLayout.Employees);
         var points = Enumerable.Range(0, BunkerLayout.Employees).Select(BunkerLayout.IdlePoint).ToArray();
-        Assert.Equal(new[] { 12, 14, 14 }, Enumerable.Range(0, 3).Select(i => points.Count(p => p.Level == i)));
+        Assert.Equal(new[] { 14, 16, 10 }, Enumerable.Range(0, 3).Select(i => points.Count(p => p.Level == i)));
         foreach (var point in points)
         {
             Assert.InRange(point.Level, 0, 2);
             Assert.False(BunkerLayout.CanBuild(point.Level, point.X, point.Z));
-            Assert.InRange(Math.Abs(point.X), 3.5f, 10f);
-            Assert.InRange(point.Z, -10f, 10f);
+            Assert.InRange(Math.Abs(point.X), 1.35f, 1.6f);
+            Assert.InRange(point.Z, -10.6f, .10f);
+            Assert.True(Math.Abs(point.Z + 6.21f) > 1.7f);
+            if (point.Level == 2) Assert.True(point.Z > -5f);
         }
         for (int i = 0; i < points.Length; i++)
         for (int j = i + 1; j < points.Length; j++)

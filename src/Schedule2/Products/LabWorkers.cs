@@ -24,6 +24,8 @@ namespace Schedule2.Products
         private static readonly Dictionary<(Type, string), MethodInfo?> WorkerMethods = new();
         private static readonly Dictionary<Enum, bool> ChemistRoles = new();
 
+        internal static bool OnTrip(string id) => Trips.ContainsKey(id);
+
         private static void InstallWorkers()
         {
             try
@@ -85,8 +87,10 @@ namespace Schedule2.Products
             return job == null ? null : (job.Status, job.Issue);
         }
 
-        internal static string JobNote(LabOrder order) =>
-            Benches.TryGetValue(order.Id, out var b) ? b.Status : "Waiting for the next shift";
+        internal static string JobNote(LabOrder order) => JobNote(order.Id);
+
+        internal static string JobNote(string id) =>
+            Benches.TryGetValue(id, out var b) ? b.Status : "Waiting for the next shift";
 
         // The roster exposes EEmployeeType even through base Employee wrappers.
         // Re-read each worker's role, but resolve each enum name only once.

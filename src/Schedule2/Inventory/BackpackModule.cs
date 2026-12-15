@@ -48,7 +48,22 @@ namespace Schedule2.Inventory
             Hook("ScheduleOne.PlayerScripts.PlayerMovement", "get_MoveSpeedMultiplier", nameof(AdjustSpeed), true);
             Hook(PlayerInventory, "CanItemFitInInventory", nameof(CanFit), true);
             Hook(PlayerInventory, "AddItemToInventory", nameof(Add));
-            Hook("ScheduleOne.UI.Items.ItemUIManager", "EnableQuickMove", nameof(QuickMove), true);
+            const string ui = "ScheduleOne.UI.Items.ItemUIManager";
+            Hook(ui, "EnableQuickMove", nameof(QuickMove), true);
+            // Some storage screens open before the pack is restored or recreate their
+            // target list on click. Extend the actual result without moving any items twice.
+            try
+            {
+                if (GameBridge.GetGameType(ui) is { } manager &&
+                    AccessTools.Method(manager, "GetQuickMoveSlots") is { } method && !method.ReturnType.IsValueType)
+                {
+                    var patch = typeof(BackpackModule).GetMethod(nameof(QuickMoveResult),
+                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+                        .MakeGenericMethod(method.ReturnType);
+                    harmony.Patch(method, postfix: new HarmonyMethod(patch));
+                }
+            }
+            catch (Exception e) { Logger.Warning("Quick move destination hook unavailable. " + e.GetBaseException().Message); }
             Hook("ScheduleOne.PlayerScripts.Player", "GetInventoryString", nameof(Snapshot));
         }
 
@@ -104,6 +119,16 @@ namespace Schedule2.Inventory
             catch (Exception e) { Warn(e); }
         }
 
+        private static void QuickMoveResult<T>(ref T __result) where T : class
+        {
+            if (__result == null || !_worn) return;
+            try
+            {
+                if (_row?.ExpandTargets(__result) is T expanded) __result = expanded;
+            }
+            catch (Exception e) { Warn(e); }
+        }
+
         internal static void Snapshot()
         {
             try { _row?.Save(); }
@@ -150,6 +175,7 @@ namespace Schedule2.Inventory
         public void OnLoadComplete()
         {
             _loaded = true;
+            DealerStorage.Loaded();
             _next = _stockAt = _visualAt = 0f;
         }
 

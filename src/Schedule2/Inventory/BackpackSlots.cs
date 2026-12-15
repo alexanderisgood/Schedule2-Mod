@@ -24,7 +24,6 @@ namespace Schedule2.Inventory
         private readonly object _nativeArray;
         private readonly ConstructorInfo _makeSet;
         private readonly MethodInfo _loadItem;
-        private readonly object _firstHotbar;
         private readonly Component _inventory;
         private bool _enabled, _restored, _shown, _dirty;
         internal bool HasContents { get; private set; }
@@ -34,7 +33,6 @@ namespace Schedule2.Inventory
         internal BackpackSlots(Component inventory, Component prefab, Component[] hotbar)
         {
             _inventory = inventory;
-            _firstHotbar = DispatchNative.Members(inventory, "hotbarSlots").First();
             var slotType = GameBridge.GetGameType("ScheduleOne.ItemFramework.ItemSlot")!;
             var itemSet = GameBridge.GetGameType("ScheduleOne.Persistence.Datas.ItemSet")!;
             _loadItem = AccessTools.Method(GameBridge.GetGameType("ScheduleOne.Persistence.ItemDeserializer"),
@@ -152,21 +150,32 @@ namespace Schedule2.Inventory
                 if (view != null && view.activeSelf != show) view.SetActive(show);
         }
 
-        // Extend quick move on the menu's private copy only. Never append slots
-        // to a container, player save array or the list used for number keys.
+        // Give the menu its own lists. Never append to the actual container,
+        // number-key list or the player's native save array.
         internal void QuickMove(object manager)
         {
-            if (!_enabled) return;
+            if (!_enabled && !HasContents) return;
+            var bar = DispatchNative.Members(_inventory, "hotbarSlots").ToArray();
             foreach (string name in new[] { "PrimarySlots", "SecondarySlots" })
             {
                 if (GameBridge.GetMember(manager, name) is not { } list) continue;
-                var values = DispatchNative.Items(list).ToArray();
-                if (!values.Contains(_firstHotbar) || values.Contains(_slots[0])) continue;
-                var expanded = Activator.CreateInstance(list.GetType())!;
-                var add = DispatchNative.Method(expanded, "Add", 1)!;
-                foreach (var slot in values.Concat(_slots)) add.Invoke(expanded, new[] { slot });
-                DispatchNative.SetMember(manager, name, expanded);
+                if (ExpandTargets(list, bar) is { } expanded)
+                    DispatchNative.SetMember(manager, name, expanded);
             }
+        }
+
+        internal object? ExpandTargets(object list, object[]? bar = null)
+        {
+            if (!_enabled && !HasContents) return null;
+            bar ??= DispatchNative.Members(_inventory, "hotbarSlots").ToArray();
+            var values = QuickMoveTargets.Expand(DispatchNative.Items(list).ToArray(), bar, _slots);
+            if (values == null) return null;
+            var copy = Activator.CreateInstance(list.GetType())!;
+            var add = DispatchNative.Method(copy, "Add", 1)!;
+            var type = add.GetParameters()[0].ParameterType;
+            foreach (var slot in values)
+                add.Invoke(copy, new[] { DispatchNative.Cast(slot, type) ?? slot });
+            return copy;
         }
 
         private static int Room(object slot, object item) =>

@@ -25,11 +25,10 @@ namespace Schedule2.Arcade
         {
             ArcadeCatalog.Register();
             _loaded = true;
-            // Register on guests for shared storage. Only the host can buy and use these.
-            // The server and Oscar's shop can finish initialising after the load callback.
+            // Oscar's UI and its listings belong to each client, including late joins.
             _stockAt = 0;
-            _stockAttempts = 10;
-            if (GameBridge.IsHost) StockWhenReady();
+            _stockAttempts = 16;
+            StockWhenReady();
         }
 
         public void OnPreSceneChange() => Stop();
@@ -37,7 +36,8 @@ namespace Schedule2.Arcade
         private static void StockWhenReady()
         {
             if (_stockAttempts == 0 || Time.unscaledTime < _stockAt) return;
-            _stockAt = Time.unscaledTime + 1;
+            // Back off while a slow join is still bringing up the warehouse.
+            _stockAt = Time.unscaledTime + (_stockAttempts > 10 ? 1f : 6f);
             --_stockAttempts;
             try
             {
@@ -53,6 +53,7 @@ namespace Schedule2.Arcade
         internal static void Tick()
         {
             if (!_loaded) return;
+            StockWhenReady();
             try
             {
                 if (GameBridge.IsHost) UpdateHost();
@@ -69,7 +70,6 @@ namespace Schedule2.Arcade
 
         private static void UpdateHost()
         {
-            StockWhenReady();
             // Remain entirely idle between inventory polls when neither item is held.
             float dt = Time.deltaTime;
             if (_world != null && (_view != null || _world.Busy))

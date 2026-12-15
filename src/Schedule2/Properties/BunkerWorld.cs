@@ -28,6 +28,7 @@ namespace Schedule2.Properties
         private readonly BunkerGarage? _garage;
         private readonly List<Object> _landingAssets = new();
         private readonly BunkerSavePoints? _savePoints;
+        private readonly MarketTunnel? _market;
         internal FreightLift? Freight { get; }
         private readonly BunkerSigns _signs = new();
         private readonly ClinicLandscaping _entranceLandscaping = new();
@@ -60,7 +61,7 @@ namespace Schedule2.Properties
 
         internal static bool ModelsReady => BundleLoader.LoadAuthoredPrefab("bunker_headhouse") != null &&
             BundleLoader.LoadAuthoredPrefab("bunker_interior") != null &&
-            BundleLoader.LoadAuthoredPrefab("bunker_fitout") != null && BunkerLift.ModelsReady;
+            BunkerLift.ModelsReady;
 
         internal BunkerWorld(BunkerSite site)
         {
@@ -76,7 +77,6 @@ namespace Schedule2.Properties
                 Interior.SetParent(_root.transform, false);
                 var shell = AddModel("bunker_interior", site.Basement - Vector3.up * ImportedSlabDepth, orientation);
                 shell.transform.SetParent(Interior, true);
-                AddModel("bunker_fitout", site.Basement, orientation, solid: false);
                 var concrete = GameBridge.ComponentsInHierarchy<MeshRenderer>(portal.transform)
                     .SelectMany(BundleLoader.Materials)
                     .FirstOrDefault(material => material != null && material.name.StartsWith("label_bunker_concrete"));
@@ -98,6 +98,7 @@ namespace Schedule2.Properties
                 // can run at an angle depending on the road chosen on this map.
                 int wing = garage != null && site.InteriorOffset(garage.Site.Floor).x < 0f ? 1 : -1;
                 var finishes = new LandingFinishes(concrete, _landingAssets.Add);
+                BunkerFitout.Build(site, _root.transform, finishes);
                 FreightLift? freight = null;
                 try
                 {
@@ -109,13 +110,28 @@ namespace Schedule2.Properties
                 }
                 try
                 {
-                    if (freight != null && OpenRearWalls(shell, garage != null, wing, concrete))
-                        Freight = freight;
-                    else if (garage != null && !OpenRearWalls(shell, true, 0, concrete))
+                    // Build the passage before cutting the opening, so there is always a
+                    // floor behind the threshold. Its exit faces away from the freight car.
+                    MarketTunnel? tunnel = null;
+                    try { tunnel = new MarketTunnel(site, _root.transform, -wing, finishes, concrete); }
+                    catch (System.Exception error)
                     {
-                        garage.Dispose();
-                        garage = null;
-                        Logger.Warning("The B1 wall could not be opened for the motor pool.");
+                        Logger.Warning($"Market tunnel unavailable. {error.GetBaseException().Message}");
+                    }
+                    if (OpenRearWalls(shell, garage != null, freight != null ? wing : 0, tunnel?.X, concrete))
+                    {
+                        Freight = freight;
+                        _market = tunnel;
+                    }
+                    else
+                    {
+                        tunnel?.Dispose();
+                        if (garage != null && !OpenRearWalls(shell, true, 0, null, concrete))
+                        {
+                            garage.Dispose();
+                            garage = null;
+                            Logger.Warning("The B1 wall could not be opened for the motor pool.");
+                        }
                     }
                     _garage = garage;
                     if (_garage != null) _garage.Interior.SetParent(Interior, true);
@@ -178,6 +194,7 @@ namespace Schedule2.Properties
             _lift?.Refresh(owned, property.Price, position);
             _garage?.Refresh(owned, position);
             Freight?.Refresh(owned, position);
+            _market?.Refresh(owned, position);
             if (_marker == null || _marker.IsRemoved)
                 _marker = new MapPOIBuilder(MapId).WithLabel(Name).WithPosition(_site.Approach)
                     .WithTextVisibility(MapPOITextVisibility.Always).Build();
@@ -185,7 +202,8 @@ namespace Schedule2.Properties
                 _garageMarker = new MapPOIBuilder(MapId + ":motor_pool").WithLabel("Bunker Motor Pool")
                     .WithPosition(garageSite.Approach).WithTextVisibility(MapPOITextVisibility.Always).Build();
             Vector3 offset = _site.InteriorOffset(position);
-            bool inBunker = _site.ContainsInterior(position) || Freight?.Contains(position) == true;
+            bool inBunker = _site.ContainsInterior(position) || Freight?.Contains(position) == true ||
+                _market?.Contains(position) == true;
             if (inBunker || _wasInside || !owned) _savePoints?.Refresh(owned);
             bool inGarage = GarageSite?.ContainsUnderground(position, _site) == true;
             bool inside = inBunker || inGarage || _lift?.BelowSurface(position) == true;
@@ -269,6 +287,7 @@ namespace Schedule2.Properties
             _lift?.Dispose();
             Freight?.Dispose();
             _savePoints?.Dispose();
+            _market?.Dispose();
             _garage?.Dispose();
             foreach (var resource in _landingAssets) Object.Destroy(resource);
             _landingAssets.Clear();
@@ -287,7 +306,7 @@ namespace Schedule2.Properties
 
         internal bool ContainsUnderground(Vector3 point) =>
             _site.ContainsInterior(point) || _lift?.BelowSurface(point) == true || Freight?.Contains(point) == true ||
-            GarageSite?.ContainsUnderground(point, _site) == true;
+            _market?.Contains(point) == true || GarageSite?.ContainsUnderground(point, _site) == true;
 
         internal string? RouteCrew(DispatchNative.Courier npc, bool intoBunker) =>
             _lift?.RouteCrew(npc, intoBunker, _site.ContainsInterior(npc.Position) ||
@@ -310,12 +329,12 @@ namespace Schedule2.Properties
                 RecoverPlayer(site.UpperLanding, site.Facing);
         }
 
-        private bool OpenRearWalls(GameObject shell, bool garage, int wing, Material? concrete)
+        private bool OpenRearWalls(GameObject shell, bool garage, int wing, float? marketX, Material? concrete)
         {
             const float edge = BunkerGarageSite.BunkerWall;
             const float doorwayHalfWidth = 1.54f;
             const float doorwayHeight = 2.78f;
-            int lowest = wing == 0 ? 2 : 0;
+            int lowest = wing == 0 && !marketX.HasValue ? 2 : 0;
             var read = AccessTools.Method(typeof(Mesh), "GetTriangles", new[] { typeof(int), typeof(bool) });
             var write = typeof(Mesh).GetMethods().FirstOrDefault(method => method.Name == "SetTriangles" &&
                 method.GetParameters() is var args && args.Length == 4 && args[1].ParameterType == typeof(int) &&
@@ -343,12 +362,21 @@ namespace Schedule2.Properties
                         var a = vertices[triangles[index]];
                         var b = vertices[triangles[index + 1]];
                         var c = vertices[triangles[index + 2]];
+                        // B3's old banks and pipes are baked into the same mesh as the floor.
+                        // Keep the lining and structural faces, and update the collider too.
+                        if (ServicePart(a) && ServicePart(b) && ServicePart(c))
+                        {
+                            changed = true;
+                            continue;
+                        }
                         int level = (int)Mathf.Floor((a.y + .01f) / BunkerSite.FloorRise);
                         if (level >= lowest && level <= 2)
                         {
                             float height = level * BunkerSite.FloorRise;
                             bool wall = IsRearWall(a, height) && IsRearWall(b, height) && IsRearWall(c, height);
-                            if (wall || wing != 0 && IsStripe(a, height) && IsStripe(b, height) && IsStripe(c, height))
+                            if (wall || (wing != 0 || level == 0 && marketX.HasValue) &&
+                                IsStripe(a, height) && IsStripe(b, height) && IsStripe(c, height) &&
+                                (a.x * wing > 0 || level == 0 && marketX.HasValue && a.x * marketX.Value > 0))
                             {
                                 if (wall) concreteFaces[level]++;
                                 changed = true;
@@ -372,6 +400,8 @@ namespace Schedule2.Properties
                 var replacement = BunkerGarage.Child(Interior, $"B{3 - level} rear wall",
                     _site.At(new Vector3(0f, level * BunkerSite.FloorRise, edge)), _site.Facing);
                 var openings = new List<(float X, float Half, float Height)>();
+                if (level == 0 && marketX.HasValue)
+                    openings.Add((marketX.Value, MarketPassage.HalfWidth, MarketPassage.Height));
                 if (garage && level == 2) openings.Add((0f, doorwayHalfWidth, doorwayHeight));
                 if (wing != 0) openings.Add((wing * BunkerLayout.FreightX, 1.25f, 2.42f));
                 float left = -13f;
@@ -402,7 +432,9 @@ namespace Schedule2.Properties
 
             // The original painted dado is a shallow solid box. Remove only the
             // strip through this doorway so neither its mesh nor collider spans the car.
-            bool IsStripe(Vector3 p, float y) => p.x * wing is >= 1.68f and <= 5.74f &&
+            bool ServicePart(Vector3 p) => BunkerLayout.LegacyServiceVertex(p.x, p.y, p.z);
+
+            bool IsStripe(Vector3 p, float y) => Mathf.Abs(p.x) is >= 1.68f and <= 5.74f &&
                 p.z is > 11.25f and < 11.38f && p.y - y is > 1.1f and < 1.26f;
 
             bool IsRearWall(Vector3 point, float level) => Mathf.Abs(point.z - edge) < .147f &&
@@ -517,19 +549,16 @@ namespace Schedule2.Properties
             }
         }
 
-        private GameObject AddModel(string asset, Vector3 position, Quaternion rotation, bool solid = true)
+        private GameObject AddModel(string asset, Vector3 position, Quaternion rotation)
         {
             var prefab = BundleLoader.LoadAuthoredPrefab(asset)!;
             var model = Object.Instantiate(prefab, _root.transform);
             model.name = asset;
             model.transform.SetPositionAndRotation(position, rotation);
-            if (solid)
+            foreach (var filter in GameBridge.ComponentsInHierarchy<MeshFilter>(model.transform))
             {
-                foreach (var filter in GameBridge.ComponentsInHierarchy<MeshFilter>(model.transform))
-                {
-                    if (filter.sharedMesh == null) continue;
-                    filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
-                }
+                if (filter.sharedMesh == null) continue;
+                filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
             }
             model.SetActive(true);
             return model;
@@ -537,8 +566,6 @@ namespace Schedule2.Properties
 
         private void AddLights()
         {
-            var corridor = new[] { -7.45f, -3.65f, .35f, 4.40f, 8.63f };
-            var roomCenters = new[] { -4.1f, 7.35f };
             for (int level = 0; level < _lighting.Length; level++)
             {
                 var group = new GameObject("B" + (3 - level) + " ceiling lights");
@@ -546,10 +573,10 @@ namespace Schedule2.Properties
                 _lighting[level] = group;
                 float height = level * BunkerSite.FloorRise + 3.57f;
                 var white = level == 1 ? new Color(.89f, .97f, 1f) : new Color(1f, .91f, .79f);
-                foreach (float z in corridor)
+                foreach (float z in BunkerFitout.HallLights)
                     AddCeilingLight(group.transform, _site.At(new Vector3(0f, height, z)), white, 7.4f, 3.4f);
                 foreach (float x in new[] { -8.38f, 8.38f })
-                foreach (float z in roomCenters)
+                foreach (float z in BunkerFitout.RoomLights)
                     AddCeilingLight(group.transform, _site.At(new Vector3(x, height, z)), white, 10.8f, 4.6f);
                 group.SetActive(false);
             }
@@ -587,16 +614,24 @@ namespace Schedule2.Properties
             light.color = color;
         }
 
-        internal static void RecoverPlayer(Vector3 position, Quaternion rotation)
+        internal static bool RecoverPlayer(Vector3 position, Quaternion rotation)
         {
             var movement = GameBridge.NativeSingleton("ScheduleOne.PlayerScripts.PlayerMovement");
             if (movement == null && Player.Local is { } player)
                 movement = GameBridge.GetNativeComponent(player.Transform.gameObject, "ScheduleOne.PlayerScripts.PlayerMovement");
-            if (movement == null) return;
-            var teleport = AccessTools.Method(movement.GetType(), "Teleport",
-                new[] { typeof(Vector3), typeof(Quaternion), typeof(bool) });
-            if (teleport != null)
-                teleport.Invoke(movement, new object[] { position, rotation, true });
+            if (movement == null) return false;
+            var type = movement.GetType();
+            // The current game takes a feet position and rotates in a separate call.
+            if (type.GetMethod("Teleport", new[] { typeof(Vector3), typeof(bool) }) is { } move)
+            {
+                move.Invoke(movement, new object[] { position, true });
+                type.GetMethod("SetPlayerRotation", new[] { typeof(Quaternion) })?.Invoke(movement, new object[] { rotation });
+                return true;
+            }
+            var teleport = type.GetMethod("Teleport", new[] { typeof(Vector3), typeof(Quaternion), typeof(bool) });
+            if (teleport == null) return false;
+            teleport.Invoke(movement, new object[] { position, rotation, true });
+            return true;
         }
     }
 }

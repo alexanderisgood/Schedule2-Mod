@@ -17,7 +17,7 @@ namespace Schedule2.Core.Logistics
 
         public sealed class Staff
         {
-            [NonSerialized] public string? LocalChemist;
+            public string? ChemistId;
             public string Name = "", Site = "", Role = "", Note = "";
             public bool Bunker, Unpaid, Issue;
             public bool NeedsHelp() => Unpaid || Issue;
@@ -85,6 +85,7 @@ namespace Schedule2.Core.Logistics
             foreach (var member in Crew)
                 if (member == null || member.Name is not { Length: > 0 and <= 60 } ||
                     member.Site is not { Length: <= 60 } || member.Role is not { Length: <= 32 } ||
+                    member.ChemistId != null && (member.Role != "Chemist" || member.ChemistId.Length is 0 or > 128) ||
                     member.Note is not { Length: <= 120 }) return false;
             var seen = new HashSet<int>();
             foreach (var bay in Bays)

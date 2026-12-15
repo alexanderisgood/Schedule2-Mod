@@ -57,6 +57,7 @@ namespace Schedule2.Properties
         private static BunkerWorld? _world;
         private static BunkerSite? _site;
         private static PropertyWrapper? _property;
+        private static BunkerIdleCrew? _idleCrew;
         private static float _nextRefresh;
         private static bool _initialized;
         private static bool _gridsReady;
@@ -436,15 +437,18 @@ namespace Schedule2.Properties
             var points = GameBridge.GetMember(native, "EmployeeIdlePoints");
             if (points == null) return;
             var item = points.GetType().GetProperty("Item", new[] { typeof(int) });
+            var anchors = new Transform?[EmployeeCapacity];
             for (int index = 0; index < EmployeeCapacity; index++)
             {
                 var point = points is Transform[] managed ? managed[index] :
                     item?.GetValue(points, new object[] { index }) as Transform;
                 if (point == null) continue;
+                anchors[index] = point;
                 var (floor, x, z, yaw) = BunkerLayout.IdlePoint(index);
                 point.SetPositionAndRotation(site.At(new Vector3(x, floor * BunkerSite.FloorRise, z)),
                     site.Facing * Quaternion.Euler(0, yaw, 0));
             }
+            _idleCrew = new BunkerIdleCrew(site, native, anchors);
         }
 
         private static void ConfigureInteriorNavigation(object state, BunkerSite site, BunkerGarageSite? garage)
@@ -479,7 +483,7 @@ namespace Schedule2.Properties
             _world?.ClearEntranceFoliage();
             BunkerSite? previous = null;
             if (_property?.IsOwned == true && Player.Local is { } player && player.Position.y < -3.5f &&
-                !site.ContainsInterior(player.Position) &&
+                _world?.ContainsUnderground(player.Position) != true &&
                 PropertyManager.GetAllProperties().FirstOrDefault(IsDocksWarehouse) is { } warehouse &&
                 BunkerSite.TryFindLegacy(warehouse, out var oldSite))
                 previous = oldSite;
@@ -523,8 +527,7 @@ namespace Schedule2.Properties
                 ConfigureWalls(floor, center);
                 var tiles = List(floor, "Tiles");
                 tiles.Clear();
-                // Reserve the stairs, hallways and fixed fixtures. Furniture fits in all four
-                // side rooms on each floor, regardless of the native template's grid facing.
+                // Evaluate the footprint in bunker space regardless of the template facing.
                 Type coordinate = FrameworkType("GridCoordinate");
                 for (int x = -35; x <= 35; x++)
                 for (int z = -35; z <= 35; z++)
@@ -539,7 +542,7 @@ namespace Schedule2.Properties
         private static void ConfigureWalls(object floor, Vector3 center)
         {
             // Pump 03 has world-aligned walls. Keep the raycast faces just proud of
-            // the concrete and lining. Avoid vents, doors and built-in furniture.
+            // the concrete and lining. Keep every original panel origin and ID.
             var surfaces = List(floor, "Surfaces");
             surfaces.Clear();
             var faceType = FrameworkType("PropertySurfaceFace");
@@ -565,6 +568,12 @@ namespace Schedule2.Properties
                 Panel(wing + "rear", side * 12.84f, 4.36f, .08f, 2.90f, inward);
                 Panel(wing + "far", side * 12.84f, 9.08f, .08f, 2.15f, inward);
                 Panel(wing + "divider", side * 9.43f, 2.80f, 6.50f, .08f, "Front");
+                Panel(wing + "south-vent", side * 12.84f, -7.09f, .08f, 2.10f, inward);
+                Panel(wing + "north-vent", side * 12.84f, 6.91f, .08f, 2.18f, inward);
+                Panel(wing + "return", side * 12.84f, 10.69f, .08f, 1.06f, inward);
+                Panel(wing + "back", side * 9.43f, 11.33f, 6.50f, .08f, "Back");
+                Panel(wing + "inner-front", side * 2.20f, -9.45f, .08f, 3.50f, side < 0 ? "Left" : "Right");
+                Panel(wing + "inner-room", side * 2.20f, -2.42f, .08f, 4.62f, side < 0 ? "Left" : "Right");
             }
         }
 
@@ -587,6 +596,8 @@ namespace Schedule2.Properties
             {
                 _world.Refresh(_gridsReady ? _property : null);
                 if (_gridsReady) BunkerDeliveries.Tick();
+                if (_gridsReady && _property?.IsOwned == true && GameBridge.IsHost && Time.timeScale > 0)
+                    _idleCrew?.Tick();
             }
         }
 
@@ -601,6 +612,7 @@ namespace Schedule2.Properties
         {
             BunkerDeliveries.Configure(-1, 0);
             _gameplayReady = false;
+            _idleCrew = null;
             _world?.Clear();
             _world = null;
             _site = null;

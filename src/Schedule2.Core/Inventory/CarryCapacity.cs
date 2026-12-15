@@ -1,3 +1,5 @@
+using System;
+
 namespace Schedule2.Core.Inventory
 {
     public static class CarryCapacity
@@ -6,10 +8,32 @@ namespace Schedule2.Core.Inventory
         public const int ExtraSlots = 8;
         public const float SpeedFactor = .85f;
 
-        public static int DealerSlots(int startingSlots, int populatedSlots) =>
-            startingSlots > 0 && startingSlots <= int.MaxValue / 2 && populatedSlots == 0
-                ? startingSlots * 2 : startingSlots;
-
         public static float Movement(float normal, bool worn) => worn ? normal * SpeedFactor : normal;
+    }
+
+    // Capture the original capacity once per inventory. Reloads may replace the
+    // native list, but must never turn an already expanded row into a new baseline.
+    public sealed class DealerCapacity
+    {
+        public int Target { get; }
+
+        public DealerCapacity(int configured, int dataCount, int actual)
+        {
+            int original = configured > 0 ? configured : dataCount > 0 ? dataCount : actual;
+            Target = original > 0 && original <= int.MaxValue / 2 ? original * 2 : 0;
+        }
+
+        public void Fill(Func<int> count, Action bind)
+        {
+            int current = count();
+            while (current >= 0 && current < Target)
+            {
+                bind();
+                int next = count();
+                if (next != current + 1)
+                    throw new InvalidOperationException("Native slot registration did not append one slot.");
+                current = next;
+            }
+        }
     }
 }

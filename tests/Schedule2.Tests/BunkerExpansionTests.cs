@@ -42,9 +42,9 @@ public sealed class BunkerExpansionTests
             Assert.False(BunkerLayout.CanBuild(level, side * 5f, 7f));
             Assert.False(BunkerLayout.CanBuild(level, side * 8f, 2.5f));
             Assert.False(BunkerLayout.CanBuild(level, side * 8f, 3f));
-            Assert.False(BunkerLayout.CanBuild(level, side * 11f, 11f));
-            Assert.False(BunkerLayout.CanBuild(level, side * 8f, 9f));
-            Assert.False(BunkerLayout.CanBuild(level, side * 4f, -9f));
+            Assert.True(BunkerLayout.CanBuild(level, side * 11f, 11f));
+            Assert.True(BunkerLayout.CanBuild(level, side * 8f, 9f));
+            Assert.True(BunkerLayout.CanBuild(level, side * 4f, -9f));
         }
     }
 

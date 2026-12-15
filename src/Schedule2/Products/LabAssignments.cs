@@ -63,8 +63,8 @@ namespace Schedule2.Products
 
         internal sealed class Choice
         {
-            internal readonly string Id, Name, Detail;
-            internal Choice(string id, string name, string detail)
+            public readonly string Id, Name, Detail;
+            public Choice(string id, string name, string detail)
             {
                 Id = id;
                 Name = DispatchBoard.Clean(name, 58);
@@ -86,7 +86,7 @@ namespace Schedule2.Products
 
             internal static LabDesk? Open(string id) => Open(id, out _);
 
-            internal static LabDesk? Open(string id, out string reason)
+            internal static LabDesk? Open(string id, out string reason, Vector3? viewer = null)
             {
                 if (!GameBridge.IsHost) { reason = "Only the host can manage lab jobs."; return null; }
                 if (!_workersEnabled) { reason = "Chemist automation failed to load. Check the MelonLoader log."; return null; }
@@ -97,10 +97,10 @@ namespace Schedule2.Products
                 if (GameBridge.GetMember(worker, "AssignedProperty") == null)
                 { reason = "Assign this Chemist to the property with your lab equipment first."; return null; }
                 reason = "";
-                return new LabDesk(id, worker);
+                return new LabDesk(id, worker, viewer);
             }
 
-            private LabDesk(string id, Component worker)
+            private LabDesk(string id, Component worker, Vector3? viewer)
             {
                 Worker = id;
                 Name = DispatchBoard.Clean(DispatchNative.ReadString(worker, "FullName", "Chemist"), 48);
@@ -108,7 +108,7 @@ namespace Schedule2.Products
                 Jobs = LabSaveData.Orders!.Where(o => o.Chemist == id).ToList();
                 (_used, _limit) = NativeSlots(worker);
                 Free = Math.Max(0, _limit - _used - Jobs.Count);
-                _here = Player.Local?.Position ?? worker.transform.position;
+                _here = viewer ?? Player.Local?.Position ?? worker.transform.position;
                 _racks = Racks(worker).Where(r => Placed(r.Item, r.Id, Site)).GroupBy(r => r.Id)
                     .ToDictionary(g => g.Key, g => g.First().Item);
                 _machines = Stations.Values.Where(m => m.Target != null && m.HasStationItem && m.Id is { } key &&
