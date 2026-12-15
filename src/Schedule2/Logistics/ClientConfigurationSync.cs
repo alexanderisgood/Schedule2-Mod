@@ -12,9 +12,9 @@ namespace Schedule2.Logistics
     internal static class ClientConfigurationSync
     {
         private static readonly Log Logger = new("Schedule2.Join");
-        private static MethodInfo? _apply;
+        private static int _guardedCount;
         private static int? _completeFrame;
-        private static List<object>? _pending;
+        private static List<(MethodBase Method, object Target)>? _pending;
         private static bool _retrying, _failed;
 
         internal static void Install(HarmonyLib.Harmony harmony)
@@ -23,17 +23,33 @@ namespace Schedule2.Logistics
             {
                 var type = GameBridge.GetGameType("ScheduleOne.Management.ConfigurationReplicator");
                 if (type == null) throw new TypeLoadException("ConfigurationReplicator");
-                var callback = JoinStringField.Find(type, null);
-                if (callback == null && type.FullName?.StartsWith("Il2Cpp", StringComparison.Ordinal) == true)
-                    callback = JoinStringField.Find(type, NativeNameReader());
-                if (callback == null) throw new MissingMethodException("ReceiveStringField load callback");
-                harmony.Patch(callback, finalizer: new HarmonyMethod(typeof(ClientConfigurationSync), nameof(AfterField)));
-                _apply = callback;
-                Logger.Msg("Guest ReceiveStringField load callback guard installed.");
+                Func<MethodInfo, string?>? reader = type.FullName?.StartsWith("Il2Cpp", StringComparison.Ordinal) == true
+                    ? NativeNameReader() : null;
+                var callbacks = JoinStringField.FindAll(type, reader);
+                if (callbacks.Count == 0) throw new MissingMethodException("ConfigurationReplicator Receive*Field load callbacks");
+
+                var finalizer = new HarmonyMethod(typeof(ClientConfigurationSync), nameof(AfterField));
+                int installed = 0;
+                foreach (var callback in callbacks)
+                {
+                    try
+                    {
+                        harmony.Patch(callback, finalizer: finalizer);
+                        installed++;
+                    }
+                    catch (Exception patchError)
+                    {
+                        Logger.Warning($"Could not guard {callback.DeclaringType?.Name}.{callback.Name}: {patchError.GetBaseException().Message}");
+                    }
+                }
+
+                if (installed == 0) throw new InvalidOperationException("No ConfigurationReplicator load callbacks could be guarded.");
+                _guardedCount = installed;
+                Logger.Msg($"Guest ConfigurationReplicator load callback guard installed ({installed} field callback(s)).");
             }
             catch (Exception error)
             {
-                Logger.Warning($"Guest string field guard unavailable. {error.GetBaseException().Message}");
+                Logger.Warning($"Guest configuration field guard unavailable. {error.GetBaseException().Message}");
             }
         }
 
@@ -60,7 +76,7 @@ namespace Schedule2.Logistics
         internal static void Completing()
         {
             Clear();
-            if (_apply != null && VisibilityClient.IsRemote()) _completeFrame = Time.frameCount;
+            if (_guardedCount > 0 && VisibilityClient.IsRemote()) _completeFrame = Time.frameCount;
         }
 
         internal static void Clear()
@@ -69,7 +85,7 @@ namespace Schedule2.Logistics
             _pending = null;
         }
 
-        private static Exception? AfterField(object __instance, Exception? __exception)
+        private static Exception? AfterField(object __instance, MethodBase __originalMethod, Exception? __exception)
         {
             if (__exception == null || !JoinStringField.IsMissingReference(__exception)) return __exception;
             if (_retrying)
@@ -80,7 +96,7 @@ namespace Schedule2.Logistics
             if (_completeFrame != Time.frameCount || !VisibilityClient.IsRemote()) return __exception;
             // Returning from this listener lets Unity run the rest of onLoadComplete,
             // including normal input, camera and loading-screen teardown.
-            (_pending ??= new List<object>()).Add(__instance);
+            (_pending ??= new List<(MethodBase, object)>()).Add((__originalMethod, __instance));
             return null;
         }
 
@@ -93,21 +109,21 @@ namespace Schedule2.Logistics
             int missing = 0;
             // Give the remaining listeners a chance to initialise the target. Retry
             // only the failed closures once, before another frame of network edits.
-            foreach (var target in pending)
+            foreach (var (method, target) in pending)
             {
                 _retrying = true;
                 _failed = false;
-                try { _apply!.Invoke(target, null); }
+                try { method.Invoke(target, null); }
                 catch (Exception error)
                 {
                     _failed = true;
                     if (!JoinStringField.IsMissingReference(error.GetBaseException()))
-                        Logger.Warning($"String field retry failed ({error.GetBaseException().GetType().Name}).");
+                        Logger.Warning($"Configuration field retry failed ({error.GetBaseException().GetType().Name}).");
                 }
                 finally { _retrying = false; }
                 if (_failed) missing++;
             }
-            Logger.Warning($"Guest load retried {pending.Count} deferred string field(s), {missing} still unavailable.");
+            Logger.Warning($"Guest load retried {pending.Count} deferred configuration field(s), {missing} still unavailable.");
         }
     }
 }
