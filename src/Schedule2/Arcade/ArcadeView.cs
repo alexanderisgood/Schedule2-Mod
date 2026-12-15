@@ -21,11 +21,13 @@ namespace Schedule2.Arcade
         private float _kick;
         private bool _recovering;
         internal readonly Component Equip;
+        internal readonly ArcadeItem Kind;
         internal Vector3 Tip => _flash.transform.position;
 
         internal ArcadeView(Component equip, Transform art, ArcadeShapes shapes, ArcadeItem kind)
         {
             _shapes = shapes;
+            Kind = kind;
             Equip = equip;
             _art = art;
             _rest = art.localPosition;

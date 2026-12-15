@@ -48,10 +48,42 @@ namespace Schedule2.Core.Arcade
             }
 
             _repeat = pressed || (_repeat && held);
-            if (!_repeat || now < _nextTap) return false;
+            return _repeat && TryTap(now);
+        }
+
+        internal bool TryTap(float now)
+        {
+            if (now < _nextTap) return false;
+            if (_left == 0) _left = UziCapacity;
             _nextTap = now + (--_left == 0 ? UziRecovery : TapInterval);
             return true;
         }
+    }
+
+    // One gate per connected player. The only input sent by a guest is an
+    // increasing button-event number. A switch cannot reset the charge timer.
+    public sealed class ArcadeInput
+    {
+        private readonly ArcadeCycle _cycle = new();
+        private int _last;
+
+        public bool Accept(int sequence, ArcadeItem equipped, bool canAct, float now)
+        {
+            if (sequence <= _last) return false;
+            _last = sequence;
+            return equipped == ArcadeItem.Uzi && canAct && now >= 0 && !float.IsInfinity(now) && _cycle.TryTap(now);
+        }
+    }
+
+    public sealed class ArcadePose
+    {
+        public int Actor = -1;
+        public ArcadeItem Item;
+        public const float RefreshSeconds = 1f;
+        public const float ExpireSeconds = 3f;
+
+        public bool Matches(int actor, bool isLocal) =>
+            !isLocal && Actor >= 0 && Actor == actor && (uint)Item <= (uint)ArcadeItem.Rpg;
     }
 
     /// <summary>Quantize a fire animation to the same number of health events at every frame rate.</summary>

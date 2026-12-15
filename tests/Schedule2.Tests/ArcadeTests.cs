@@ -8,6 +8,50 @@ public class ArcadeTests
     private const ArcadeItem Small = ArcadeItem.Uzi;
     private const ArcadeItem Big = ArcadeItem.Rpg;
 
+    [Fact]
+    public void GuestActionsRequireCurrentEquipmentAndFreshInputPerPlayer()
+    {
+        var input = new ArcadeInput();
+        Assert.False(input.Accept(0, Small, true, 1));
+        Assert.False(input.Accept(1, Big, true, 1));
+        Assert.False(input.Accept(2, ArcadeItem.None, true, 1));
+        Assert.False(input.Accept(3, Small, false, 1));
+        Assert.False(input.Accept(3, Small, true, 2));
+        Assert.False(input.Accept(4, Small, true, float.NaN));
+        Assert.False(input.Accept(5, Small, true, float.PositiveInfinity));
+        Assert.True(input.Accept(6, Small, true, 2));
+        Assert.False(input.Accept(7, Small, true, 2));
+        Assert.False(input.Accept(6, Small, true, 3));
+        Assert.True(new ArcadeInput().Accept(1, Small, true, 2));
+    }
+
+    [Fact]
+    public void GuestCannotRefreshChargeBySwitching()
+    {
+        var input = new ArcadeInput();
+        for (int i = 1; i <= ArcadeCycle.UziCapacity; i++)
+            Assert.True(input.Accept(i, Small, true, i));
+        float end = ArcadeCycle.UziCapacity;
+        Assert.False(input.Accept(30, Big, true, end + .5f));
+        Assert.False(input.Accept(31, Small, true, end + 1));
+        Assert.True(input.Accept(32, Small, true, end + ArcadeCycle.UziRecovery));
+    }
+
+    [Theory]
+    [InlineData(Small, true)]
+    [InlineData(Big, true)]
+    [InlineData(ArcadeItem.None, true)]
+    [InlineData((ArcadeItem)88, false)]
+    [InlineData((ArcadeItem)(-1), false)]
+    public void AvatarSnapshotIsOnlyForTheMatchingRemotePlayer(ArcadeItem item, bool valid)
+    {
+        var pose = new ArcadePose { Actor = 17, Item = item };
+        Assert.Equal(valid, pose.Matches(17, false));
+        Assert.False(pose.Matches(17, true));
+        Assert.False(pose.Matches(5, false));
+        Assert.False(new ArcadePose().Matches(-1, false));
+    }
+
     [Theory]
     [InlineData(Small)]
     [InlineData(Big)]

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using S1API.Entities;
 using S1API.Logging;
 using Schedule2.Core.Arcade;
 using Schedule2.Logistics;
@@ -49,9 +50,17 @@ namespace Schedule2.Arcade
                 ArcadeAudio.Launch(start);
                 return;
             }
-            if (kind != ArcadeItem.Uzi) return;
+            if (kind == ArcadeItem.Uzi) Tap(_player, start, forward, tip);
+        }
+
+        internal void Tap(Transform sender, Vector3 start, Vector3 forward, Vector3 tip)
+        {
+            if (!GameBridge.IsHost || sender == null) return;
             ArcadeAudio.Tap(start);
-            if (!Trace(start, forward, Range, out var hit))
+            bool solid = Trace(start, forward, Range, out var hit, sender: sender);
+            if (!solid && hit.collider != null) return; // Incomplete query, no verified line of sight.
+            var target = PlayerContact(sender, new Ray(start, forward), solid, ref hit);
+            if (!solid && target == null)
             {
                 Fx.Streak(tip, tip + forward * 7f);
                 return;
@@ -59,9 +68,50 @@ namespace Schedule2.Arcade
 
             Fx.Streak(tip, hit.point);
             Fx.Ricochet(hit.point, hit.normal);
+            if (target != null)
+            {
+                // S1API dispatches the game's native player health event to observers.
+                // The guest never applies a second local copy of the event.
+                if (!target.IsDead && !target.IsUnconscious && !target.IsSleeping &&
+                    GameBridge.GetMember(target, "S1Player") is { } native &&
+                    GameBridge.GetMember(native, "Health") is { } health &&
+                    GameBridge.GetMember(health, "CanTakeDamage") is not false &&
+                    GameBridge.GetMember(health, "Invincible") is not true) target.Damage(13);
+                return;
+            }
             if (FindOwner(hit.collider.transform, out bool car) is not { } owner) return;
             if (car) MarkVehicle(owner, hit.point + hit.normal * .11f, false);
             else if (Health(owner) is { } health) Hurt(health, 13f);
+        }
+
+        // Remote player capsules can be triggers or on a separate layer. Query
+        // just those colliders, stopping at the nearest solid surface. Interaction
+        // triggers, visual bounds and players behind scenery are never targets.
+        private static Player? PlayerContact(Transform sender, Ray ray, bool solid, ref RaycastHit hit)
+        {
+            if (Player.All.Count < 2) return null;
+            Player? target = null;
+            float limit = solid ? hit.distance : Range;
+            foreach (var player in Player.All)
+            {
+                if (player == null || player.Transform == sender || !player.Transform.gameObject.activeInHierarchy ||
+                    GameBridge.GetMember(player, "S1Player") is not { } native) continue;
+                if (solid && hit.collider != null && hit.collider.transform.IsChildOf(player.Transform)) target = player;
+                if (GameBridge.GetMember(native, "CapCol") is Collider capsule && Closer(capsule, ray, ref limit, ref hit))
+                    target = player;
+                if (GameBridge.GetMember(native, "CharacterController") is Collider controller && Closer(controller, ray, ref limit, ref hit))
+                    target = player;
+            }
+            return target;
+
+            static bool Closer(Collider part, Ray ray, ref float distance, ref RaycastHit nearest)
+            {
+                if (part == null || !part.enabled || !part.gameObject.activeInHierarchy ||
+                    !part.Raycast(ray, out var contact, distance) || !(contact.distance < distance)) return false;
+                nearest = contact;
+                distance = contact.distance;
+                return true;
+            }
         }
 
         internal void Step(float dt)
@@ -149,7 +199,8 @@ namespace Schedule2.Arcade
             return null;
         }
 
-        private bool Trace(Vector3 start, Vector3 forward, float distance, out RaycastHit first, Transform? source = null)
+        private bool Trace(Vector3 start, Vector3 forward, float distance, out RaycastHit first,
+            Transform? source = null, Transform? sender = null)
         {
             first = default;
             if (distance <= 0) return false;
@@ -157,7 +208,8 @@ namespace Schedule2.Arcade
             // solid even though they should not be the surface underneath the reticle.
             const QueryTriggerInteraction mode = QueryTriggerInteraction.Ignore;
             if (!Physics.Raycast(start, forward, out first, distance, Physics.DefaultRaycastLayers, mode)) return false;
-            bool Skip(Transform node) => IsLocal(node) || (source != null && node.IsChildOf(source)) ||
+            bool Skip(Transform node) => node.IsChildOf(sender != null ? sender : _player) ||
+                (source != null && node.IsChildOf(source)) ||
                 GameBridge.MapTreeSound(node) != null;
             if (!Skip(first.collider.transform)) return true;
             if (Cast?.Invoke(null, new object[] { start, forward, distance, Physics.DefaultRaycastLayers, mode })
@@ -175,6 +227,7 @@ namespace Schedule2.Arcade
                 first = hit;
                 found = true;
             }
+            if (!found) first = default;
             return found;
         }
 

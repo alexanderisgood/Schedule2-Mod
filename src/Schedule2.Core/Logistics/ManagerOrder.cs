@@ -1,0 +1,92 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Schedule2.Core.Logistics
+{
+    // There is one independent recurring order per physical loading dock.
+    // Changing or stopping it must never change the cargo already paid for.
+    public sealed class ManagerOrder
+    {
+        public const int HiringFee = 20000, DailyWage = 1500, LeadMinutes = 30;
+        public const string Docks = "dockswarehouse", Bunker = "schedule2_sublevel";
+        public const string IdPrefix = "schedule2_manager_";
+        public string Site { get; set; } = "";
+        public string Employee { get; set; } = "";
+        public string Dock { get; set; } = "";
+        public string Store { get; set; } = "";
+        public Dictionary<string, int> Cart { get; set; } = new();
+        public bool Enabled { get; set; }
+        public int Due { get; set; }
+        public string VanId { get; set; } = "";
+        public string[] Cargo { get; set; } = Array.Empty<string>();
+        internal string Status = "";
+        public bool HasCargo => Cargo.Any(value => !string.IsNullOrEmpty(value));
+
+        public static bool Eligible(string code) => string.Equals(code, Bunker, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(code, Docks, StringComparison.OrdinalIgnoreCase);
+
+        public static bool CanHire(string code, bool owned, bool hasManager, int staff, int capacity, float balance) =>
+            Eligible(code) && owned && !hasManager && staff >= 0 && staff < capacity && balance >= HiringFee;
+
+        public static ManagerOrder Configure(List<ManagerOrder> orders, string site, string employee,
+            string dock, string store, Dictionary<string, int> cart, int now)
+        {
+            if (!Eligible(site) || !employee.StartsWith(IdPrefix, StringComparison.Ordinal) ||
+                string.IsNullOrWhiteSpace(dock) || string.IsNullOrWhiteSpace(store) || cart.Count == 0 ||
+                cart.Any(line => string.IsNullOrWhiteSpace(line.Key) || line.Value <= 0))
+                throw new ArgumentException("Incomplete standing order.");
+            var job = orders.SingleOrDefault(o => o.Site == site && o.Dock == dock);
+            if (job == null) orders.Add(job = new ManagerOrder { Site = site, Dock = dock });
+            job.Employee = employee;
+            job.Store = store;
+            job.Cart = new Dictionary<string, int>(cart);
+            job.Enabled = true;
+            job.Due = now + LeadMinutes;
+            job.Status = "";
+            return job;
+        }
+
+        public bool CanOrder(string employee, bool paid, bool blocked, int now) =>
+            Eligible(Site) && Enabled && paid && !blocked && employee == Employee &&
+            Employee.StartsWith(IdPrefix, StringComparison.Ordinal) && VanId.Length == 0 &&
+            !HasCargo && Cart.Count != 0 && now >= Due;
+
+        public void Depart(int now)
+        {
+            if (HasCargo) throw new InvalidOperationException("There is still cargo in the van.");
+            VanId = "";
+            Cargo = Array.Empty<string>();
+            Due = now + LeadMinutes;
+            Status = "";
+        }
+
+        public readonly struct Listing
+        {
+            public readonly string Id, Name;
+            public readonly int Limit, Stock;
+            public readonly float Price;
+            public Listing(string id, string name, int limit, int stock, float price)
+            { Id = id; Name = name; Limit = limit; Stock = stock; Price = price; }
+        }
+
+        public static string? Quote(IReadOnlyDictionary<string, int> cart,
+            IReadOnlyDictionary<string, Listing> available, int capacity, out float price, out int slots)
+        {
+            price = 0; slots = 0;
+            if (cart.Count == 0) return "Add an item to the order.";
+            foreach (var line in cart)
+            {
+                if (!available.TryGetValue(line.Key, out var item) || item.Id != line.Key ||
+                    item.Limit < 1 || !(item.Price > 0) || float.IsInfinity(item.Price) || line.Value < 1)
+                    return "Item unavailable. Review the order.";
+                if (line.Value > item.Stock) return $"Waiting for {item.Name} stock.";
+                int needed = 1 + (line.Value - 1) / item.Limit;
+                if (needed > capacity - slots) return "Order too large for one van.";
+                slots += needed;
+                price += line.Value * item.Price;
+            }
+            return float.IsInfinity(price) ? "Invalid order total." : null;
+        }
+    }
+}

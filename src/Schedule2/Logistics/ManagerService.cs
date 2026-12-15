@@ -1,0 +1,229 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using HarmonyLib;
+using S1API.Deliveries;
+using S1API.Internal.Abstraction;
+using S1API.Logging;
+using S1API.Money;
+using S1API.Property;
+using S1API.Saveables;
+using Schedule2.Clinic;
+using Schedule2.Core.Logistics;
+using UnityEngine;
+using static Schedule2.Logistics.DispatchNative;
+
+namespace Schedule2.Logistics
+{
+    public sealed class ManagerSaveData : Saveable
+    {
+        [SaveableField("StandingOrders")]
+        private List<ManagerOrder> _orders = new();
+        internal static List<ManagerOrder>? Orders { get; private set; }
+        protected override void OnCreated() => Orders = _orders;
+        protected override void OnLoaded() => Orders = _orders;
+        internal static void Reset() => Orders = null;
+    }
+
+    // Like a driver, a manager has a native employee, home, pay state and save ID.
+    // The host creates the employee directly, without paying Manny's Handler fee.
+    internal static class ManagerService
+    {
+        private static readonly Log Logger = new("Schedule2.Managers");
+        private static readonly HashSet<string> Warnings = new();
+        private static float _next;
+        private static bool _hiring, _active;
+        internal static bool IsManager(string id) => id.StartsWith(ManagerOrder.IdPrefix, StringComparison.Ordinal);
+        internal static bool IsManager(object worker) => IsManager(ReadString(worker, "ID"));
+        internal static PropertyWrapper? Owned(string code) => ManagerOrder.Eligible(code)
+            ? PropertyManager.GetOwnedProperties().FirstOrDefault(p =>
+                string.Equals(p.PropertyCode, code, StringComparison.OrdinalIgnoreCase)) : null;
+
+        private static object? Native(PropertyWrapper? property) => property == null ? null :
+            GameBridge.GetMember(property, "InnerProperty");
+
+        internal static object? Worker(PropertyWrapper? property) =>
+            Members(Native(property), "Employees").FirstOrDefault(e => IsManager(e) &&
+                GameBridge.GetMember(e, "Fired") is not true);
+
+        internal static void Install(HarmonyLib.Harmony harmony)
+        {
+            if (GameBridge.GetGameType("ScheduleOne.Employees.Employee") is { } employee)
+                foreach (var transfer in AccessTools.GetDeclaredMethods(employee).Where(m => m.Name == "TransferToProperty"))
+                    harmony.Patch(transfer, prefix: new HarmonyMethod(typeof(ManagerService), nameof(CanTransfer)));
+            // Preserve paid trunks at save time, even during an open storage session.
+            if (GameBridge.GetGameType("ScheduleOne.PlayerScripts.Player") is { } player &&
+                AccessTools.Method(player, "GetInventoryString") is { } save)
+                harmony.Patch(save, prefix: new HarmonyMethod(typeof(ManagerService), nameof(Capture)));
+            if (GameBridge.GetGameType("ScheduleOne.Employees.EmployeeManager") is { } employees &&
+                AccessTools.Method(employees, "CreateEmployee_Server") is { } create)
+                harmony.Patch(create, postfix: new HarmonyMethod(typeof(ManagerService), nameof(Spawned)));
+        }
+
+        internal static void Loaded()
+        {
+            _active = Employees().Any(e => IsManager(e));
+            _next = Time.unscaledTime + 3f;
+        }
+
+        // A Manager is hired for one property and its standing orders.
+        private static bool CanTransfer(object __instance) => !IsManager(__instance);
+
+        private static void Spawned(object? __result)
+        {
+            if (__result == null || !IsManager(__result)) return;
+            _active = true;
+            SetWage(__result);
+        }
+
+        private static bool SetWage(object worker)
+        {
+            if (GameBridge.GetMember(worker, "DailyWage") is float wage && wage == ManagerOrder.DailyWage)
+                return true;
+            SetMember(worker, "SigningFee", (float)ManagerOrder.HiringFee);
+            return SetMember(worker, "DailyWage", (float)ManagerOrder.DailyWage);
+        }
+
+        internal static string Hire(string code)
+        {
+            if (!DispatchModule.Ready || !GameBridge.IsHost || _hiring || ManagerSaveData.Orders == null)
+                return "Host only. Wait until the save is loaded.";
+            var property = Owned(code);
+            if (property == null || Native(property) is not { } building) return "Property unavailable.";
+            int staff = Members(building, "Employees").Count();
+            bool filled = Worker(property) != null;
+            float balance = Money.GetOnlineBalance();
+            if (!ManagerOrder.CanHire(code, true, filled, staff, property.EmployeeCapacity, balance))
+                return filled ? "This site already has a Manager." : staff >= property.EmployeeCapacity ?
+                    "No employee slots left." : "Need $20,000 in the bank.";
+            if (GameBridge.NativeSingleton("ScheduleOne.Employees.EmployeeManager") is not { } manager ||
+                Method(manager, "CreateEmployee_Server", 10) is not { } create ||
+                Method(manager, "GetRandomAppearance", 3) is not { } look ||
+                Method(manager, "GenerateRandomName", 3) is not { } name)
+                return "Recruitment unavailable.";
+            _hiring = true;
+            try
+            {
+                var type = Enum.Parse(create.GetParameters()[1].ParameterType, "Handler");
+                object?[] appearance = { true, 0, null }, names = { true, null, null };
+                look.Invoke(manager, appearance);
+                name.Invoke(manager, names);
+                var idle = Members(building, "EmployeeIdlePoints").OfType<Transform>().Where(t => t != null).ToArray();
+                var point = idle.Length == 0 ? null : idle[staff % idle.Length];
+                string id = ManagerOrder.IdPrefix + Guid.NewGuid().ToString("N");
+                object?[] args = { building, type, names[1], names[2], id, true, appearance[1],
+                    point == null ? property.ExteriorSpawnPosition : point.position,
+                    point == null ? Quaternion.identity : point.rotation, Guid.NewGuid().ToString() };
+                if (create.Invoke(manager, args) is not { } worker || ReadString(worker, "ID") != id)
+                    return "No employee created. No charge.";
+                _active = true;
+                SetWage(worker);
+                Money.CreateOnlineTransaction("Manager hire", -ManagerOrder.HiringFee, 1, property.PropertyName);
+                return "Hired. Assign a locker and supply $1,500 daily.";
+            }
+            catch (Exception error) { Report(code, error); return "Check the roster and bank before retrying."; }
+            finally { _hiring = false; }
+        }
+
+        internal static IEnumerable<Stop> Bays(string site) => LoadingStops()
+            .Where(s => string.Equals(s.Property.PropertyCode, site, StringComparison.OrdinalIgnoreCase) &&
+                (site != ManagerOrder.Bunker || s.BayNumber is >= 1 and <= GarageLayout.BayCount))
+            .OrderBy(s => s.BayNumber);
+
+        internal static string Save(string code, string id, string dock, string shop, Dictionary<string, int> cart)
+        {
+            if (!GameBridge.IsHost || !DispatchModule.Ready || ManagerSaveData.Orders is not { } orders ||
+                Worker(Owned(code)) is not { } worker || ReadString(worker, "ID") != id ||
+                !Bays(code).Any(s => s.Id == dock)) return "Check Manager and bay.";
+            var offer = ManagerSupply.Read(shop);
+            var problem = ManagerOrder.Quote(cart, offer.Listings, ManagerVan.Capacity, out _, out _);
+            if (problem != null) return problem;
+            ManagerOrder.Configure(orders, code, id, dock, shop, cart, ClinicModule.Now);
+            return "";
+        }
+
+        private static bool Paid(object worker)
+        {
+            if (!SetWage(worker) || Method(worker, "GetHome", 0)?.Invoke(worker, null) == null) return false;
+            if (GameBridge.GetMember(worker, "PaidForToday") is true) return true;
+            if (Method(worker, "IsPayAvailable", 0)?.Invoke(worker, null) is not true ||
+                Method(worker, "RemoveDailyWage", 0) is not { } debit || Method(worker, "SetIsPaid", 0) is not { } paid)
+                return false;
+            debit.Invoke(worker, null);
+            paid.Invoke(worker, null);
+            return GameBridge.GetMember(worker, "PaidForToday") is true;
+        }
+
+        internal static void Tick()
+        {
+            if (!GameBridge.IsHost || !DispatchModule.Ready || Time.unscaledTime < _next ||
+                ManagerSaveData.Orders is not { } orders) return;
+            _next = Time.unscaledTime + 1.8f;
+            try
+            {
+                if (!_active && orders.Count == 0) return;
+                int now = ClinicModule.Now;
+                var sites = PropertyManager.GetOwnedProperties().Where(p => ManagerOrder.Eligible(p.PropertyCode));
+                foreach (var property in sites)
+                {
+                    string code = property.PropertyCode.ToLowerInvariant();
+                    var worker = Worker(property);
+                    bool paid = worker != null && Paid(worker);
+                    string id = worker == null ? "" : ReadString(worker, "ID");
+                    var jobs = orders.Where(o => o.Site == code).ToArray();
+                    if (jobs.Length == 0) continue;
+                    if (paid && jobs.Any(o => o.Enabled && o.Employee == id))
+                        Method(worker, "MarkIsWorking", 0)?.Invoke(worker, null);
+                    var bays = Bays(code).ToArray();
+                    var deliveries = DeliveryRegistry.GetAll();
+                    foreach (var job in jobs)
+                    {
+                        try
+                        {
+                            var bay = bays.FirstOrDefault(b => b.Id == job.Dock);
+                            if (bay == null) { job.Status = "Bay unavailable"; continue; }
+                            string? state = ManagerVan.Check(job, bay, now);
+                            if (state != null) { job.Status = state; continue; }
+                            if (!job.Enabled || job.Employee != id) { job.Status = "Paused"; continue; }
+                            if (!paid) { job.Status = "Check locker and pay"; continue; }
+                            if (now < job.Due) { job.Status = $"Due in {job.Due - now} min"; continue; }
+                            bool blocked = Reserved(bay, deliveries);
+                            if (!job.CanOrder(id, paid, blocked, now)) { job.Status = "Waiting for bay"; continue; }
+                            job.Status = ManagerVan.Deliver(job, bay);
+                        }
+                        catch (Exception error) { job.Status = "Check delivery"; Report(job.Dock, error); }
+                    }
+                }
+            }
+            catch (Exception error) { Report("Dispatch", error); }
+        }
+
+        internal static bool Reserved(Stop bay, IReadOnlyList<Delivery> deliveries) =>
+            bay.Dock.IsInUse || bay.IsBlocked("") ||
+            deliveries.Any(d => d.Status != DeliveryStatus.Completed && d.DestinationCode == bay.Property.PropertyCode &&
+                d.LoadingDock?.GUID == bay.Id) ||
+            DispatchSaveData.Drivers?.Any(d => d.Job != null &&
+                (d.Job.PickupId == bay.Id || d.Job.DestinationId == bay.Id)) == true;
+
+        private static void Capture()
+        {
+            if (!GameBridge.IsHost || ManagerSaveData.Orders is not { } orders) return;
+            foreach (var job in orders)
+                try { ManagerVan.Snapshot(job); } catch (Exception error) { Report(job.Dock, error); }
+        }
+
+        private static void Report(string key, Exception error)
+        {
+            if (Warnings.Add(key)) Logger.Warning($"Manager {key} • {error.GetBaseException().Message}");
+        }
+
+        internal static void Clear()
+        {
+            _next = Time.unscaledTime + 3f;
+            _active = _hiring = false;
+            Warnings.Clear();
+            ManagerVan.Clear();
+            ManagerSaveData.Reset();
+        }
+    }
+}

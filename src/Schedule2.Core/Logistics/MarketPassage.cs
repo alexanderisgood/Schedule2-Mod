@@ -13,14 +13,16 @@ namespace Schedule2.Core.Logistics
             Math.Abs(x) <= HalfWidth + .18f && y >= -.25f && y <= Height + .12f &&
             depth >= -.22f && depth <= Length + .12f;
 
-        // The warehouse closes in the morning. The return hatch always works
-        // for the owners, including a player still at the shops after closing.
-        public static bool IsOpen(int hhmm) =>
-            hhmm >= 0 && hhmm < 2400 && hhmm % 100 < 60 && (hhmm >= 1800 || hhmm < 600);
-
+        // The private route never consults the public door's clock. Keep the
+        // return path available even if the rank is temporarily unavailable.
         public static bool CanTravel(bool owned, bool onFoot, bool returning, bool unlocked,
-            int hhmm, bool ready, float distanceSquared, float cooldown) =>
-            owned && onFoot && ready && cooldown <= 0f && distanceSquared <= 3.2f * 3.2f &&
-            (returning || unlocked && IsOpen(hhmm));
+            bool ready, float distanceSquared, float cooldown) =>
+            owned && onFoot && ready && cooldown <= 0f && distanceSquared >= 0 && distanceSquared <= 3.2f * 3.2f &&
+            (returning || unlocked);
+
+        // Walking away, respawning elsewhere or losing the bunker ends a visit.
+        // Proximity alone must never give somebody arriving by street daytime access.
+        public static bool ContinueVisit(bool arrivedByTunnel, bool owned, float distanceSquared) =>
+            arrivedByTunnel && owned && distanceSquared >= 0 && distanceSquared <= 40f * 40f;
     }
 }

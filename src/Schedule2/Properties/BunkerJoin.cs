@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using MelonLoader;
+using Schedule2.Core.Logistics;
+using Schedule2.Logistics;
 using S1API.Logging;
 using UnityEngine;
 
@@ -12,7 +15,8 @@ namespace Schedule2.Properties
     {
         private const long Revision = 1;
         private static readonly Log Logger = new("Schedule2.Join");
-        private static readonly Dictionary<int, string> Waiting = new();
+        private static readonly Dictionary<int, JoinReceipt> Waiting = new();
+        private static int _session;
         private static EventInfo? _requests;
         private static Func<int, long, bool>? _require, _confirm, _progress;
         private static Func<string, string>? _selected;
@@ -80,13 +84,22 @@ namespace Schedule2.Properties
                 Logger.Warning($"Peer {peer} requested a snapshot before the host applied the bunker layout.");
                 return;
             }
-            if (!_require!(peer, Revision)) return;
-            // A new request, even with a reused FishNet ID, must receive its own reply.
-            string snapshot = Guid.NewGuid().ToString("N") + "/" + layout;
-            Waiting[peer] = snapshot;
-            _channel!.ToClient(peer, "S" + snapshot);
-            Logger.Msg($"Sent bunker snapshot to peer {peer} ({layout}).");
+            try
+            {
+                var connection = _channel!.Peer(peer);
+                if (!_require!(peer, Revision)) return;
+                // A retry can overtake the first reply while NPC data is streaming.
+                Waiting.TryGetValue(peer, out var prior);
+                var receipt = JoinReceipt.Request(prior, connection, Address(connection), layout);
+                Waiting[peer] = receipt;
+                _channel.ToClient(peer, "S" + receipt.Token);
+                if (receipt != prior) Logger.Msg($"Sent bunker snapshot to peer {peer} ({layout}).");
+            }
+            catch (Exception error) { WarnOnce("Sending bunker snapshot", error); }
         }
+
+        private static IntPtr Address(object connection) =>
+            GameBridge.GetMember(connection, "Pointer") is IntPtr pointer ? pointer : IntPtr.Zero;
 
         internal static void Receive(string message)
         {
@@ -125,20 +138,46 @@ namespace Schedule2.Properties
         }
 
         // The sender ID comes from the authenticated FishNet connection, never the body.
-        internal static void Reply(int peer, string message)
+        internal static void Reply(int peer, object sender, string message)
         {
-            if (!Waiting.TryGetValue(peer, out var sent) || message.Length != sent.Length + 1 ||
-                !message.EndsWith(sent, StringComparison.Ordinal)) return;
             try
             {
+                if (!Waiting.TryGetValue(peer, out var sent) || !sent.Accepts(sender, Address(sender), message)) return;
                 if (message[0] == 'P') _progress!(peer, Revision);
-                else if (message[0] == 'A' && sent.Substring(33) == Layout() && _confirm!(peer, Revision))
+                else if (message[0] == 'A' && sent.Layout == Layout() && _confirm!(peer, Revision))
                 {
                     Waiting.Remove(peer);
                     Logger.Msg($"Peer {peer} confirmed the bunker layout. Native loading released.");
+                    MelonCoroutines.Start(ReportQueue(peer, sent, _session));
                 }
             }
             catch (Exception error) { WarnOnce("Processing bunker acknowledgement", error); }
+        }
+
+        // Read only the queue size and category. Never run or remove native jobs.
+        private static System.Collections.IEnumerator ReportQueue(int peer, JoinReceipt receipt, int session)
+        {
+            int elapsed = 0;
+            foreach (int delay in new[] { 12, 15, 18 })
+            {
+                yield return new WaitForSecondsRealtime(delay);
+                elapsed += delay;
+                if (!_active || !_connected || session != _session || !GameBridge.IsHost) yield break;
+                try
+                {
+                    var connection = _channel!.Peer(peer);
+                    if (!receipt.SameConnection(connection, Address(connection))) yield break;
+                    var queue = GameBridge.NativeSingleton("ScheduleOne.Networking.ReplicationQueue");
+                    if (queue == null || DispatchNative.Method(queue, "GetRequestsForConnection", 1)?
+                        .Invoke(queue, new[] { connection }) is not { } requests ||
+                        GameBridge.GetMember(requests, "Count") is not int count || count == 0) yield break;
+                    var first = requests.GetType().GetMethod("get_Item")?.Invoke(requests, new object[] { 0 });
+                    bool npc = first != null && DispatchNative.ReadString(first, "TaskName")
+                        .Contains("NPC", StringComparison.OrdinalIgnoreCase);
+                    Logger.Msg($"Peer {peer} after {elapsed}s. Pending sync tasks={count}, next NPC={npc}.");
+                }
+                catch { yield break; } // The peer may already have disconnected.
+            }
         }
 
         private static void WarnOnce(string context, Exception error)
@@ -150,6 +189,7 @@ namespace Schedule2.Properties
 
         internal static void Clear()
         {
+            _session++;
             _active = _connected = _warned = false;
             _next = 0;
             _received = null;

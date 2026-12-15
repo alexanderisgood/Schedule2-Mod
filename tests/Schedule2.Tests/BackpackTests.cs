@@ -44,6 +44,24 @@ public sealed class BackpackTests
     }
 
     [Fact]
+    public void VanToPackAndPackToShelfUseOnlyTheOpenContainer()
+    {
+        var bar = new[] { new WrappedSlot(1), new WrappedSlot(2) };
+        var pack = new[] { new WrappedSlot(3), new WrappedSlot(4) };
+        var van = new[] { new WrappedSlot(5) };
+        var shelf = new[] { new WrappedSlot(6), new WrappedSlot(7) };
+        Assert.Equal(pack.Concat(bar), QuickMoveTargets.StorageRoute(new WrappedSlot(5), van, bar, pack, true));
+        Assert.Same(shelf, QuickMoveTargets.StorageRoute(new WrappedSlot(4), shelf, bar, pack, true));
+        Assert.Same(shelf, QuickMoveTargets.StorageRoute(pack[0], shelf, bar, pack, false));
+        Assert.Null(QuickMoveTargets.StorageRoute(van[0], shelf, bar, pack, true));
+        Assert.Null(QuickMoveTargets.StorageRoute(shelf[0], shelf, bar, pack, false));
+        Assert.Null(QuickMoveTargets.StorageRoute(bar[1], shelf, bar, pack, true));
+        Assert.Null(QuickMoveTargets.StorageRoute(pack[0], Array.Empty<object>(), bar, pack, true));
+        Assert.Null(QuickMoveTargets.StorageRoute(pack[0], bar, bar, pack, true));
+        Assert.Null(QuickMoveTargets.StorageRoute(pack[0], pack, bar, pack, true));
+    }
+
+    [Fact]
     public void QuickMoveRecognisesAFilteredHotbarThroughDifferentNativeWrappers()
     {
         var bar = Enumerable.Range(1, 8).Select(i => new WrappedSlot(i)).ToArray();

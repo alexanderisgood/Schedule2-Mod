@@ -14,7 +14,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.149", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.150", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -153,6 +153,7 @@ namespace Schedule2
             PlaytestSettings.LateUpdate();
             DrugScreenEffects.LateUpdate();
             Inventory.BackpackArt.LateUpdate();
+            ArcadeLink.LateUpdate();
             MarketMessages.KeepGroupPinned();
             GuestOfficerVisibility.Tick();
         }

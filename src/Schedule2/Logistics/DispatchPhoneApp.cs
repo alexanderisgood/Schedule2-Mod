@@ -13,7 +13,8 @@ namespace Schedule2.Logistics
     public sealed class DispatchPhoneApp : PhoneApp
     {
         private const int Rows = 5, CrewRows = 4;
-        private enum Screen { Drivers, Pool, Crew }
+        private enum Screen { Drivers, Pool, Crew, Managers }
+        private ManagerPanel? _managers;
         private static DispatchPhoneApp? _instance;
         private static Sprite? _icon;
         protected override string AppName => "Schedule2Dispatch";
@@ -51,9 +52,10 @@ namespace Schedule2.Logistics
                 var head = Box(_root, "Header", Ink, 0, .795f, 1, 1);
                 Label(head, "Dispatch", 38, Color.white, .055f, .48f, .52f, .94f, true);
                 _summary = Label(head, "", 19, Yellow, .53f, .48f, .945f, .94f, true, TextAnchor.MiddleRight);
-                Control(head, "Drivers", () => Tab(Screen.Drivers), 0, .04f, .31f, .48f, Ink);
-                Control(head, "Motor pool", () => Tab(Screen.Pool), .31f, .04f, .695f, .48f, Ink);
-                Control(head, "Crew", () => Tab(Screen.Crew), .695f, .04f, 1f, .48f, Ink);
+                Control(head, "Drivers", () => Tab(Screen.Drivers), 0, .04f, .25f, .48f, Ink);
+                Control(head, "Motor pool", () => Tab(Screen.Pool), .25f, .04f, .5f, .48f, Ink);
+                Control(head, "Crew", () => Tab(Screen.Crew), .5f, .04f, .75f, .48f, Ink);
+                Control(head, "Managers", () => Tab(Screen.Managers), .75f, .04f, 1f, .48f, Ink);
                 _underline = Box(head, "Selected tab", Yellow, .04f, 0, .46f, .035f);
 
                 _list = Box(_root, "Drivers", Color.clear, .04f, .018f, .96f, .772f);
@@ -69,6 +71,7 @@ namespace Schedule2.Logistics
                 BuildCrew();
                 _empty = Label(_root, "", 24, Muted, .1f, .17f, .9f, .65f, false, TextAnchor.MiddleCenter);
                 _empty.horizontalOverflow = HorizontalWrapMode.Wrap;
+                _managers = new ManagerPanel(_root);
                 _instance = this;
             }
             catch (Exception ex)
@@ -199,6 +202,7 @@ namespace Schedule2.Logistics
         {
             if (_instance is not { } app) return;
             app.CloseLab();
+            app._managers?.Show(false);
             app._open = app._issues = false;
             app._crewPage = 0;
             app._view = Screen.Drivers;
@@ -218,11 +222,18 @@ namespace Schedule2.Logistics
             {
                 if (closed || !DispatchModule.Ready || !app.IsOpen())
                 {
-                    if (app._open || app._lab != null) { app.CloseLab(); app._open = false; app._refresh = 0; }
+                    if (app._open || app._lab != null)
+                    {
+                        app.CloseLab();
+                        app._managers?.Show(false);
+                        app._open = false;
+                        app._refresh = 0;
+                    }
                     return;
                 }
                 app._refresh = Time.unscaledTime + .4f;
                 if (app._lab != null) { app._lab.Refresh(); return; }
+                if (app._open && app._view == Screen.Managers) { app._managers?.Refresh(); return; }
                 var data = DispatchFeed.View();
                 if (!app._open || !ReferenceEquals(data, app._data))
                 {
@@ -283,8 +294,8 @@ namespace Schedule2.Logistics
             CloseLab();
             bool garage = _view == Screen.Pool;
             bool driversTab = _view == Screen.Drivers;
-            Place(_underline, driversTab ? .028f : garage ? .34f : .72f, 0,
-                driversTab ? .28f : garage ? .664f : .972f, .035f);
+            float left = (int)_view * .25f;
+            Place(_underline, left + .015f, 0, left + .235f, .035f);
             _crew.gameObject.SetActive(_view == Screen.Crew && _data != null);
             // Leave visible controls active across a refresh so a pointer-down
             // just before a co-op update can still release on the same button.
@@ -294,6 +305,8 @@ namespace Schedule2.Logistics
             _list.gameObject.SetActive(driversTab && selected == null && _data?.Drivers.Length > 0);
             _trip.gameObject.SetActive(selected != null);
             _empty.text = "";
+            _managers?.Show(_view == Screen.Managers);
+            if (_view == Screen.Managers) { _summary.text = "Purchasing"; return; }
             if (_data == null)
             {
                 _summary.text = "";

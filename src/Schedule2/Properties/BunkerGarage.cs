@@ -572,7 +572,7 @@ namespace Schedule2.Properties
             var light = fixture.gameObject.AddComponent<Light>();
             light.type = LightType.Point;
             light.range = exterior ? range : range * 1.16f;
-            light.intensity = exterior ? intensity : intensity * 1.55f;
+            light.intensity = exterior ? intensity : intensity * 1.55f * BunkerWorld.InteriorBrightness;
             light.color = color;
             light.shadows = LightShadows.None;
             light.enabled = false;

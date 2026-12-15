@@ -16,6 +16,24 @@ namespace Schedule2.Arcade
 
         internal ArcadeArt(Stream input, string name) => _model = new PaletteMesh(input, name);
 
+        internal static ArcadeArt Load(string prefix, string name)
+        {
+            using var stream = typeof(ArcadeArt).Assembly.GetManifestResourceStream(prefix + ".s2m") ??
+                throw new InvalidOperationException($"Missing {name} mesh.");
+            return new ArcadeArt(stream, name);
+        }
+
+        // Remote avatars need only a renderer. Never clone a first-person
+        // equippable, its input scripts or its Viewmodel layer onto another player.
+        internal GameObject ForAvatar(ArcadeItem kind)
+        {
+            var prop = new GameObject("Schedule 2 arcade display");
+            prop.SetActive(false);
+            prop.transform.localScale = Vector3.one * (kind == ArcadeItem.Uzi ? .93f : .63f);
+            _model.ApplyTo(prop);
+            return prop;
+        }
+
         public void Dispose() => _model.Dispose();
 
         internal static Vector3 Position(ArcadeItem kind) => kind == ArcadeItem.Uzi

@@ -19,6 +19,7 @@ namespace Schedule2.Properties
     {
         private const string Name = "Sublevel Bunker";
         private const string MapId = "schedule2:sublevel_bunker";
+        internal const float InteriorBrightness = 1.12f;
         private static readonly Quaternion ImportFacing = Quaternion.Euler(0f, 180f, 0f);
         private const float ImportedSlabDepth = .24f;
         private static readonly Log Logger = new Log("Schedule2.Bunker");
@@ -29,6 +30,7 @@ namespace Schedule2.Properties
         private readonly List<Object> _landingAssets = new();
         private readonly BunkerSavePoints? _savePoints;
         private readonly MarketTunnel? _market;
+        internal bool VisitingMarket => _market?.Visiting == true;
         internal FreightLift? Freight { get; }
         private readonly BunkerSigns _signs = new();
         private readonly ClinicLandscaping _entranceLandscaping = new();
@@ -574,10 +576,10 @@ namespace Schedule2.Properties
                 float height = level * BunkerSite.FloorRise + 3.57f;
                 var white = level == 1 ? new Color(.89f, .97f, 1f) : new Color(1f, .91f, .79f);
                 foreach (float z in BunkerFitout.HallLights)
-                    AddCeilingLight(group.transform, _site.At(new Vector3(0f, height, z)), white, 7.4f, 3.4f);
+                    AddCeilingLight(group.transform, _site.At(new Vector3(0f, height, z)), white, 7.4f, 3.4f * InteriorBrightness);
                 foreach (float x in new[] { -8.38f, 8.38f })
                 foreach (float z in BunkerFitout.RoomLights)
-                    AddCeilingLight(group.transform, _site.At(new Vector3(x, height, z)), white, 10.8f, 4.6f);
+                    AddCeilingLight(group.transform, _site.At(new Vector3(x, height, z)), white, 10.8f, 4.6f * InteriorBrightness);
                 group.SetActive(false);
             }
 
@@ -592,7 +594,7 @@ namespace Schedule2.Properties
                 var light = fixture.AddComponent<Light>();
                 light.type = LightType.Point;
                 light.range = 8.5f;
-                light.intensity = 3.25f;
+                light.intensity = 3.25f * InteriorBrightness;
                 light.color = new Color(1f, .91f, .76f);
             }
             _stairLights.SetActive(false);

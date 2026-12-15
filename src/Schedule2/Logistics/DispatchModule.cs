@@ -52,11 +52,13 @@ namespace Schedule2.Logistics
                 catch (Exception ex) { Logger.Warning($"Vehicle route diagnostics unavailable: {ex.GetBaseException().Message}"); }
             }
             DispatchClipboard.Install(harmony);
+            try { ManagerService.Install(harmony); }
+            catch (Exception error) { Logger.Warning($"Manager setup failed. {error.GetBaseException().Message}"); }
             DriverHiring.Install(harmony);
         }
 
         private static bool AllowHandlerWork(object __instance) =>
-            !Ready || !GameBridge.IsHost || !IsDriver(__instance);
+            !Ready || !GameBridge.IsHost || (!IsDriver(__instance) && !ManagerService.IsManager(__instance));
 
         private static bool AllowGateToClose(Component __instance)
         {
@@ -111,6 +113,7 @@ namespace Schedule2.Logistics
             Ready = true;
             if (GameBridge.IsHost)
             {
+                ManagerService.Loaded();
                 foreach (var employee in DispatchNative.Employees().Where(IsDriver))
                     RegisterDriver(DispatchNative.ReadString(employee, "ID"));
                 if (DispatchSaveData.Drivers is { Count: > 0 } drivers)
@@ -134,6 +137,7 @@ namespace Schedule2.Logistics
             _update = null;
             Legs.Clear();
             DriverHiring.Clear();
+            ManagerService.Clear();
             DispatchClipboard.Clear();
             DispatchSaveData.Reset();
         }
@@ -247,6 +251,7 @@ namespace Schedule2.Logistics
                 }
                 if (updateJobs)
                 {
+                    if (Time.timeScale > 0f) ManagerService.Tick();
                     DispatchClipboard.Refresh();
                     nextJobUpdate = Time.unscaledTime + .65f;
                 }

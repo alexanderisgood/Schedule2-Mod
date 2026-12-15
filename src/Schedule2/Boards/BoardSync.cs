@@ -38,22 +38,8 @@ namespace Schedule2.Boards
         private static int _players;
         private static bool _warned, _reportedReplica;
 
-        private static int Id(object native)
-        {
-            var network = GameBridge.GetMember(native, "NetworkObject") ?? native;
-            if (GameBridge.GetMember(network, "IsSpawned") is false) return -1;
-            return GameBridge.GetMember(network, "ObjectId") switch
-            {
-                int id => id,
-                ushort id when id != ushort.MaxValue => id,
-                short id => id,
-                uint id when id <= int.MaxValue => (int)id,
-                _ => -1
-            };
-        }
-
         private static int RiderId(Player player) =>
-            GameBridge.GetMember(player, "S1Player") is { } native ? Id(native) : -1;
+            GameBridge.GetMember(player, "S1Player") is { } native ? CoopLink.NetworkId(native) : -1;
 
         private static void Send(BoardSignal signal)
         {
@@ -75,7 +61,7 @@ namespace Schedule2.Boards
             if (_players < 2) return;
             bool refilled = _last is { Jump: true, Fuel: < 1 } && drive.JumpGauge && drive.Charge(Time.time) >= 1;
             if (!refilled && _last?.Mode == drive.Mode && now < _next) return;
-            int id = Id(board), rider = RiderId(player);
+            int id = CoopLink.NetworkId(board), rider = RiderId(player);
             if (id < 0 || rider < 0) return;
             _next = now + (drive.Mode == JetMode.Coasting ? .75f : .15f);
             _last = BoardSignal.Capture(id, rider, drive, Time.time);
@@ -181,7 +167,7 @@ namespace Schedule2.Boards
                 {
                     if (candidate == null || candidate.IsLocal) continue;
                     if (signal.Rider >= 0 ? RiderId(candidate) == signal.Rider :
-                        Mounted(candidate) is { } b && b != null && Id(b) == signal.Board)
+                        Mounted(candidate) is { } b && b != null && CoopLink.NetworkId(b) == signal.Board)
                     {
                         rider = candidate;
                         break;
@@ -201,7 +187,7 @@ namespace Schedule2.Boards
                 GameBridge.GetMember(connection, "ClientId") is int client ? client : -1;
             if (Player.Local is { } local && Mounted(local) == board ||
                 replica.Peer.HasValue && replica.Peer != owner ||
-                !signal.MatchesMount(Id(board), RiderId(rider), GameBridge.GetMember(board, "IsOwner") is true,
+                !signal.MatchesMount(CoopLink.NetworkId(board), RiderId(rider), GameBridge.GetMember(board, "IsOwner") is true,
                     mounted != null, Owner(board), owner, !replica.Peer.HasValue, RiderMatches(rider, board))) return false;
 
             // The native network prefab can still say goldenskateboard. Only

@@ -47,29 +47,34 @@ public sealed class BunkerWorkshopTests
         Assert.Equal(0, BunkerLayout.LockerLevel(float.NaN, 0));
     }
 
-    [Theory]
-    [InlineData(1759, false)]
-    [InlineData(1800, true)]
-    [InlineData(2359, true)]
-    [InlineData(0, true)]
-    [InlineData(559, true)]
-    [InlineData(600, false)]
-    [InlineData(1865, false)]
-    public void TunnelLetsPlayersReturnAfterClosing(int time, bool open)
+    [Fact]
+    public void TunnelWorksInBothDirectionsIndependentlyOfShopHours()
     {
-        Assert.Equal(open, MarketPassage.CanTravel(true, true, false, true, time, true, 2, 0));
-        Assert.True(MarketPassage.CanTravel(true, true, true, false, time, true, 2, 0));
+        Assert.True(MarketPassage.CanTravel(true, true, false, true, true, 2, 0));
+        Assert.True(MarketPassage.CanTravel(true, true, true, false, true, 2, 0));
+    }
+
+    [Theory]
+    [InlineData(false, true, 0, false)]
+    [InlineData(true, false, 0, false)]
+    [InlineData(true, true, 0, true)]
+    [InlineData(true, true, 1600, true)]
+    [InlineData(true, true, 1601, false)]
+    [InlineData(true, true, float.NaN, false)]
+    public void WarehouseHoursOnlyChangeDuringABunkerVisit(bool fromB3, bool owned, float distance, bool active)
+    {
+        Assert.Equal(active, MarketPassage.ContinueVisit(fromB3, owned, distance));
     }
 
     [Fact]
     public void TunnelRequiresOwnershipAValidLandingAndAnOnFootInteraction()
     {
-        Assert.False(MarketPassage.CanTravel(false, true, true, true, 1900, true, 1, 0));
-        Assert.False(MarketPassage.CanTravel(true, false, true, true, 1900, true, 1, 0));
-        Assert.False(MarketPassage.CanTravel(true, true, false, false, 1900, true, 1, 0));
-        Assert.False(MarketPassage.CanTravel(true, true, true, true, 1900, false, 1, 0));
-        Assert.False(MarketPassage.CanTravel(true, true, true, true, 1900, true, 20, 0));
-        Assert.False(MarketPassage.CanTravel(true, true, true, true, 1900, true, 1, 1));
+        Assert.False(MarketPassage.CanTravel(false, true, true, true, true, 1, 0));
+        Assert.False(MarketPassage.CanTravel(true, false, true, true, true, 1, 0));
+        Assert.False(MarketPassage.CanTravel(true, true, false, false, true, 1, 0));
+        Assert.False(MarketPassage.CanTravel(true, true, true, true, false, 1, 0));
+        Assert.False(MarketPassage.CanTravel(true, true, true, true, true, 20, 0));
+        Assert.False(MarketPassage.CanTravel(true, true, true, true, true, 1, 1));
         Assert.True(MarketPassage.Contains(0, .1f, MarketPassage.ReturnDepth));
         Assert.False(MarketPassage.Contains(0, 4f, MarketPassage.ReturnDepth));
         Assert.False(MarketPassage.Contains(0, 0, MarketPassage.Length + 1));

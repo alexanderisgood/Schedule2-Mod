@@ -1,11 +1,11 @@
 using System;
 using S1API.Entities;
 using S1API.Entities.NPCs;
-using S1API.GameTime;
 using S1API.Interaction;
 using S1API.Leveling;
 using S1API.Logging;
 using Schedule2.Core.Logistics;
+using Schedule2.Logistics;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.UI;
@@ -28,6 +28,7 @@ namespace Schedule2.Properties
         private bool _owned, _located, _warned;
         private float _retry, _nextTrip, _blocked;
         internal float X { get; }
+        internal bool Visiting { get; private set; }
 
         internal MarketTunnel(BunkerSite site, Transform root, int wing, LandingFinishes f, Material? concrete)
         {
@@ -41,8 +42,8 @@ namespace Schedule2.Properties
                 BuildPassage(f, concrete ?? f.Steel);
                 _ladder = Child(_passage, "Warehouse ladder", new Vector3(0, 1.17f, End - .21f));
                 AddCollision(_ladder, Vector3.zero, new Vector3(.94f, 2.34f, .18f));
-                _status = Sign(_passage, "Market hours", new Vector3(0, 2.39f, End - .31f),
-                    Quaternion.identity, new Vector2(1.94f, .29f), "WAREHOUSE", f.Dark);
+                _status = Sign(_passage, "Market access", new Vector3(0, 2.39f, End - .31f),
+                    Quaternion.identity, new Vector2(1.94f, .29f), "MARKET   /   24H", f.Dark);
                 BuildHatch(f);
             }
             catch { Dispose(); throw; }
@@ -125,6 +126,8 @@ namespace Schedule2.Properties
         internal void Refresh(bool owned, Vector3 player)
         {
             _owned = owned;
+            if (Visiting && !MarketPassage.ContinueVisit(Visiting, owned, (player - _hatch.position).sqrMagnitude))
+                Visiting = false;
             bool nearby = (_passage.position - player).sqrMagnitude < 22f * 22f;
             foreach (var light in _lights)
                 if (light.enabled != nearby) light.enabled = nearby;
@@ -147,10 +150,9 @@ namespace Schedule2.Properties
                 if (!nearby) return;
 
                 string? reason = !Unlocked ? "Requires Hoodlum V" :
-                    !MarketPassage.IsOpen(TimeManager.CurrentTime) ? "Market opens at 6 PM" :
                     !_located || _back == null ? "Waiting for warehouse" :
                     now < _blocked ? "Landing blocked" : null;
-                SetPanel(_out, _status, reason ?? "MARKET   /   EXIT", reason ?? "Climb to the market",
+                SetPanel(_out, _status, reason ?? "MARKET   /   24H", reason ?? "Climb to the market",
                     reason == null ? Color.green : Color.yellow, reason == null);
             }
             catch (Exception error) { Warn(error); }
@@ -233,7 +235,7 @@ namespace Schedule2.Properties
                     !player.IsDead && !player.IsUnconscious && !player.IsRagdolled && !player.IsArrested && !player.IsTased;
                 var origin = returning ? _hatch : _ladder;
                 float now = Time.unscaledTime;
-                if (!MarketPassage.CanTravel(_owned, onFoot, returning, Unlocked, TimeManager.CurrentTime,
+                if (!MarketPassage.CanTravel(_owned, onFoot, returning, returning || Unlocked,
                     _located && _back != null, (player.Position - origin.position).sqrMagnitude, _nextTrip - now)) return;
                 var target = returning ? _passage : _hatch;
                 var facing = target.rotation * (returning ? Quaternion.Euler(0, 180, 0) : Quaternion.identity);
@@ -244,6 +246,13 @@ namespace Schedule2.Properties
                     _nextTrip = now + 1.25f;
                     if (!BunkerWorld.RecoverPlayer(ground + Vector3.up * .06f, facing))
                         throw new InvalidOperationException("Player movement unavailable");
+                    Visiting = !returning;
+                    // The zone normally polls once a game minute. Wake the shops
+                    // on arrival without changing the clock or the quest unlock.
+                    if (Visiting && GameBridge.NativeSingleton("ScheduleOne.Map.DarkMarket") is { } market &&
+                        GameBridge.GetMember(market, "AccessZone") is { } zone &&
+                        GameBridge.GetMember(zone, "IsOpen") is false)
+                        DispatchNative.Method(zone, "SetIsOpen", 1)?.Invoke(zone, new object[] { true });
                     return;
                 }
                 _blocked = now + 2f;

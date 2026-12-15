@@ -118,6 +118,8 @@ namespace Schedule2.Properties
             var harmony = new HarmonyLib.Harmony("schedule2.bunker");
             PatchNavigation(harmony);
             BunkerDeliveries.Register(harmony);
+            PatchMarketHours(harmony, "DarkMarket", "ShouldBeOpen");
+            PatchMarketHours(harmony, "DarkMarketAccessZone", "GetIsOpen");
             if (GameBridge.GetGameType("ScheduleOne.Persistence.Loaders.PropertyLoader") is { } loader)
             {
                 var prefix = new HarmonyMethod(typeof(BunkerProperty), nameof(TryPrepare)) { priority = Priority.First };
@@ -133,6 +135,23 @@ namespace Schedule2.Properties
             if (GameBridge.GetGameType("ScheduleOne.EntityFramework.BuildableItem") is { } furniture &&
                 AccessTools.Method(furniture, "SetCulled", new[] { typeof(bool) }) is { } setCulled)
                 harmony.Patch(setCulled, prefix: new HarmonyMethod(typeof(BunkerProperty), nameof(KeepFurnitureLoaded)));
+        }
+
+        private static void PatchMarketHours(HarmonyLib.Harmony harmony, string type, string method)
+        {
+            try
+            {
+                if (GameBridge.GetGameType("ScheduleOne.Map." + type) is not { } market ||
+                    AccessTools.DeclaredMethod(market, method, Type.EmptyTypes) is not { } check ||
+                    check.ReturnType != typeof(bool)) throw new MissingMethodException(type, method);
+                harmony.Patch(check, postfix: new HarmonyMethod(typeof(BunkerProperty), nameof(AllowMarketVisit)));
+            }
+            catch (Exception error) { Logger.Warning($"Market hours hook {type}.{method} unavailable. {error.GetBaseException().Message}"); }
+        }
+
+        private static void AllowMarketVisit(ref bool __result)
+        {
+            if (_gameplayReady && _gridsReady && _world?.VisitingMarket == true) __result = true;
         }
 
         private static bool KeepFurnitureLoaded(Component __instance, bool __0) =>

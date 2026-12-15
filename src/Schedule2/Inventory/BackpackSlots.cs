@@ -6,6 +6,7 @@ using HarmonyLib;
 using Newtonsoft.Json.Linq;
 using S1API.Items;
 using Schedule2.Core.Inventory;
+using Schedule2.Core.Logistics;
 using Schedule2.Logistics;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -181,6 +182,65 @@ namespace Schedule2.Inventory
         private static int Room(object slot, object item) =>
             GameBridge.GetMember(slot, "IsAddLocked") is true || GameBridge.GetMember(slot, "IsLocked") is true
                 ? 0 : DispatchNative.Method(slot, "GetCapacityForItem", 2)?.Invoke(slot, new[] { item, (object)true }) as int? ?? 0;
+
+        private static int Count(object slot) => GameBridge.GetMember(slot, "Quantity") as int? ?? 0;
+
+        internal void StorageClick(object manager, object ui, ref bool handled)
+        {
+            if (!_restored || !_enabled && !HasContents ||
+                GameBridge.GetMember(manager, "DraggingEnabled") is false ||
+                GameBridge.GetMember(manager, "draggedSlot") != null ||
+                GameBridge.GetMember(ui, "assignedSlot") is not { } source ||
+                GameBridge.GetMember(source, "ItemInstance") is not { } item ||
+                GameBridge.NativeSingleton("ScheduleOne.UI.StorageMenu") is not { } menu ||
+                GameBridge.GetMember(menu, "IsOpen") is not true) return;
+
+            // A van may use Open(IItemSlotOwner) with no OpenedStorageEntity.
+            // The slot views are rebound on every open, including van -> shelf.
+            var storage = DispatchNative.Members(menu, "SlotsUIs")
+                .Where(view => view is not Component c || c != null && c.gameObject.activeInHierarchy)
+                .Select(view => GameBridge.GetMember(view, "assignedSlot")).OfType<object>().ToArray();
+            var bar = DispatchNative.Members(_inventory, "hotbarSlots").Take(Size).ToArray();
+            var targets = QuickMoveTargets.StorageRoute(source, storage, bar, _slots, _enabled);
+            if (targets == null || item.GetType().Name == "CashInstance" ||
+                DispatchNative.Method(item, "GetCopy", 1) is not { } duplicate ||
+                DispatchNative.Method(source, "ChangeQuantity", 2) is not { } debit) return;
+
+            handled = true;
+            if (GameBridge.GetMember(source, "IsLocked") is true ||
+                GameBridge.GetMember(source, "IsRemovalLocked") is true ||
+                DispatchNative.Method(manager, "CanDragFromSlot", 1)?.Invoke(manager, new[] { ui }) is false) return;
+
+            int before = Count(source);
+            try
+            {
+                // Merge compatible stacks before empty slots. The stable order
+                // favours the pack over the hotbar when both have free slots.
+                foreach (var slot in targets.OrderBy(s => Count(s) == 0))
+                {
+                    if (Count(source) <= 0 || GameBridge.GetMember(source, "ItemInstance") is not { } current ||
+                        !QuickMoveTargets.Same(current, item) ||
+                        GameBridge.GetMember(source, "IsRemovalLocked") is true ||
+                        GameBridge.GetMember(source, "IsLocked") is true) break;
+                    int count = Math.Min(Count(source), Room(slot, item));
+                    if (count <= 0 || DispatchNative.Method(slot, "AddItem", 2) is not { } add ||
+                        DispatchNative.Method(slot, "ChangeQuantity", 2) is not { } undo ||
+                        duplicate.Invoke(item, new object[] { count }) is not { } copy ||
+                        QuickMoveTargets.Same(copy, item) || GameBridge.GetMember(copy, "Quantity") is not int copied ||
+                        copied != count) continue;
+                    // Use the public, replicated slot operations on both sides.
+                    // Debit only the amount actually accepted and undo a refused debit.
+                    if (CargoTransfer.Move(count, () => Count(source), () => Count(slot),
+                        () => add.Invoke(slot, new[] { copy, (object)false }),
+                        n => debit.Invoke(source, new object[] { -n, false }),
+                        n => undo.Invoke(slot, new object[] { -n, false })) == null)
+                        throw new InvalidOperationException("Backpack transfer interrupted by a slot change.");
+                }
+            }
+            finally { Inspect(true); }
+            if (Count(source) < before && GameBridge.GetMember(manager, "onItemMoved") is { } moved)
+                DispatchNative.Method(moved, "Invoke", 0)?.Invoke(moved, null);
+        }
 
         internal bool Fits(object item, int quantity)
         {

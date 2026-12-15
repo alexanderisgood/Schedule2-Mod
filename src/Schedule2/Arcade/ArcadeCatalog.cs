@@ -52,9 +52,7 @@ namespace Schedule2.Arcade
                 string prefix = "Schedule2.Resources.Arcade." + asset;
                 icon = S1API.Utils.ImageUtils.LoadImageFromResource(assembly, prefix + ".png", 100f, FilterMode.Bilinear);
                 if (icon == null) throw new InvalidOperationException($"Missing {asset} icon.");
-                using var stream = assembly.GetManifestResourceStream(prefix + ".s2m") ??
-                    throw new InvalidOperationException($"Missing {asset} mesh.");
-                art = new ArcadeArt(stream, name);
+                art = ArcadeArt.Load(prefix, name);
                 var kind = Resolve(id);
                 var equip = ItemCreator.CreateEquippableBuilder().CreateViewmodelEquippable(id)
                     .WithInteraction(false, false)

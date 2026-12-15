@@ -51,9 +51,23 @@ namespace Schedule2
                 return;
             }
             if (!ClinicModule.Ready || text.Length is < 2 or > MaxLength ||
-                text[0] is not ('C' or 'D' or DependenceSync.DirectoryChannel or 'G' or 'M' or 'L' or 'P' or 'B' or 'K' or 'W' or 'T' or Logistics.LabJobLink.Channel or Inventory.BackpackStorage.Channel or BunkerVehicleLift.LiftChannel or FreightLift.Channel) ||
+                text[0] is not ('C' or 'D' or Arcade.ArcadeLink.Channel or DependenceSync.DirectoryChannel or 'G' or 'M' or 'L' or 'P' or 'B' or 'K' or 'W' or 'T' or Logistics.LabJobLink.Channel or Inventory.BackpackStorage.Channel or BunkerVehicleLift.LiftChannel or FreightLift.Channel) ||
                 Inbox.Count >= 96) return;
             Inbox.Enqueue((peer, text));
+        }
+
+        internal static int NetworkId(object native)
+        {
+            var network = GameBridge.GetMember(native, "NetworkObject") ?? native;
+            if (GameBridge.GetMember(network, "IsSpawned") is false) return -1;
+            return GameBridge.GetMember(network, "ObjectId") switch
+            {
+                int id => id,
+                ushort id when id != ushort.MaxValue => id,
+                short id => id,
+                uint id when id <= int.MaxValue => (int)id,
+                _ => -1
+            };
         }
 
         internal static object? Connection(Player player)
@@ -105,6 +119,7 @@ namespace Schedule2
                     else if (text[0] == Inventory.BackpackStorage.Channel) Inventory.BackpackStorage.Receive(peer, body);
                     else if (text[0] == Logistics.LabJobLink.Channel) Logistics.LabJobLink.Receive(peer, body);
                     else if (text[0] == 'T') Logistics.DispatchFeed.Receive(peer, body);
+                    else if (text[0] == Arcade.ArcadeLink.Channel) Arcade.ArcadeLink.Receive(peer, body);
                     else if (text[0] == 'K') Boards.BoostBoard.Receive(peer, body);
                     else if (text[0] == 'W') WalkUpSales.Receive(peer, body);
                     else if (text[0] == 'B') BatchCatalog.Receive(peer, body);

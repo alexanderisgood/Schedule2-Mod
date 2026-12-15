@@ -56,8 +56,8 @@ namespace Schedule2.Arcade
             StockWhenReady();
             try
             {
-                if (GameBridge.IsHost) UpdateHost();
-                else if (_world != null) Clear();
+                UpdateLocal();
+                ArcadeLink.Tick(_view?.Kind ?? ArcadeItem.None);
             }
             catch (Exception ex)
             {
@@ -68,7 +68,19 @@ namespace Schedule2.Arcade
             }
         }
 
-        private static void UpdateHost()
+        internal static bool CanAct(Player player) =>
+            !player.IsDead && !player.IsUnconscious && !player.IsInVehicle && !player.IsTased &&
+            !player.IsArrested && !player.IsSleeping && !player.IsRagdolled;
+
+        internal static void GuestTap(Player player, Vector3 origin, Vector3 direction)
+        {
+            if (!_loaded || !GameBridge.IsHost || player.IsLocal || Player.Local is not { } owner) return;
+            if (_world != null && !_world.OwnedBy(owner.Transform)) Clear();
+            _world ??= new ArcadeWorld(owner.Transform);
+            _world.Tap(player.Transform, origin, direction, origin);
+        }
+
+        private static void UpdateLocal()
         {
             // Remain entirely idle between inventory polls when neither item is held.
             float dt = Time.deltaTime;
@@ -90,7 +102,8 @@ namespace Schedule2.Arcade
                 kind = ArcadeCatalog.Resolve(id);
             }
 
-            if (_view != null && (_view.Equip != active || kind == ArcadeItem.None))
+            if (!GameBridge.IsHost && kind == ArcadeItem.Rpg) kind = ArcadeItem.None;
+            if (_view != null && (_view.Equip != active || kind != _view.Kind))
             {
                 _view.Release();
                 _view = null;
@@ -116,8 +129,7 @@ namespace Schedule2.Arcade
             var camera = Camera.main;
             bool enabled = dt > 0 && camera != null && _controls != null && _inventory != null &&
                 !Controls.IsTyping && Cursor.lockState == CursorLockMode.Locked &&
-                !player.IsDead && !player.IsUnconscious && !player.IsInVehicle && !player.IsTased &&
-                !player.IsArrested && !player.IsSleeping && !player.IsRagdolled &&
+                CanAct(player) &&
                 GameBridge.GetMember(_inventory, "HotbarEnabled") is not false &&
                 GameBridge.GetMember(_inventory, "EquippingEnabled") is not false &&
                 GameBridge.GetMember(_controls, "CanLook") is not false &&
@@ -125,7 +137,15 @@ namespace Schedule2.Arcade
             float now = Time.time;
             bool tap = _cycle.Step(kind, now, enabled, enabled && Controls.GetButtonDown(ButtonCode.PrimaryClick),
                 enabled && Controls.GetButton(ButtonCode.PrimaryClick));
-            if (tap) _world!.Play(kind, camera!.transform, _view.Tip);
+            if (tap)
+            {
+                if (GameBridge.IsHost) _world!.Play(kind, camera!.transform, _view.Tip);
+                else
+                {
+                    ArcadeLink.Request();
+                    ArcadeAudio.Tap(camera!.transform.position);
+                }
+            }
             _view.Pose(dt, _cycle.Charge(kind, now), _cycle.Recovering(kind, now), tap);
         }
 
@@ -142,6 +162,7 @@ namespace Schedule2.Arcade
 
         internal static void Stop()
         {
+            ArcadeLink.Clear();
             if (!_loaded && _world == null) return;
             _loaded = _reported = false;
             _stockAttempts = 0;

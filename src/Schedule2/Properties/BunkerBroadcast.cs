@@ -153,7 +153,7 @@ namespace Schedule2.Properties
             _received = _sending = null;
         }
 
-        internal void ToClient(int peer, string message)
+        internal object Peer(int peer)
         {
             var clients = Member(_server!, "Clients");
             var lookup = clients.GetType().GetMethods().FirstOrDefault(m => m.Name == "TryGetValue" &&
@@ -165,8 +165,11 @@ namespace Schedule2.Properties
                 : lookup.Invoke(clients, values) is true ? values[1] : null;
             if (connection == null || !Authenticated(connection) || (int)Member(connection, "ClientId") != peer)
                 throw new InvalidOperationException("Waiting for an authenticated joining player.");
-            Send(_server!, _toClient!, message, new[] { connection, NewPacket(), true, _reliable });
+            return connection;
         }
+
+        internal void ToClient(int peer, string message) =>
+            Send(_server!, _toClient!, message, new[] { Peer(peer), NewPacket(), true, _reliable });
 
         internal bool TryToHost(string message)
         {
@@ -223,7 +226,7 @@ namespace Schedule2.Properties
             _received = null;
             if (text == null || sender == null || !GameBridge.IsHost || !Authenticated(sender)) return;
             if (GameBridge.GetMember(sender, "ClientId") is not int peer) return;
-            if (text[0] is 'A' or 'P' && text.Length <= 128) BunkerJoin.Reply(peer, text);
+            if (text[0] is 'A' or 'P' && text.Length <= 128) BunkerJoin.Reply(peer, sender, text);
             else CoopLink.Enqueue(peer, text);
         }
     }

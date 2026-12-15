@@ -555,7 +555,7 @@ namespace Schedule2.Properties
             var light = fixture.AddComponent<Light>();
             light.type = LightType.Point;
             light.range = range;
-            light.intensity = intensity;
+            light.intensity = intensity * BunkerWorld.InteriorBrightness;
             return light;
         }
 

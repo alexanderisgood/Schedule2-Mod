@@ -109,7 +109,14 @@ namespace Schedule2.Logistics
             };
             // A driver uses a Handler as the underlying native employee. Its
             // missing rack routes are intentional, so only show dispatch issues.
-            if (run != null)
+            if (ManagerService.IsManager(id))
+            {
+                staff.Role = "Manager";
+                int recurring = ManagerSaveData.Orders?.Count(o => o.Employee == id && o.Enabled) ?? 0;
+                staff.Note = staff.Unpaid ? "Put $1,500 in my locker." :
+                    recurring == 0 ? "Set up a bay in Dispatch → Managers." : $"Standing orders · {recurring}";
+            }
+            else if (run != null)
             {
                 staff.Issue = run.Stage == RunStage.MissingVehicle || run.Vehicle.Length == 0;
                 staff.Note = staff.Unpaid && run.Stage == RunStage.Idle ? "Check locker and wages." :

@@ -87,16 +87,26 @@ namespace Schedule2.Logistics
 
         private static IEnumerator ReportSlowJoin(int session)
         {
-            // Record one checkpoint for a stalled join, even if no vehicle failed.
-            yield return new WaitForSecondsRealtime(15f);
-            if (!_loading || session != _session || !VisibilityClient.IsRemote()) yield break;
-            try
+            int elapsed = 0;
+            foreach (int delay in new[] { 15, 20, 20 })
             {
-                var manager = GameBridge.NativeSingleton("ScheduleOne.Persistence.LoadManager");
-                var status = manager == null ? null : GameBridge.GetMember(manager, "LoadStatus");
-                Logger.Msg($"Client still loading after 15s. Phase={status ?? "unknown"}, pending vehicle updates={Pending.Count}.");
+                yield return new WaitForSecondsRealtime(delay);
+                elapsed += delay;
+                if (!_loading || session != _session || !VisibilityClient.IsRemote()) yield break;
+                try
+                {
+                    var manager = GameBridge.NativeSingleton("ScheduleOne.Persistence.LoadManager");
+                    var status = manager == null ? null : GameBridge.GetMember(manager, "LoadStatus");
+                    var queue = GameBridge.NativeSingleton("ScheduleOne.Networking.ReplicationQueue");
+                    object? Field(string key) => queue == null ? null : GameBridge.GetMember(queue, key);
+                    bool npc = Field("CurrentReplicationTask") is string task &&
+                        task.Contains("NPC", StringComparison.OrdinalIgnoreCase);
+                    Logger.Msg($"Client still loading after {elapsed}s. Phase={status ?? "unknown"}, " +
+                        $"NPC task={npc}, done={Field("ReplicationDoneForLocalPlayer") ?? "unknown"}, " +
+                        $"timeout={Field("LocalPlayerReplicationTimedOut") ?? "unknown"}, pending vehicle updates={Pending.Count}.");
+                }
+                catch (Exception error) { Logger.Warning($"Could not read client load phase: {error.GetBaseException().Message}"); }
             }
-            catch (Exception error) { Logger.Warning($"Could not read client load phase: {error.GetBaseException().Message}"); }
         }
 
         internal static void FinishLoad()

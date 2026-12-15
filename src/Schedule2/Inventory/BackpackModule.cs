@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
 using S1API.Entities;
+using S1API.Input;
 using S1API.Items;
 using S1API.Logging;
 using S1API.Shops;
@@ -50,6 +51,7 @@ namespace Schedule2.Inventory
             Hook(PlayerInventory, "AddItemToInventory", nameof(Add));
             const string ui = "ScheduleOne.UI.Items.ItemUIManager";
             Hook(ui, "EnableQuickMove", nameof(QuickMove), true);
+            Hook(ui, "SlotClicked", nameof(StorageClick));
             // Some storage screens open before the pack is restored or recreate their
             // target list on click. Extend the actual result without moving any items twice.
             try
@@ -117,6 +119,32 @@ namespace Schedule2.Inventory
         {
             try { _row?.QuickMove(__instance); }
             catch (Exception e) { Warn(e); }
+        }
+
+        private static bool QuickMoveHeld()
+        {
+            if (Controls.GetButton(ButtonCode.QuickMove)) return true;
+            // The storage screen can switch action maps while Shift is held.
+            var keyboard = GameBridge.GetGameType("UnityEngine.InputSystem.Keyboard")?
+                .GetProperty("current", System.Reflection.BindingFlags.Public |
+                    System.Reflection.BindingFlags.Static)?.GetValue(null);
+            if (keyboard == null) return Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            bool Pressed(string key) => GameBridge.GetMember(keyboard, key) is { } button &&
+                GameBridge.GetMember(button, "isPressed") is true;
+            return Pressed("leftShiftKey") || Pressed("rightShiftKey");
+        }
+
+        private static bool StorageClick(object __instance, object __0)
+        {
+            bool handled = false;
+            try
+            {
+                if (_row is { Alive: true } && QuickMoveHeld())
+                    _row.StorageClick(__instance, __0, ref handled);
+            }
+            catch (Exception e) { Warn(e); }
+            // Never replay the native click after a slot callback has mutated either side.
+            return !handled;
         }
 
         private static void QuickMoveResult<T>(ref T __result) where T : class
