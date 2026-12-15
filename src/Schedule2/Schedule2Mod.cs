@@ -14,7 +14,7 @@ using Schedule2.Playtest;
 using Schedule2.Properties;
 using Schedule2.Products;
 
-[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.146", "Schedule2 Team")]
+[assembly: MelonInfo(typeof(Schedule2.Schedule2Mod), "Schedule 2", "0.1.148", "Schedule2 Team")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonOptionalDependencies("MapExpansions")]
 
@@ -66,6 +66,7 @@ namespace Schedule2
         // assets. Release the bundle while Unity is still handling the quit event.
         public override void OnApplicationQuit()
         {
+            Inventory.BackpackModule.Stop();
             Boards.BoostBoard.Stop();
             DrugScreenEffects.Reset();
             ArcadeModule.Stop();
@@ -118,6 +119,7 @@ namespace Schedule2
             using (FrameTiming.Measure(FrameArea.Gameplay))
             {
                 Boards.BoostBoard.Tick();
+                Inventory.BackpackModule.Tick();
                 Growing.MushroomMisting.Tick();
                 DrugScreenEffects.RestoreCamera();
             }

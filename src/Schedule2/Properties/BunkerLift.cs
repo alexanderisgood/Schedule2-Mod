@@ -95,7 +95,7 @@ namespace Schedule2.Properties
                 _landingGates[index] = new Gates(_shaft, Deck(index), LandingGateZ, modelFacing);
                 _signals[index] = AddLight(_shaft, new Vector3(0f, Deck(index) + 2.28f, 2.05f), 2.8f, .95f);
             }
-            var carLight = AddLight(_car, new Vector3(0f, 2.14f, 0f), 3.4f, 1.4f);
+            var carLight = AddLight(_car, new Vector3(0f, 2.14f, 0f), 4.1f, 2.25f);
             carLight.color = new Color(1f, .89f, .71f);
             _car.localPosition = Vector3.up * Deck(0);
         }
@@ -218,7 +218,7 @@ namespace Schedule2.Properties
         private void Car(string caption, string label, Color color, bool available = false) =>
             SetPanel(_controls!, _carReadout, caption, label, color, available);
 
-        private static void SetPanel(InteractionPrompt prompt, Text? display, string caption, string label, Color color, bool available)
+        internal static void SetPanel(InteractionPrompt prompt, Text? display, string caption, string label, Color color, bool available)
         {
             if (prompt.Message != label) prompt.SetMessage(label);
             var state = available ? InteractionPromptState.Default : InteractionPromptState.Label;
@@ -400,11 +400,13 @@ namespace Schedule2.Properties
             _elapsed = 0f;
         }
 
-        private void MoveCabin(float height)
+        private void MoveCabin(float height) => MoveCabin(_car, height, _crew?.Npc.Transform);
+
+        internal static void MoveCabin(Transform car, float height, Transform? crew = null)
         {
-            float delta = height - _car.localPosition.y;
+            float delta = height - car.localPosition.y;
             CharacterController? rider = null;
-            if (Player.Local is { } player && InCabin(_car.InverseTransformPoint(player.Position)))
+            if (Player.Local is { } player && InCabin(car.InverseTransformPoint(player.Position)))
             {
                 const string playerMovement = "ScheduleOne.PlayerScripts.PlayerMovement";
                 object? movement = GameBridge.GetNativeComponent(player.Transform.gameObject, playerMovement) ??
@@ -415,8 +417,8 @@ namespace Schedule2.Properties
             // Carry with the controller so collisions and the game's networked player position stay in effect.
             // On ascent move before the floor, on descent move after it so the deck cannot block its own rider.
             if (rider != null && rider.enabled && delta > 0f) rider.Move(Vector3.up * delta);
-            _car.localPosition = Vector3.up * height;
-            if (_crew is { } passenger && passenger.Npc.Transform is { } crew && crew != null)
+            car.localPosition = Vector3.up * height;
+            if (crew != null)
                 crew.position += Vector3.up * delta;
             Physics.SyncTransforms();
             if (rider != null && rider.enabled && delta < 0f) rider.Move(Vector3.up * delta);
@@ -429,13 +431,13 @@ namespace Schedule2.Properties
         }
 
         // Once the gates are shut, riders can walk right up to them and must still travel with the car.
-        private static bool InCabin(Vector3 point) =>
+        internal static bool InCabin(Vector3 point) =>
             Mathf.Abs(point.x) < 1.35f && Mathf.Abs(point.z) < 1.26f && point.y is > -.14f and < 1.55f;
 
         private bool DoorwayOccupied() =>
             Player.Local is { } player && InThreshold(_car.InverseTransformPoint(player.Position));
 
-        private static bool InThreshold(Vector3 point) =>
+        internal static bool InThreshold(Vector3 point) =>
             Mathf.Abs(point.x) < 1.40f && point.y is > -1.6f and < GateHeight &&
             point.z >= CarGateZ - GateClearance && point.z <= LandingGateZ + GateClearance;
 
@@ -487,7 +489,7 @@ namespace Schedule2.Properties
             if (material != null) panel.GetComponent<Renderer>().sharedMaterial = material;
         }
 
-        private static InteractionPromptBuilder Button(Transform parent, string name, Vector3 position, Quaternion facing, out Text? readout)
+        internal static InteractionPromptBuilder Button(Transform parent, string name, Vector3 position, Quaternion facing, out Text? readout)
         {
             var button = new GameObject(name);
             button.transform.SetParent(parent, false);
@@ -525,7 +527,7 @@ namespace Schedule2.Properties
             return InteractionPrompt.CreateBuilder(button).WithDisplayLocation(anchor).WithPriority(8).WithoutAngleLimit();
         }
 
-        private static Transform Model(string name, Transform parent, Quaternion modelFacing)
+        internal static Transform Model(string name, Transform parent, Quaternion modelFacing)
         {
             var model = UnityEngine.Object.Instantiate(BundleLoader.LoadAuthoredPrefab(name)!, parent);
             model.name = name;
@@ -537,7 +539,7 @@ namespace Schedule2.Properties
             return pivot;
         }
 
-        private static BoxCollider AddCollision(Transform parent, Vector3 center, Vector3 size)
+        internal static BoxCollider AddCollision(Transform parent, Vector3 center, Vector3 size)
         {
             var collider = parent.gameObject.AddComponent<BoxCollider>();
             collider.center = center;
@@ -545,7 +547,7 @@ namespace Schedule2.Properties
             return collider;
         }
 
-        private static Light AddLight(Transform parent, Vector3 position, float range, float intensity)
+        internal static Light AddLight(Transform parent, Vector3 position, float range, float intensity)
         {
             var fixture = new GameObject("Lift light");
             fixture.transform.SetParent(parent, false);
@@ -557,7 +559,7 @@ namespace Schedule2.Properties
             return light;
         }
 
-        private sealed class Gates
+        internal sealed class Gates
         {
             private readonly Transform _left;
             private readonly Transform _right;

@@ -32,6 +32,7 @@ namespace Schedule2.Properties
 
         internal BunkerGarageSite Site { get; }
         internal Transform Interior => _floor;
+        internal Transform Turntable { get; private set; } = null!;
         internal BunkerVehicleLift Lift => _lift;
         internal Material SignMaterial => _steel;
 
@@ -131,12 +132,11 @@ namespace Schedule2.Properties
             float radius = BunkerGarageSite.Radius;
             float height = BunkerGarageSite.WallHeight;
             var well = new Vector2(BunkerGarageSite.LiftWidth * .5f, BunkerGarageSite.LiftLength * .5f);
-            var apron = new Vector2(GarageLayout.CallStationX + .51f, GarageLayout.CallStationZ + .38f);
-            var shaftAngles = new List<float>(Segments + 8);
-            for (int i = 0; i < Segments; i++) shaftAngles.Add(i * (360f / Segments));
-            foreach (var edge in new[] { well, apron })
-            foreach (float x in new[] { -edge.x, edge.x })
-            foreach (float z in new[] { -edge.y, edge.y })
+            const float radiusB1 = GarageLayout.TurntableRadius;
+            var shaftAngles = new List<float>(128 + 4);
+            for (int i = 0; i < 128; i++) shaftAngles.Add(i * (360f / 128));
+            foreach (float x in new[] { -well.x, well.x })
+            foreach (float z in new[] { -well.y, well.y })
             {
                 var direction = Site.Facing * new Vector3(x, 0f, z);
                 shaftAngles.Add(Mathf.Repeat(Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg, 360f));
@@ -145,14 +145,14 @@ namespace Schedule2.Properties
 
             // The steel apron is flush with the floor. Keep it outside the pedestrian
             // bake so staff clear the moving shutters and both projecting call boxes.
-            Ring(_floor, "Garage floor", 0f, shaftAngles, _asphalt, apron);
-            var landing = Child(_root, "Vehicle lift landing", Site.Floor);
-            Ring(landing, "Lift apron", 0f, shaftAngles, _steel, well, apron);
+            Ring(_floor, "Garage floor", 0f, shaftAngles, _asphalt, null);
+            Turntable = Child(_root, "B1 turntable", Site.Floor);
+            Ring(Turntable, "Lift apron", 0f, shaftAngles, _steel, well, radiusB1);
             Ring(_floor, "Garage ceiling", height, shaftAngles, _concrete, well, ceiling: true);
             // The shallow sump catches objects. Keep it outside the walkable
             // hierarchy or crew take a shortcut through the closed shutters.
             Box(_root, "Lift sump", Site.Floor + Vector3.down * .30f, new Vector3(8.9f, .23f, 8.9f), _concrete);
-            var liftMarkings = Child(_floor, "Vehicle lift loading lanes", Vector3.zero, Site.Facing);
+            var liftMarkings = Child(Turntable, "Vehicle lift loading lanes", Vector3.zero, Site.Facing);
             var lanes = new Details();
             foreach (float endSign in new[] { -1f, 1f })
             {
@@ -322,7 +322,7 @@ namespace Schedule2.Properties
         }
 
         private void Ring(Transform parent, string name, float y, List<float> angles, Material material,
-            Vector2 innerEdge, Vector2? outerEdge = null, bool ceiling = false)
+            Vector2? innerEdge, float outerRadius = BunkerGarageSite.Radius, bool ceiling = false)
         {
             var vertices = new Vector3[angles.Count * 2];
             var uv = new Vector2[vertices.Length];
@@ -332,9 +332,9 @@ namespace Schedule2.Properties
                 Vector3 direction = Radial(angles[i]);
                 Vector3 shaft = Quaternion.Inverse(Site.Facing) * direction;
                 float DistanceTo(Vector2 edge) => Mathf.Min(edge.x / Mathf.Abs(shaft.x), edge.y / Mathf.Abs(shaft.z));
-                float outer = outerEdge is { } rectangle ? DistanceTo(rectangle) : BunkerGarageSite.Radius;
-                vertices[2 * i] = direction * DistanceTo(innerEdge) + Vector3.up * y;
-                vertices[2 * i + 1] = direction * outer + Vector3.up * y;
+                float inner = innerEdge is { } edge ? DistanceTo(edge) : GarageLayout.TurntableRadius;
+                vertices[2 * i] = direction * inner + Vector3.up * y;
+                vertices[2 * i + 1] = direction * outerRadius + Vector3.up * y;
                 uv[2 * i] = new Vector2(vertices[2 * i].x, vertices[2 * i].z) * .42f;
                 uv[2 * i + 1] = new Vector2(vertices[2 * i + 1].x, vertices[2 * i + 1].z) * .42f;
                 int next = ((i + 1) % angles.Count) * 2;
@@ -504,7 +504,10 @@ namespace Schedule2.Properties
                     Quad(finish, origin - u - v, origin + u - v, origin + u + v, origin - u + v);
             }
 
-            internal void Install(BunkerGarage garage, Transform parent, string name, bool solid = false)
+            internal void Install(BunkerGarage garage, Transform parent, string name, bool solid = false) =>
+                Install(garage.Remember, parent, name, solid);
+
+            internal void Install(Action<Object> remember, Transform parent, string name, bool solid = false)
             {
                 foreach (var batch in _faces)
                 {
@@ -528,17 +531,21 @@ namespace Schedule2.Properties
                         indices[t++] = v + 2;
                         indices[t++] = v + 3;
                     }
-                    garage.MeshGeometry(parent, name + " - " + batch.Key.name,
+                    CreateGeometry(remember, parent, name + " - " + batch.Key.name,
                         vertices.ToArray(), indices, uv, batch.Key, solid);
                 }
             }
         }
 
         private MeshRenderer MeshGeometry(Transform parent, string name, Vector3[] vertices, int[] indices,
-            Vector2[]? uv, Material material, bool solid = true)
+            Vector2[]? uv, Material material, bool solid = true) =>
+            CreateGeometry(Remember, parent, name, vertices, indices, uv, material, solid);
+
+        private static MeshRenderer CreateGeometry(Action<Object> remember, Transform parent, string name,
+            Vector3[] vertices, int[] indices, Vector2[]? uv, Material material, bool solid)
         {
             var mesh = new Mesh { name = name };
-            Remember(mesh);
+            remember(mesh);
             GameBridge.SetUnityArray(mesh, "vertices", vertices);
             if (uv != null) GameBridge.SetUnityArray(mesh, "uv", uv);
             GameBridge.SetUnityArray(mesh, "triangles", indices);
@@ -564,8 +571,8 @@ namespace Schedule2.Properties
             Box(fixture, "Strip light lens", Vector3.up * .08f, new Vector3(1.28f, .04f, .16f), _diffuser, solid: false);
             var light = fixture.gameObject.AddComponent<Light>();
             light.type = LightType.Point;
-            light.range = range;
-            light.intensity = intensity;
+            light.range = exterior ? range : range * 1.16f;
+            light.intensity = exterior ? intensity : intensity * 1.55f;
             light.color = color;
             light.shadows = LightShadows.None;
             light.enabled = false;

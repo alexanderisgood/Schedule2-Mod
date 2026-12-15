@@ -52,7 +52,7 @@ namespace Schedule2.Properties
         private bool _previousCursor;
         private Vector3 _openedAt;
 
-        internal void BuildRooms(BunkerSite site, Transform parent, Material plate, bool connectedToGarage)
+        internal void BuildRooms(BunkerSite site, Transform parent, Material plate, bool connectedToGarage, bool liftOnRight = false)
         {
             string[][] rooms =
             {
@@ -79,7 +79,7 @@ namespace Schedule2.Properties
             }
             AddWorld("b1-stairs", "DOWN TO B2", new Vector3(-2.625f, 10.95f, 1.95f),
                 Quaternion.identity, new Vector2(1.45f, .51f));
-            AddWorld("b2-stairs", "DOWN TO B3", new Vector3(2.625f, 5.75f, 11.343f),
+            AddWorld("b2-stairs", "DOWN TO B3", new Vector3(2.625f, liftOnRight ? 7.52f : 5.75f, 11.343f),
                 Quaternion.identity, new Vector2(1.45f, .56f));
             HangReturn("b2-return", "UP TO B1", new Vector3(-2.625f, 6.85f, 9.71f), Quaternion.Euler(0f, 180f, 0f));
             HangReturn("b3-return", "UP TO B2", new Vector3(2.625f, 2.75f, 1.95f), Quaternion.identity);

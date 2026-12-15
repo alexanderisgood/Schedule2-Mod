@@ -8,7 +8,7 @@ namespace Schedule2.Properties
 {
     internal readonly struct BunkerSite
     {
-        internal const float FloorRise = 4.10f;
+        internal const float FloorRise = Core.Logistics.BunkerLayout.Rise;
         internal const float ShaftOffset = -9.60f;
         internal const float SurfaceDeck = .10f;
         internal const float BunkerDeck = 2f * FloorRise - ExcavationDepth;

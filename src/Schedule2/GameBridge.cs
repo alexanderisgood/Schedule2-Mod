@@ -106,7 +106,7 @@ namespace Schedule2
                 ?.Invoke(inventory, null) ?? GetMember(inventory, "hotbarSlots");
             if (slots == null) yield break;
 
-            foreach (var slot in Logistics.DispatchNative.Items(slots))
+            foreach (var slot in Logistics.DispatchNative.Items(slots).Concat(Inventory.BackpackModule.Carried))
             {
                 if (GetMember(slot, "ItemInstance") is { } item &&
                     GetMember(item, "ID") is string id)

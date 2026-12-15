@@ -8,6 +8,7 @@ using S1API.Property;
 using S1API.Logging;
 using Schedule2.Assets;
 using Schedule2.Clinic;
+using Schedule2.Core.Logistics;
 using Schedule2.Logistics;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -25,6 +26,9 @@ namespace Schedule2.Properties
         private readonly GameObject _root;
         private readonly BunkerLift? _lift;
         private readonly BunkerGarage? _garage;
+        private readonly List<Object> _landingAssets = new();
+        private readonly BunkerSavePoints? _savePoints;
+        internal FreightLift? Freight { get; }
         private readonly BunkerSigns _signs = new();
         private readonly ClinicLandscaping _entranceLandscaping = new();
         private readonly Dictionary<int, Component> _furniture = new();
@@ -83,15 +87,6 @@ namespace Schedule2.Properties
                     if (BunkerGarageSite.Find(site) is { } garageSite)
                     {
                         garage = new BunkerGarage(garageSite, site, _root.transform, concrete);
-                        if (OpenGarageDoorway(shell, garage, concrete))
-                        {
-                            garage.Interior.SetParent(Interior, true);
-                            _garage = garage;
-                            garage.AddSigns(_signs, site);
-                            Logger.Msg($"Bunker motor pool: {BunkerGarageSite.BayCount} bays at {garageSite.Floor:F2}, " +
-                                $"surface entrance {garageSite.Surface:F2} facing {garageSite.Facing.eulerAngles.y:F0}.");
-                        }
-                        else Logger.Warning("The B1 wall could not be opened for the motor pool.");
                     }
                     else Logger.Warning("No clear terrain approach was found for the motor pool.");
                 }
@@ -99,12 +94,42 @@ namespace Schedule2.Properties
                 {
                     Logger.Warning($"Could not install the motor pool: {error}");
                 }
+                // Put the shaft on the side away from the motor pool passage, which
+                // can run at an angle depending on the road chosen on this map.
+                int wing = garage != null && site.InteriorOffset(garage.Site.Floor).x < 0f ? 1 : -1;
+                var finishes = new LandingFinishes(concrete, _landingAssets.Add);
+                FreightLift? freight = null;
+                try
+                {
+                    freight = new FreightLift(site, _root.transform, wing, finishes);
+                }
+                catch (System.Exception error)
+                {
+                    Logger.Warning($"Freight lift unavailable. {error.GetBaseException().Message}");
+                }
+                try
+                {
+                    if (freight != null && OpenRearWalls(shell, garage != null, wing, concrete))
+                        Freight = freight;
+                    else if (garage != null && !OpenRearWalls(shell, true, 0, concrete))
+                    {
+                        garage.Dispose();
+                        garage = null;
+                        Logger.Warning("The B1 wall could not be opened for the motor pool.");
+                    }
+                    _garage = garage;
+                    if (_garage != null) _garage.Interior.SetParent(Interior, true);
+                    if (Freight == null) Logger.Warning("Freight lift disabled. The bunker needs three clear rear openings.");
+                    _garage?.AddSigns(_signs, site);
+                }
                 finally
                 {
+                    if (Freight == null) freight?.Dispose();
                     if (_garage == null) garage?.Dispose();
                 }
+                _savePoints = new BunkerSavePoints(site, _root.transform, wing, finishes);
                 if (concrete != null) _signs.BuildRooms(site, _root.transform,
-                    _garage?.SignMaterial ?? concrete, _garage != null);
+                    _garage?.SignMaterial ?? concrete, _garage != null, Freight?.X > 0f);
                 AddLights();
                 _root.SetActive(true);
                 Physics.SyncTransforms();
@@ -152,6 +177,7 @@ namespace Schedule2.Properties
             bool owned = property.IsOwned;
             _lift?.Refresh(owned, property.Price, position);
             _garage?.Refresh(owned, position);
+            Freight?.Refresh(owned, position);
             if (_marker == null || _marker.IsRemoved)
                 _marker = new MapPOIBuilder(MapId).WithLabel(Name).WithPosition(_site.Approach)
                     .WithTextVisibility(MapPOITextVisibility.Always).Build();
@@ -159,7 +185,8 @@ namespace Schedule2.Properties
                 _garageMarker = new MapPOIBuilder(MapId + ":motor_pool").WithLabel("Bunker Motor Pool")
                     .WithPosition(garageSite.Approach).WithTextVisibility(MapPOITextVisibility.Always).Build();
             Vector3 offset = _site.InteriorOffset(position);
-            bool inBunker = _site.ContainsInterior(position);
+            bool inBunker = _site.ContainsInterior(position) || Freight?.Contains(position) == true;
+            if (inBunker || _wasInside || !owned) _savePoints?.Refresh(owned);
             bool inGarage = GarageSite?.ContainsUnderground(position, _site) == true;
             bool inside = inBunker || inGarage || _lift?.BelowSurface(position) == true;
             if (_wasInside && !inside && offset.y < -.25f && Mathf.Abs(offset.x) < 14f && Mathf.Abs(offset.z) < 12.5f)
@@ -240,7 +267,11 @@ namespace Schedule2.Properties
             _signs.Dispose();
             _entranceLandscaping.Dispose();
             _lift?.Dispose();
+            Freight?.Dispose();
+            _savePoints?.Dispose();
             _garage?.Dispose();
+            foreach (var resource in _landingAssets) Object.Destroy(resource);
+            _landingAssets.Clear();
             _garageMarker?.Remove();
             _marker?.Remove();
             if (_root != null) Object.Destroy(_root);
@@ -250,11 +281,12 @@ namespace Schedule2.Properties
         {
             _lift?.Tick();
             _garage?.Tick();
+            Freight?.Tick();
             _signs.TickEditor();
         }
 
         internal bool ContainsUnderground(Vector3 point) =>
-            _site.ContainsInterior(point) || _lift?.BelowSurface(point) == true ||
+            _site.ContainsInterior(point) || _lift?.BelowSurface(point) == true || Freight?.Contains(point) == true ||
             GarageSite?.ContainsUnderground(point, _site) == true;
 
         internal string? RouteCrew(DispatchNative.Courier npc, bool intoBunker) =>
@@ -264,17 +296,26 @@ namespace Schedule2.Properties
         internal void RestoreLanding(BunkerSite site, BunkerSite? previous)
         {
             if (Player.Local is not { } player) return;
+            // The car starts at B1. A player saved inside the shaft returns to
+            // the nearest landing, even when another player saved during travel.
+            if (Freight?.Contains(player.Position) == true)
+            {
+                var stop = FreightTrip.Nearest(site.InteriorOffset(player.Position).y);
+                RecoverPlayer(site.At(new Vector3(Freight.X, FreightTrip.Deck(stop) + .06f, 10.28f)),
+                    site.Facing * Quaternion.Euler(0, 180, 0));
+                return;
+            }
             if (_lift?.BelowSurface(player.Position) == true ||
                 (!ContainsUnderground(player.Position) && previous?.ContainsInterior(player.Position) == true))
                 RecoverPlayer(site.UpperLanding, site.Facing);
         }
 
-        private bool OpenGarageDoorway(GameObject shell, BunkerGarage garage, Material? concrete)
+        private bool OpenRearWalls(GameObject shell, bool garage, int wing, Material? concrete)
         {
             const float edge = BunkerGarageSite.BunkerWall;
             const float doorwayHalfWidth = 1.54f;
             const float doorwayHeight = 2.78f;
-            float level = 2f * BunkerSite.FloorRise;
+            int lowest = wing == 0 ? 2 : 0;
             var read = AccessTools.Method(typeof(Mesh), "GetTriangles", new[] { typeof(int), typeof(bool) });
             var write = typeof(Mesh).GetMethods().FirstOrDefault(method => method.Name == "SetTriangles" &&
                 method.GetParameters() is var args && args.Length == 4 && args[1].ParameterType == typeof(int) &&
@@ -282,7 +323,7 @@ namespace Schedule2.Properties
                     args[0].ParameterType.Name.StartsWith("Il2CppStructArray", System.StringComparison.Ordinal)));
             if (read == null || write == null) return false;
             var wallParts = new List<(MeshFilter Filter, Mesh Original, int[][] Sections)>();
-            int concreteFaces = 0;
+            var concreteFaces = new int[3];
             foreach (var filter in GameBridge.ComponentsInHierarchy<MeshFilter>(shell.transform))
             {
                 var mesh = filter.sharedMesh;
@@ -302,12 +343,17 @@ namespace Schedule2.Properties
                         var a = vertices[triangles[index]];
                         var b = vertices[triangles[index + 1]];
                         var c = vertices[triangles[index + 2]];
-                        bool fullWall = IsRearWall(a) && IsRearWall(b) && IsRearWall(c);
-                        if (fullWall)
+                        int level = (int)Mathf.Floor((a.y + .01f) / BunkerSite.FloorRise);
+                        if (level >= lowest && level <= 2)
                         {
-                            concreteFaces++;
-                            changed = true;
-                            continue;
+                            float height = level * BunkerSite.FloorRise;
+                            bool wall = IsRearWall(a, height) && IsRearWall(b, height) && IsRearWall(c, height);
+                            if (wall || wing != 0 && IsStripe(a, height) && IsStripe(b, height) && IsStripe(c, height))
+                            {
+                                if (wall) concreteFaces[level]++;
+                                changed = true;
+                                continue;
+                            }
                         }
                         kept.Add(triangles[index]);
                         kept.Add(triangles[index + 1]);
@@ -317,33 +363,49 @@ namespace Schedule2.Properties
                 }
                 if (changed) wallParts.Add((filter, mesh, sections));
             }
-            if (concreteFaces < 8) return false;
-
-            var replacement = BunkerGarage.Child(Interior, "B1 rear wall and garage opening",
-                _site.At(new Vector3(0f, level, edge)), _site.Facing);
+            // Verify every requested floor before changing any shared geometry.
+            // Older artwork can still use just the original garage opening.
+            if (concreteFaces.Skip(lowest).Any(faces => faces < 8)) return false;
             var material = concrete != null ? concrete : wallParts[0].Filter.GetComponent<Renderer>().sharedMaterial;
-            float panelWidth = 13f - doorwayHalfWidth;
-            for (int side = -1; side <= 1; side += 2)
-                BunkerGarage.Box(replacement, "Garage opening jamb wall",
-                    new Vector3(side * (doorwayHalfWidth + panelWidth / 2f), 1.94f, 0f),
-                    new Vector3(panelWidth, 3.88f, .28f), material);
-            BunkerGarage.Box(replacement, "Garage opening header",
-                new Vector3(0f, (doorwayHeight + 3.88f) / 2f, 0f),
-                new Vector3(2f * doorwayHalfWidth + .03f, 3.88f - doorwayHeight, .28f), material);
+            for (int level = lowest; level < 3; level++)
+            {
+                var replacement = BunkerGarage.Child(Interior, $"B{3 - level} rear wall",
+                    _site.At(new Vector3(0f, level * BunkerSite.FloorRise, edge)), _site.Facing);
+                var openings = new List<(float X, float Half, float Height)>();
+                if (garage && level == 2) openings.Add((0f, doorwayHalfWidth, doorwayHeight));
+                if (wing != 0) openings.Add((wing * BunkerLayout.FreightX, 1.25f, 2.42f));
+                float left = -13f;
+                foreach (var door in openings.OrderBy(d => d.X))
+                {
+                    Fill(left, door.X - door.Half);
+                    BunkerGarage.Box(replacement, "Door header", new Vector3(door.X, (door.Height + 3.88f) / 2f, 0f),
+                        new Vector3(door.Half * 2f + .02f, 3.88f - door.Height, .28f), material);
+                    left = door.X + door.Half;
+                }
+                Fill(left, 13f);
+
+                void Fill(float from, float to) => BunkerGarage.Box(replacement, "Concrete wall",
+                    new Vector3((from + to) * .5f, 1.94f, 0f), new Vector3(to - from, 3.88f, .28f), material);
+            }
             foreach (var part in wallParts)
             {
                 var mesh = Object.Instantiate(part.Original);
-                mesh.name = part.Original.name + " with garage opening";
+                mesh.name = part.Original.name + " with landing openings";
                 for (int section = 0; section < part.Sections.Length; section++)
                     write.Invoke(mesh, new[] { GameBridge.UnityArray(write.GetParameters()[0].ParameterType, part.Sections[section]),
                         (object)section, true, 0 });
-                garage.Remember(mesh);
+                _landingAssets.Add(mesh);
                 part.Filter.sharedMesh = mesh;
                 part.Filter.GetComponent<MeshCollider>().sharedMesh = mesh;
             }
             return true;
 
-            bool IsRearWall(Vector3 point) => Mathf.Abs(point.z - edge) < .147f &&
+            // The original painted dado is a shallow solid box. Remove only the
+            // strip through this doorway so neither its mesh nor collider spans the car.
+            bool IsStripe(Vector3 p, float y) => p.x * wing is >= 1.68f and <= 5.74f &&
+                p.z is > 11.25f and < 11.38f && p.y - y is > 1.1f and < 1.26f;
+
+            bool IsRearWall(Vector3 point, float level) => Mathf.Abs(point.z - edge) < .147f &&
                 point.y >= level - .008f && point.y <= level + 3.885f &&
                 Mathf.Abs(point.x) is > 12.94f and < 13.025f;
         }
@@ -485,10 +547,10 @@ namespace Schedule2.Properties
                 float height = level * BunkerSite.FloorRise + 3.57f;
                 var white = level == 1 ? new Color(.89f, .97f, 1f) : new Color(1f, .91f, .79f);
                 foreach (float z in corridor)
-                    AddCeilingLight(group.transform, _site.At(new Vector3(0f, height, z)), white, 6.1f, 2.25f);
+                    AddCeilingLight(group.transform, _site.At(new Vector3(0f, height, z)), white, 7.4f, 3.4f);
                 foreach (float x in new[] { -8.38f, 8.38f })
                 foreach (float z in roomCenters)
-                    AddCeilingLight(group.transform, _site.At(new Vector3(x, height, z)), white, 7.6f, 2.7f);
+                    AddCeilingLight(group.transform, _site.At(new Vector3(x, height, z)), white, 10.8f, 4.6f);
                 group.SetActive(false);
             }
 
@@ -502,8 +564,8 @@ namespace Schedule2.Properties
                     (index + 1) * BunkerSite.FloorRise + 1.75f, 6.05f));
                 var light = fixture.AddComponent<Light>();
                 light.type = LightType.Point;
-                light.range = 7f;
-                light.intensity = 2.05f;
+                light.range = 8.5f;
+                light.intensity = 3.25f;
                 light.color = new Color(1f, .91f, .76f);
             }
             _stairLights.SetActive(false);
@@ -518,8 +580,8 @@ namespace Schedule2.Properties
             fixture.transform.SetPositionAndRotation(position, Quaternion.Euler(90f, 0f, 0f));
             var light = fixture.AddComponent<Light>();
             light.type = LightType.Spot;
-            light.spotAngle = 116f;
-            light.innerSpotAngle = 54f;
+            light.spotAngle = range >= 7f ? 138f : 116f;
+            light.innerSpotAngle = range >= 7f ? 92f : 54f;
             light.range = range;
             light.intensity = intensity;
             light.color = color;

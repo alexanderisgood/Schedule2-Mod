@@ -2,9 +2,9 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.146 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.146/Schedule2-v0.1.146-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.146)
+**[Download Schedule 2 v0.1.148 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.148/Schedule2-v0.1.148-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.148)
 
-For co-op, update the host and every joining player to v0.1.146 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Select a Chemist on the clipboard and choose **Lab jobs** to manage a Pill Press or Blotter Station. The same jobs are available under **Crew**. Back up your save before updating. The reconnect fix was tested with simulated players. A live Steam reconnect still needs verification.
+For co-op, update the host and every joining player to v0.1.148 and restart both games. Open **Phone → Dispatch** for deliveries, motor pool bays and crew issues. Select a Chemist on the clipboard and choose **Lab jobs** to manage a Pill Press or Blotter Station. The same jobs are available under **Crew**. Back up your save before updating. The new lift and save terminals have passed simulated checks. Live co-op verification is pending.
 
 **Rejoining a co-op game**
 
@@ -42,7 +42,7 @@ For performance reports, look for `Frame pacing` in `MelonLoader/Latest.log` on 
   2. *Diagnostic Interrogation* (timed questions, consistency traps, red herrings, EKG/heartbeat tension)
   3. *Physical Exam Timing Bluff* (moving timing bar with Tier 2–3 fake-out feints)
   4. *Script Pad Risk Check* (walk out clean for `1x` yield or bump the script for `2x` yield at the risk of a 48h ban + police tip-off)
-- **Sublevel Bunker** has three underground floors, an eight-bay motor pool and space for 35 employees. Find it on the phone map and ask Ray about it at Ray's Realty. Its price is 40% above the Docks Warehouse price.
+- **Sublevel Bunker** has three underground floors, an eight-bay motor pool and space for 40 employees. Find it on the phone map and ask Ray about it at Ray's Realty. Its price is 40% above the Docks Warehouse price.
 - **Delivery Drivers** can take a vehicle you own to a property loading bay or a recruited dealer. Hire a driver through Manny and manage the run on the employee clipboard.
 - **Oscar’s arcade equipment** adds the Uzi and RPG with original models, shop icons, animated charge strips, sound effects and vehicle fires.
 - **Lab equipment and products** include the Blotter Station and Pill Press. Oscar carries the equipment and supplies. Both players can load or collect a batch. The host keeps the timer and the player interacting with the machine uses their own inventory.
@@ -152,7 +152,23 @@ Enter through Pump 03 on foot. If the service lift is away, call it at the landi
 | B2 | West and east labs, washdown and packing | Amber |
 | B3 | Bulk stores, supplies, vent plant and maintenance | Red |
 
+The **freight lift** beside the stairs runs between B1, B2 and B3. Call it from the wall panel, step fully inside and select a floor. You can go straight from B1 to B3. You can call the lift when it’s empty. If someone stands in the doorway, the gates reopen. The service lift to Pump 03 stays separate.
+
+Each landing has a green **SAVE** terminal beside the freight lift. Interact with it as the host to save the current game. The usual saving restrictions and cooldown apply. If the game loads with you inside the shaft, you return to the nearest landing.
+
 Follow the stair signs between floors. When you reach B2 from B1, turn right at the red B3 arrow and cross the landing for the second flight. The host can rename rooms and bays. In the sign editor, clear the name or choose **Reset**, then **Save** to restore the original lettering.
+
+The workrooms, halls, stairs, lifts and motor pool have brighter lighting. On all three floors you can place furniture closer to the walls and mount items along clear wall sections. Leave the doorways, staff waiting areas and fixed equipment clear.
+
+### Ordering to the bunker
+
+In **Phone → Delivery**, choose the bunker and select a numbered motor pool bay. An **Auto** entry chooses an available bay when you submit the order. Use **Phone → Dispatch → Motor pool** to find the matching sign on B1. The host also checks older bunker orders and can bring an unreachable delivery van into a free bay with its original cargo.
+
+The eight bays are spaced 45° apart. When a Dispatch driver brings a vehicle down, the lift turns at B1 so the driver can back into the assigned bay. On the way out, the empty lift lines up for the van, then turns back to face the street before rising. Keep the striped turntable and its approaches clear.
+
+### Carrying more stock
+
+Dealers have twice their usual inventory slots. Buy the **Courier Backpack** for **$1,500** at Dan’s Hardware and equip it as outerwear. It adds eight slots above the eight regular hotbar slots. Use drag and drop or quick move to transfer items. Number keys still select the original row. Movement is 15% slower while wearing the pack. Empty it before taking it off.
 
 ### Checking dispatch from the phone
 
@@ -160,7 +176,7 @@ Both players can open **Phone → Dispatch**. The host sets driver routes on the
 
 - **Drivers** shows the current step, truckload and destination. Select a driver to check the exact cargo, what is aboard, how much has been delivered and why the driver is waiting.
 - **Motor pool** shows the lift and all eight bunker bays. A strip above each bay sign shows its number and state. Renaming a bay also updates its name on the clipboard and phone.
-- **Crew** shows staff across your properties and how many of the 35 bunker jobs are filled. Tap **Needs help** to filter for unpaid staff and work issues. When a botanist sprays a mushroom bed, check its moisture here. An observed increase stays visible for 30 seconds after the spray.
+- **Crew** shows staff across your properties and how many of the 40 bunker jobs are filled. Tap **Needs help** to filter for unpaid staff and work issues. When a botanist sprays a mushroom bed, check its moisture here. An observed increase stays visible for 30 seconds after the spray.
 
 ### Assigning a Chemist
 
@@ -189,8 +205,6 @@ After a completed run, select **Repeat last** on the same driver's clipboard to 
 
 If loading or unloading stops for 15 seconds, the driver sends one message for that stop. Moving stock restarts the timer. If a dealer stalls at the meeting point, the driver can finish the walk to the dealer. The handoff still requires a clear path and room in the dealer's inventory.
 
-Keep the motor pool lift lane clear. A driver leaving a side bay pulls across the aisle and backs into line with the shutter. If a second van blocks the turn, move it clear of the lane. The driver will resume the job.
-
 ## Oscar’s arcade equipment
 
 Visit Oscar at the warehouse in single-player or as the co-op host. Equip either item from the hotbar. The charge strip turns amber as it refills and returns to blue-green with a chime when ready.
@@ -211,7 +225,7 @@ Guest clients can load the item definitions in shared storage. Purchases, action
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.146/Schedule2-v0.1.146-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.148/Schedule2-v0.1.148-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

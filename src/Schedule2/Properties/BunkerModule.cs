@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 using Schedule2.Logistics;
+using Schedule2.Core.Logistics;
 using S1API.Entities;
 using S1API.Logging;
 using S1API.Property;
@@ -38,7 +39,7 @@ namespace Schedule2.Properties
         internal const string Code = "schedule2_sublevel";
         internal const string StateId = "interior";
         private const float WarehousePremium = 1.4f;
-        internal const int EmployeeCapacity = 35;
+        internal const int EmployeeCapacity = BunkerLayout.Employees;
         private const string NavigationSurface = "Unity.AI.Navigation.NavMeshSurface";
         private const float NavigationVoxelSize = .06f;
         private static readonly Log Logger = new Log("Schedule2.Bunker");
@@ -115,6 +116,7 @@ namespace Schedule2.Properties
             // Property contents can load before S1API's regular load-complete event.
             var harmony = new HarmonyLib.Harmony("schedule2.bunker");
             PatchNavigation(harmony);
+            BunkerDeliveries.Register(harmony);
             if (GameBridge.GetGameType("ScheduleOne.Persistence.Loaders.PropertyLoader") is { } loader)
             {
                 var prefix = new HarmonyMethod(typeof(BunkerProperty), nameof(TryPrepare)) { priority = Priority.First };
@@ -307,6 +309,7 @@ namespace Schedule2.Properties
                 if (!_terrainRuleSupported)
                     OpenTerrainShafts(site, garage, pipeline, built);
                 _registeredBays = firstGarageDock >= 0 ? PrepareGarageDocks(_property, firstGarageDock) : 0;
+                BunkerDeliveries.Configure(firstGarageDock, _registeredBays);
                 PlaceAnchor(native, "SpawnPoint", site.Approach, site.EntranceFacing);
                 PlaceAnchor(native, "InteriorSpawnPoint", site.UpperLanding, site.Facing);
                 PlaceAnchor(native, "NPCSpawnPoint", site.UpperLanding, site.Facing);
@@ -438,21 +441,9 @@ namespace Schedule2.Properties
                 var point = points is Transform[] managed ? managed[index] :
                     item?.GetValue(points, new object[] { index }) as Transform;
                 if (point == null) continue;
-                int floor = 2 - index / 12;
-                // Three pairs per wing in the clear strips beyond the furnishing grids.
-                // Leave the doors and the central landing free for staff in transit.
-                float side = index % 12 < 6 ? -1f : 1f;
-                var (x, z, yaw) = (index % 6) switch
-                {
-                    0 => (4.50f, -8.65f, 108f),
-                    1 => (6.45f, -9.70f, -60f),
-                    2 => (9.30f, -9.70f, 55f),
-                    3 => (11.05f, -8.55f, -111f),
-                    4 => (7.55f, 8.35f, 83f),
-                    _ => (9.60f, 8.95f, -104f)
-                };
-                point.SetPositionAndRotation(site.At(new Vector3(side * x, floor * BunkerSite.FloorRise, z)),
-                    site.Facing * Quaternion.Euler(0, side * yaw, 0));
+                var (floor, x, z, yaw) = BunkerLayout.IdlePoint(index);
+                point.SetPositionAndRotation(site.At(new Vector3(x, floor * BunkerSite.FloorRise, z)),
+                    site.Facing * Quaternion.Euler(0, yaw, 0));
             }
         }
 
@@ -526,6 +517,10 @@ namespace Schedule2.Properties
                 float length = 26f * Mathf.Abs(right.z) + 23f * Mathf.Abs(front.z);
                 bounds.Add(new Bounds(center + Vector3.up * 2f, new Vector3(width, 4f, length)));
 
+                if (_world?.Freight is { } freight)
+                    bounds.Add(new Bounds(center + site.Facing * new Vector3(freight.X, 2f, BunkerLayout.FreightZ),
+                        new Vector3(3.32f, BunkerSite.FloorRise, 3.42f)));
+                ConfigureWalls(floor, center);
                 var tiles = List(floor, "Tiles");
                 tiles.Clear();
                 // Reserve the stairs, hallways and fixed fixtures. Furniture fits in all four
@@ -535,17 +530,42 @@ namespace Schedule2.Properties
                 for (int z = -35; z <= 35; z++)
                 {
                     Vector3 offset = siteInverse * donor.transform.TransformVector(new Vector3(x * .5f, 0f, z * .5f));
-                    if (InBuildArea(offset)) tiles.Add(Activator.CreateInstance(coordinate, x, z));
+                    if (BunkerLayout.CanBuild(index, offset.x, offset.z)) tiles.Add(Activator.CreateInstance(coordinate, x, z));
                 }
             }
             return true;
         }
 
-        private static bool InBuildArea(Vector3 offset)
+        private static void ConfigureWalls(object floor, Vector3 center)
         {
-            float side = Mathf.Abs(offset.x);
-            return (side is >= 3.25f and <= 12f && offset.z is >= -7.1f and <= .65f) ||
-                (side is >= 6.25f and <= 12f && offset.z is >= 4.1f and <= 6.6f);
+            // Pump 03 has world-aligned walls. Keep the raycast faces just proud of
+            // the concrete and lining. Avoid vents, doors and built-in furniture.
+            var surfaces = List(floor, "Surfaces");
+            surfaces.Clear();
+            var faceType = FrameworkType("PropertySurfaceFace");
+            void Panel(string id, float x, float z, float width, float depth, string face)
+            {
+                var surface = New("PropertySurfaceDefinition");
+                Set(surface, "Id", id);
+                Set(surface, "Bounds", new Bounds(center + new Vector3(x, 1.84f, z),
+                    new Vector3(width, 3.32f, depth)));
+                var faces = List(surface, "ValidFaces");
+                faces.Clear();
+                faces.Add(Enum.Parse(faceType, face));
+                surfaces.Add(surface);
+            }
+
+            foreach (int side in new[] { -1, 1 })
+            {
+                string wing = side < 0 ? "west-" : "east-";
+                string inward = side < 0 ? "Right" : "Left";
+                Panel(wing + "front", side * 7.50f, -11.33f, 10.46f, .08f, "Front");
+                Panel(wing + "corner", side * 12.84f, -9.68f, .08f, 3.06f, inward);
+                Panel(wing + "workroom", side * 12.84f, -1.79f, .08f, 8.49f, inward);
+                Panel(wing + "rear", side * 12.84f, 4.36f, .08f, 2.90f, inward);
+                Panel(wing + "far", side * 12.84f, 9.08f, .08f, 2.15f, inward);
+                Panel(wing + "divider", side * 9.43f, 2.80f, 6.50f, .08f, "Front");
+            }
         }
 
         private static void PlaceAnchor(object property, string member, Vector3 position, Quaternion facing)
@@ -563,17 +583,23 @@ namespace Schedule2.Properties
             if (Time.unscaledTime < _nextRefresh) return;
             _nextRefresh = Time.unscaledTime + .25f;
             TryPrepare();
-            if (_gameplayReady) _world.Refresh(_gridsReady ? _property : null);
+            if (_gameplayReady)
+            {
+                _world.Refresh(_gridsReady ? _property : null);
+                if (_gridsReady) BunkerDeliveries.Tick();
+            }
         }
 
         internal static string? RouteCrew(DispatchNative.Courier npc, bool intoBunker) => _world?.RouteCrew(npc, intoBunker);
 
+        internal static FreightLift? Freight => _gridsReady && _property?.IsOwned == true ? _world?.Freight : null;
         internal static BunkerGarage? Garage => _gridsReady && _property?.IsOwned == true ? _world?.Garage : null;
 
         internal static bool IsBunker(PropertyWrapper property) => property.PropertyCode == Code;
 
         internal static void Clear()
         {
+            BunkerDeliveries.Configure(-1, 0);
             _gameplayReady = false;
             _world?.Clear();
             _world = null;

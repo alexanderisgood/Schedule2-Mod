@@ -51,7 +51,7 @@ namespace Schedule2
                 return;
             }
             if (!ClinicModule.Ready || text.Length is < 2 or > MaxLength ||
-                text[0] is not ('C' or 'D' or DependenceSync.DirectoryChannel or 'G' or 'M' or 'L' or 'P' or 'B' or 'K' or 'W' or 'T') ||
+                text[0] is not ('C' or 'D' or DependenceSync.DirectoryChannel or 'G' or 'M' or 'L' or 'P' or 'B' or 'K' or 'W' or 'T' or Inventory.BackpackStorage.Channel or BunkerVehicleLift.LiftChannel or FreightLift.Channel) ||
                 Inbox.Count >= 96) return;
             Inbox.Enqueue((peer, text));
         }
@@ -100,6 +100,9 @@ namespace Schedule2
                     if (GameBridge.IsHost != peer.HasValue) continue;
                     string body = text.Substring(1);
                     if (text[0] == 'C') ClinicCoop.Receive(peer, body);
+                    else if (text[0] == FreightLift.Channel) BunkerProperty.Freight?.Receive(peer, body);
+                    else if (text[0] == BunkerVehicleLift.LiftChannel) BunkerVehicleLift.ReceivePose(peer, body);
+                    else if (text[0] == Inventory.BackpackStorage.Channel) Inventory.BackpackStorage.Receive(peer, body);
                     else if (text[0] == 'T') Logistics.DispatchFeed.Receive(peer, body);
                     else if (text[0] == 'K') Boards.BoostBoard.Receive(peer, body);
                     else if (text[0] == 'W') WalkUpSales.Receive(peer, body);

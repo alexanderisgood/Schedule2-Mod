@@ -19,7 +19,7 @@ namespace Schedule2.Logistics
             private bool _atGarageRoad;
             private Queue<RoadManeuver>? _streetTurn;
             private bool _alignedForLift;
-            private float? _lowerDoor;
+            private float? _pickupYaw;
             private bool _leavingMotorPool;
             private bool _clearedMotorPool;
             private bool _clearedDriveway;
@@ -37,7 +37,7 @@ namespace Schedule2.Logistics
                 var site = garage.Site;
                 Vector3 position = Car.transform.position;
                 bool below = site.IsGarageFloor(position);
-                bool inShaft = site.IsLiftShaft(position);
+                bool inShaft = garage.Lift.InShaft(position);
                 if (inShaft && garage.Lift.IsMoving)
                 {
                     driver.LastUpdate = "Descending to the motor pool.";
@@ -70,7 +70,7 @@ namespace Schedule2.Logistics
                         if (!LineUpOnStreet(site, driver)) return false;
                         _alignedForLift = true;
                     }
-                    BoardAndSend(garage, driver, from: 0);
+                    BoardAndSend(garage, driver, from: 0, bayYaw: stop.Marker.eulerAngles.y + 180f);
                     return false;
                 }
 
@@ -85,9 +85,7 @@ namespace Schedule2.Logistics
                 var target = stop.Marker.position + stop.Marker.forward * 1.45f;
                 if (inShaft && _garagePath == null)
                 {
-                    Vector3 axis = site.Facing * Vector3.forward;
-                    float door = Vector3.Dot(target - site.Floor, axis) < 0f ? -1f : 1f;
-                    _bayTurn ??= StartBayTurn(site, door, target);
+                    _bayTurn ??= BackIntoBay(site, target);
                 }
                 if (FlatDistanceSquared(position, target) > .34f * .34f)
                 {
@@ -112,7 +110,7 @@ namespace Schedule2.Logistics
                 var site = garage.Site;
                 Vector3 position = Car.transform.position;
                 bool below = site.IsGarageFloor(position);
-                bool inShaft = site.IsLiftShaft(position);
+                bool inShaft = garage.Lift.InShaft(position);
                 if (_clearedMotorPool && !below && !inShaft) return true;
                 if (!_leavingMotorPool)
                 {
@@ -129,36 +127,22 @@ namespace Schedule2.Logistics
                 if (below)
                 {
                     if (!EnterAssignedVehicle(driver, true)) return false;
-                    // The ramp waypoint is inside the closed shutter's stopping
-                    // distance. Call the lift while the van can still wait at its bay.
-                    if (!garage.Lift.ReadyFor(Car, 1))
+                    // Capture the radial line once, while still in the bay. Recomputing it
+                    // near the centre would turn small steering corrections into a new call.
+                    var inward = Vector3.ProjectOnPlane(site.Floor - position, Vector3.up);
+                    if (!inShaft && inward.sqrMagnitude > 1f)
+                        _pickupYaw ??= GarageLayout.Normalize(Quaternion.LookRotation(inward).eulerAngles.y -
+                            site.Facing.eulerAngles.y);
+                    if (!garage.Lift.ReadyFor(Car, 1, inShaft ? null : _pickupYaw))
                     {
                         HoldGarageBrake();
-                        driver.LastUpdate = "Waiting for the lift platform at B1.";
+                        driver.LastUpdate = "Waiting for the B1 turntable to line up.";
                         return false;
                     }
-                    var shaftAxis = site.Facing * Vector3.forward;
-                    _lowerDoor ??= Vector3.Dot(position - site.Floor, shaftAxis) >= 0f ? 1f : -1f;
-                    float side = _lowerDoor.Value;
-                    var staging = site.LiftPoint(1, side * 9.50f);
-                    var approach = site.LiftPoint(1, side * 6.70f);
                     if (!_alignedForLift && !inShaft)
                     {
-                        if (_garagePath == null)
-                        {
-                            var direction = Vector3.ProjectOnPlane(position - site.Floor, Vector3.up);
-                            var angle = Vector3.Angle(direction, staging - site.Floor);
-                            // A lift-facing bay can be angled away from the B1 passage.
-                            // Going round the aisle first makes a short approach double back.
-                            bool direct = angle <= GarageLayout.DirectApproachAngle;
-                            if (!direct) _bayTurn ??= StartBayTurn(site, side);
-                            if (!FinishBayTurn(driver)) return false;
-                            direct |= _bayTurn != null;
-                            _garagePath = direct ? new Queue<Vector3>() :
-                                new Queue<Vector3>(AislePath(site, position, staging, false));
-                            if (!direct) _garagePath.Enqueue(staging);
-                            _garagePath.Enqueue(approach);
-                        }
+                        var approach = site.Floor - garage.Lift.BoardingFacing * Vector3.forward * 6.7f;
+                        _garagePath ??= new Queue<Vector3>(new[] { approach });
                         if (!FollowGaragePath(driver, .52f, "Lining up with the lower lift door.")) return false;
                         _alignedForLift = true;
                     }
@@ -338,53 +322,18 @@ namespace Schedule2.Logistics
                 return null;
             }
 
-            private Queue<RoadManeuver>? StartBayTurn(BunkerGarageSite site, float door, Vector3? parking = null)
+            private Queue<RoadManeuver>? BackIntoBay(BunkerGarageSite site, Vector3 target)
             {
-                Vector3 along = site.Facing * Vector3.forward * door;
-                Vector3 across = site.Facing * Vector3.right * door;
-                System.Numerics.Vector2 Local(Vector3 v) =>
-                    new System.Numerics.Vector2(Vector3.Dot(v, across), Vector3.Dot(v, along));
-                Vector3 World(System.Numerics.Vector2 p) => site.Floor + across * p.X + along * p.Y;
-                var bay = Local((parking ?? Car.transform.position) - site.Floor);
-                var forward = Local(Vector3.ProjectOnPlane(Car.transform.forward, Vector3.up).normalized);
-                bool facingOut = parking.HasValue && forward.Y > 0f;
-                var legs = new Queue<RoadManeuver>();
-                if (parking.HasValue && !facingOut && Vector3.Angle(parking.Value - site.Floor, along) <= GarageLayout.DirectApproachAngle)
+                var ray = Vector3.ProjectOnPlane(target - site.Floor, Vector3.up).normalized;
+                // A save may resume with a van already on an unaligned platform.
+                // Use the aisle in that case, never try to drive through a side rail.
+                if (Vector3.Dot(Car.transform.forward, ray) > -.96f) return null;
+                var rear = Car.transform.position + Car.transform.forward * _rearAxle;
+                var end = target - ray * _rearAxle;
+                return new Queue<RoadManeuver>(new[]
                 {
-                    // The lift-facing space can be offset a few metres to leave the B1 passage clear.
-                    // Back straight through the shutter, then blend into the bay heading.
-                    Vector3 rear = Car.transform.position + Car.transform.forward * _rearAxle;
-                    Vector3 ray = Vector3.ProjectOnPlane(parking.Value - site.Floor, Vector3.up).normalized;
-                    Vector3 end = parking.Value - ray * _rearAxle;
-                    Vector3 p = site.Floor + along * 6.7f;
-                    Vector3 q = end - ray * 3.4f;
-                    var track = new List<Vector3>();
-                    for (int step = 0; step <= 28; step++)
-                    {
-                        float t = step / 28f, s = 1f - t;
-                        track.Add(s * s * s * rear + 3f * s * s * t * p + 3f * s * t * t * q + t * t * t * end);
-                    }
-                    legs.Enqueue(new RoadManeuver(track, -1f));
-                    return legs;
-                }
-                var turn = GarageTurn.FromBay(bay, parking.HasValue ? -System.Numerics.Vector2.Normalize(bay) : forward,
-                    _wheelbase, _rearAxle, facingOut);
-                if (turn == null) return null;
-                if (parking.HasValue)
-                {
-                    Vector3 rear = Car.transform.position + Car.transform.forward * _rearAxle;
-                    var aisle = turn.LineUp.Reverse().Select(World).ToList();
-                    if (facingOut) aisle.Insert(0, rear);
-                    else legs.Enqueue(new RoadManeuver(new[] { rear, aisle[0] }, -1f));
-                    legs.Enqueue(new RoadManeuver(aisle, 1f));
-                    legs.Enqueue(new RoadManeuver(turn.PullOut.Reverse().Select(World).ToArray(), -1f));
-                }
-                else
-                {
-                    legs.Enqueue(new RoadManeuver(turn.PullOut.Select(World).ToArray(), 1f));
-                    legs.Enqueue(new RoadManeuver(turn.LineUp.Select(World).ToArray(), -1f));
-                }
-                return legs;
+                    new RoadManeuver(new[] { rear, site.Floor + ray * 6.7f, end }, -1f)
+                });
             }
 
             private bool FinishBayTurn(DispatchSaveData.DeliveryDriver driver, bool parking = false)
@@ -401,22 +350,22 @@ namespace Schedule2.Logistics
             }
 
 
-            private void BoardAndSend(BunkerGarage garage, DispatchSaveData.DeliveryDriver driver, int from)
+            private void BoardAndSend(BunkerGarage garage, DispatchSaveData.DeliveryDriver driver, int from, float? bayYaw = null)
             {
                 _garagePath = null;
                 BeginGarageCreep();
                 Vector3 position = Car.transform.position;
                 Vector3 center = garage.Site.LiftPoint(from, 0f);
                 float distance = FlatDistanceSquared(position, center);
-                Vector3 shaftAxis = garage.Site.Facing * Vector3.forward;
+                Vector3 shaftAxis = garage.Lift.BoardingFacing * Vector3.forward;
                 float alignment = Vector3.Dot(Car.transform.forward, shaftAxis);
-                float offset = Vector3.Dot(position - center, garage.Site.Facing * Vector3.right);
+                float offset = Vector3.Dot(position - center, garage.Lift.BoardingFacing * Vector3.right);
                 if (from == 1 && (Mathf.Abs(alignment) < .83f || Mathf.Abs(offset) > .72f))
                 {
                     // If a turn ran wide, take the clear aisle back to the marked approach.
                     // Sending the van into the throat side-on wedges it against both guards.
                     _alignedForLift = false;
-                    CreepToward(position, garage.Site.LiftPoint(1, (_lowerDoor ?? -1f) * 9.50f), 3.2f, .83f);
+                    CreepToward(position, center - shaftAxis * 9.5f, 3.2f, .83f);
                     driver.LastUpdate = "Straightening the van outside the lift.";
                     return;
                 }
@@ -429,7 +378,7 @@ namespace Schedule2.Logistics
 
                 HoldGarageBrake();
                 driver.LastUpdate = "Centering the van on the lift.";
-                if (!garage.Lift.SendVehicle(Car, 1 - from)) return;
+                if (!garage.Lift.SendVehicle(Car, 1 - from, bayYaw)) return;
                 driver.LastUpdate = from == 0 ? "Descending to the motor pool." : "Taking the van up to the surface.";
                 Logger.Msg($"{Name(driver.Id)} boarded the motor pool lift with their assigned van at {position:F1}.");
             }
@@ -441,8 +390,7 @@ namespace Schedule2.Logistics
                 Vector3 outward = Vector3.ProjectOnPlane(position - center, Vector3.up).normalized;
                 if (fromShaft)
                 {
-                    Vector3 door = site.Facing * Vector3.forward;
-                    if (Vector3.Dot(Car.transform.forward, door) < 0f) door = -door;
+                    Vector3 door = Vector3.ProjectOnPlane(Car.transform.forward, Vector3.up).normalized;
                     outward = door;
                 }
                 if (outward.sqrMagnitude < .1f) outward = toward;
@@ -511,7 +459,7 @@ namespace Schedule2.Logistics
                 _atGarageRoad = false;
                 _streetTurn = null;
                 _alignedForLift = false;
-                _lowerDoor = null;
+                _pickupYaw = null;
                 _bayTurn = null;
                 _leavingMotorPool = false;
                 _clearedMotorPool = false;
