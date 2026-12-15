@@ -6,7 +6,7 @@ using Schedule2.UI;
 using UnityEngine;
 using UnityEngine.UI;
 using static Schedule2.Logistics.DispatchUI;
-using static Schedule2.Logistics.DispatchNative;
+using Schedule2.Core.Market;
 using Object = UnityEngine.Object;
 
 namespace Schedule2.Logistics
@@ -17,6 +17,9 @@ namespace Schedule2.Logistics
         private RectTransform? _page;
         private string _site = ManagerOrder.Bunker, _worker = "", _dock = "", _bay = "", _shop = "";
         private Dictionary<string, int> _cart = new();
+        private ManagerMenu _menu = new();
+        private string _revision = "", _waiting = "";
+        private float _timeout, _nextRefresh;
         private Action? _live;
 
         internal ManagerPanel(Transform parent)
@@ -27,33 +30,97 @@ namespace Schedule2.Logistics
 
         internal void Show(bool visible)
         {
-            if (_root.gameObject.activeSelf == visible) return;
-            _root.gameObject.SetActive(visible);
+            if (_root != null && _root.gameObject.activeSelf == visible) return;
+            if (_root != null) _root.gameObject.SetActive(visible);
+            else if (visible) return;
             if (visible) Sites();
-            else _live = null;
+            else
+            {
+                Cancel();
+                _live = null;
+                _menu = new ManagerMenu();
+                _cart.Clear();
+            }
         }
 
         internal void Refresh()
         {
-            if (_live == null) return;
-            var worker = ManagerService.Worker(ManagerService.Owned(_site));
-            if (worker == null || ReadString(worker, "ID") != _worker) Sites();
-            else _live.Invoke();
+            if (_waiting.Length != 0)
+            {
+                if (Time.unscaledTime >= _timeout)
+                    Failure("No reply from the host. Check the current orders before retrying.");
+                return;
+            }
+            if (_live == null || Time.unscaledTime < _nextRefresh) return;
+            _nextRefresh = Time.unscaledTime + 2f;
+            _live();
         }
-        private ManagerOrder? Job(string dock) => ManagerSaveData.Orders?.FirstOrDefault(o =>
-            o.Site == _site && o.Dock == dock);
 
-        private string Status(ManagerOrder order)
+        private void Cancel()
         {
-            if (order.PendingPayment is { } pending) return $"Checking bank · ${pending.Amount:N2}";
-            bool paidVan = order.HasCargo || order.VanId.Length != 0;
-            if (!paidVan && (!order.Enabled || order.Employee != _worker)) return "Paused";
-            if (order.Status.Length != 0) return order.Status;
-            return paidVan ? "Locating van" : "Scheduled";
+            if (_waiting.Length != 0) ManagerLink.Cancel(_waiting);
+            _waiting = "";
         }
+
+        private void Failure(string reason)
+        {
+            Start("Standing orders");
+            Note(reason, .33f, .75f);
+            Button("Reload Managers", Sites, .1f, .09f, .9f, .22f, Teal);
+        }
+
+        // One live request per page. A foreground action supersedes a pending
+        // refresh. Never replay a purchase or overwrite an unsaved cart on timeout.
+        private void Fetch(ManagerRequest request, Action apply, bool refresh = false)
+        {
+            Cancel();
+            request.Site = _site;
+            if (request.Kind is not (ManagerAction.View or ManagerAction.Hire)) request.Worker = _worker;
+            if (!refresh && !GameBridge.IsHost)
+            {
+                Start("Standing orders");
+                Note("Checking with the host…", .33f, .75f);
+            }
+            var transfer = new GroupTransfer();
+            _waiting = transfer.Ticket;
+            _timeout = Time.unscaledTime + 8f;
+            ManagerLink.Send(request, transfer, reply =>
+            {
+                if (_waiting != transfer.Ticket) return;
+                _waiting = "";
+                if (_root == null || !_root.gameObject.activeInHierarchy) return;
+                if (!string.IsNullOrEmpty(reply.Error)) { Failure(reply.Error); return; }
+                if (reply.Site != _site) { Failure("Property changed. Reload Managers."); return; }
+                try
+                {
+                    _menu = reply;
+                    if (request.Kind is ManagerAction.Catalog or ManagerAction.Shops &&
+                        (_worker != reply.Worker || Job(_dock)?.Revision != _revision))
+                    {
+                        DrawSites("Bay changed. Check the current order before editing.");
+                        return;
+                    }
+                    if (request.Kind == ManagerAction.Lockers && (_worker != reply.Worker || reply.Assigned))
+                    {
+                        DrawSites("Manager or locker changed.");
+                        return;
+                    }
+                    apply();
+                }
+                catch (Exception error)
+                {
+                    ClinicUI.ReportFailure("Reading Managers", error);
+                    Failure("Unable to display orders. Check the roster and try again.");
+                }
+            });
+        }
+
+        private ManagerBay? Job(string dock) => _menu.Bays.FirstOrDefault(b => b.Dock == dock);
 
         private void Start(string title)
         {
+            Cancel();
+            _nextRefresh = Time.unscaledTime + 2f;
             if (_page != null) { _page.gameObject.SetActive(false); Object.Destroy(_page.gameObject); }
             _live = null;
             _page = Box(_root, "Order editor", Color.clear, 0, 0, 1, 1);
@@ -77,19 +144,17 @@ namespace Schedule2.Logistics
                 catch (Exception error)
                 {
                     ClinicUI.ReportFailure("Managers", error);
-                    Sites("Could not refresh. Check the roster and bank.");
+                    Failure("Could not refresh. Check the roster and bank.");
                 }
             }, x, y, right, top, color);
         }
 
-        private void Sites(string message = "", bool confirm = false)
+        private void Sites() => Submit(new ManagerRequest { Kind = ManagerAction.View });
+        private void Submit(ManagerRequest request) => Fetch(request, () => DrawSites(_menu.Message));
+
+        private void DrawSites(string message = "", bool confirm = false)
         {
             Start("Standing orders");
-            if (!GameBridge.IsHost)
-            {
-                Note("The host hires Managers and approves spending. You can unload any Manager van.", .33f, .75f);
-                return;
-            }
             void Site(string code, string title, float x)
             {
                 Button(title, () => { _site = code; Sites(); }, x, .781f, x + .483f, .885f,
@@ -97,65 +162,69 @@ namespace Schedule2.Logistics
             }
             Site(ManagerOrder.Bunker, "Bunker", 0);
             Site(ManagerOrder.Docks, "Docks Warehouse", .517f);
-            var property = ManagerService.Owned(_site);
-            if (property == null) { Note("Buy this property to hire a Manager here.", .3f, .68f); return; }
-            var worker = ManagerService.Worker(property);
-            if (worker == null)
+            _worker = _menu.Worker;
+            var shown = _menu;
+            Action? update = null;
+            _live = () => Fetch(new ManagerRequest { Kind = ManagerAction.View }, () =>
+            {
+                // Preserve buttons across ordinary status changes so an update
+                // between pointer-down and pointer-up never swallows a click.
+                if (_menu.Owned != shown.Owned || _menu.Worker != shown.Worker ||
+                    !_menu.Bays.Select(b => (b.Dock, b.Name)).SequenceEqual(shown.Bays.Select(b => (b.Dock, b.Name))))
+                    DrawSites();
+                else update?.Invoke();
+            }, refresh: true);
+            if (!_menu.Owned) { Note("Buy this property to hire a Manager here.", .3f, .68f); return; }
+            if (_worker.Length == 0)
             {
                 Note("Manager\n$20,000 from the bank to hire\n$1,500 per day from their locker", .47f, .74f);
                 Note(message.Length == 0 ? "One Manager can keep every bay stocked. Orders use bank funds." : message, .22f, .47f);
-                if (!confirm) Button("Hire Manager", () => Sites("", true), .12f, .059f, .88f, .189f, Teal);
+                if (!confirm) Button("Hire Manager", () => DrawSites("", true), .12f, .059f, .88f, .189f, Teal);
                 else
                 {
-                    Button("Cancel", () => Sites(), 0, .059f, .31f, .189f, Muted);
-                    Button("Pay $20,000", () => Sites(ManagerService.Hire(_site)), .34f, .059f, 1, .189f, Teal);
+                    Button("Cancel", Sites, 0, .059f, .31f, .189f, Muted);
+                    Button("Pay $20,000", () => Submit(new ManagerRequest { Kind = ManagerAction.Hire }),
+                        .34f, .059f, 1, .189f, Teal);
                 }
                 return;
             }
-            _worker = ReadString(worker, "ID");
             var title = Note("", .674f, .772f);
-            var assign = Button("Assign locker", () => Lockers(), 0, .09f, .487f, .18f, Teal);
+            var assign = Button("Assign locker", () => Fetch(new ManagerRequest { Kind = ManagerAction.Lockers },
+                () => Lockers(0)), 0, .09f, .487f, .18f, Teal);
             var call = Button(_site == ManagerOrder.Bunker ? "Call to B1 lift" : "Call to entrance",
-                () => Sites(ManagerService.CallManager(_site, _worker)), .513f, .09f, 1, .18f, Muted);
+                () => Submit(new ManagerRequest { Kind = ManagerAction.Call }), .513f, .09f, 1, .18f, Muted);
             var assigned = Note("", .09f, .18f);
-            _live = () =>
+            update = () =>
             {
-                var home = ManagerService.Home(worker);
-                string status = home == null ? "No locker" :
-                    GameBridge.GetMember(worker, "PaidForToday") is true ? "Paid today" : "Locker needs $1,500";
-                title.text = ReadString(worker, "FullName", "Manager") + "  ·  " + status;
-                assign.gameObject.SetActive(home == null);
-                call.gameObject.SetActive(home == null);
-                assigned.gameObject.SetActive(home != null);
-                if (home != null) assigned.text = ManagerService.Floor(_site, home) + "Locker assigned · Change on clipboard";
+                string status = !_menu.Assigned ? "No locker" : _menu.Paid ? "Paid today" : "Locker needs $1,500";
+                title.text = _menu.Name + "  ·  " + status;
+                assign.gameObject.SetActive(!_menu.Assigned);
+                call.gameObject.SetActive(!_menu.Assigned);
+                assigned.gameObject.SetActive(_menu.Assigned);
+                if (_menu.Assigned) assigned.text = _menu.Floor + "Locker assigned · Change on clipboard";
             };
-            var bays = ManagerService.Bays(_site).ToArray();
-            for (int i = 0; i < bays.Length; i++)
+            for (int i = 0; i < shown.Bays.Length; i++)
             {
-                var stop = bays[i];
-                string name = stop.BayNumber > 0 ? stop.BayName : $"Dock {i+1} · {stop.BayName}";
+                string dock = shown.Bays[i].Dock, name = shown.Bays[i].Name;
                 float x = i % 2 * .513f, top = .666f - i / 2 * .121f;
-                var control = Button(name, () => { _dock = stop.Id; _bay = name; Review(); },
-                    x, top - .109f, x + .487f, top, Teal);
+                var control = Button(name, () => Review(dock), x, top - .109f, x + .487f, top, Teal);
                 var text = control.GetComponentInChildren<Text>();
-                _live += () =>
+                update += () =>
                 {
-                    var job = Job(stop.Id);
-                    bool enabled = job != null && job.Enabled && job.Employee == _worker;
-                    string status = job == null ? "+ Set order" : Status(job);
-                    text.text = name + "\n" + status;
-                    text.color = enabled || job?.HasCargo == true ? Color.white : Mist;
-                    control.targetGraphic.color = enabled || job?.HasCargo == true ? Teal : Muted;
+                    var job = Job(dock)!;
+                    text.text = name + "\n" + job.Status;
+                    text.color = job.Enabled || job.HasVan ? Color.white : Mist;
+                    control.targetGraphic.color = job.Enabled || job.HasVan ? Teal : Muted;
                 };
             }
-            Refresh();
-            if (bays.Length == 0) Note("Waiting for the loading bays.", .3f, .6f);
+            update();
+            if (shown.Bays.Length == 0) Note("Waiting for the loading bays.", .3f, .6f);
             Note(message.Length > 0 ? message : "Select a bay to set or pause its order.", 0, .082f);
         }
 
-        private void Lockers(int page = 0)
+        private void Lockers(int page)
         {
-            var options = ManagerService.FreeLockers(_site, _worker);
+            var options = _menu.Lockers;
             Start("Assign locker · Nearest first");
             if (options.Length == 0)
                 Note("No free lockers here. Place an unassigned locker at this property, then reopen this list.", .31f, .78f);
@@ -164,47 +233,60 @@ namespace Schedule2.Logistics
             foreach (var option in options.Skip(page * 5).Take(5))
             {
                 float top = .866f - i++ * .143f;
-                Button(option.Label, () => Sites(ManagerService.AssignLocker(_site, _worker, option.Item)),
+                Button(option.Label, () => Submit(new ManagerRequest { Kind = ManagerAction.Assign, Locker = option.Id }),
                     .02f, top - .123f, .98f, top, Teal);
             }
-            Pager(page, options.Length, Lockers, () => Sites());
+            Pager(page, options.Length, Lockers, Sites);
         }
 
-        private void Review()
+        private void Review(string dock)
         {
-            var order = Job(_dock);
-            if (order == null || order.Employee != _worker || order.Cart.Count == 0) { Shops(); return; }
+            var order = Job(dock);
+            if (order == null) { Sites(); return; }
+            _dock = dock;
+            _bay = order.Name;
+            _revision = order.Revision;
+            if (order.Cart.Count == 0) { Shops(); return; }
             _shop = order.Store;
             _cart = new Dictionary<string, int>(order.Cart);
+            Catalog(DrawReview);
+        }
+
+        private void Catalog(Action draw, bool refresh = false) =>
+            Fetch(new ManagerRequest { Kind = ManagerAction.Catalog, Shop = _shop }, draw, refresh);
+
+        private void DrawReview()
+        {
+            var order = Job(_dock)!;
             Start(_bay + "  ·  " + _shop);
-            var items = ManagerSupply.Read(_shop).Listings;
-            int capacity = ManagerVan.Capacity;
+            var items = _menu.Listings;
+            int capacity = _menu.Capacity;
             var problem = ManagerOrder.Quote(_cart, items, capacity, out var price, out var slots);
             var names = _cart.Select(c => $"{c.Value} × {(items.TryGetValue(c.Key, out var item) ? item.Name : c.Key)}");
             Note(string.Join("  ·  ", names), .555f, .883f);
             string total = TotalText(capacity, slots, price);
             if (capacity > 0 && problem != null) total += "\n" + problem;
             Note(total, .45f, .55f);
-            string Receipt() => order.LastPaid > 0 ? $"{Status(order)}\nLast paid from bank · ${order.LastPaid:N2}" : Status(order);
-            var status = Note(Receipt(), .31f, .45f);
-            _live = () => status.text = Receipt();
-            WatchShop(items, capacity, Review);
+            string Receipt(ManagerBay bay) => bay.LastPaid > 0 ? $"{bay.Status}\nLast paid from bank · ${bay.LastPaid:N2}" : bay.Status;
+            var status = Note(Receipt(order), .31f, .45f);
+            WatchShop(items, capacity, DrawReview, () => status.text = Receipt(Job(_dock)!));
             Button("Edit items", () => Edit(0), 0, .161f, .48f, .287f, Teal);
-            Button("Change shop", () => Shops(), .51f, .161f, 1, .287f, Muted);
-            Button("‹  Bays", () => Sites(), 0, .01f, .37f, .136f, Muted);
+            Button("Change shop", Shops, .51f, .161f, 1, .287f, Muted);
+            Button("‹  Bays", Sites, 0, .01f, .37f, .136f, Muted);
             Button(order.Enabled ? "Pause orders" : "Resume orders", () =>
             {
-                if (!GameBridge.IsHost || Job(_dock) != order) return;
-                if (order.Enabled) { order.Enabled = false; Sites(); }
+                if (order.Enabled) Submit(new ManagerRequest { Kind = ManagerAction.Pause, Dock = _dock, Revision = _revision });
                 else Save();
             }, .4f, .01f, 1, .136f, order.Enabled ? Red : Teal).interactable =
                 order.Enabled || (capacity > 0 && problem == null);
         }
 
-        private void Shops(int page = 0)
+        private void Shops() => Fetch(new ManagerRequest { Kind = ManagerAction.Shops }, () => DrawShops(0));
+
+        private void DrawShops(int page)
         {
             Start(_bay + "  ·  Choose a shop");
-            var shops = ManagerSupply.Stores();
+            var shops = _menu.Shops;
             if (shops.Length == 0) Note("No unlocked delivery stock available.", .35f, .75f);
             int i = 0;
             foreach (var shop in shops.Skip(page * 5).Take(5))
@@ -214,10 +296,10 @@ namespace Schedule2.Logistics
                 {
                     _shop = shop;
                     _cart = new Dictionary<string, int>();
-                    Edit(0);
+                    Catalog(() => Edit(0));
                 }, .02f, top - .123f, .98f, top, Teal);
             }
-            Pager(page, shops.Length, Shops, () => Sites());
+            Pager(page, shops.Length, DrawShops, Sites);
         }
 
         private void Pager(int page, int count, Action<int> turn, Action back)
@@ -241,26 +323,23 @@ namespace Schedule2.Logistics
             items.Count != current.Count ||
             items.Any(row => !current.TryGetValue(row.Key, out var item) || !item.Equals(row.Value));
 
-        private void WatchShop(Dictionary<string, ManagerOrder.Listing> items, int capacity, Action redraw)
+        private void WatchShop(Dictionary<string, ManagerOrder.Listing> items, int capacity, Action redraw, Action? update = null)
         {
-            // Another bay may buy the remaining stock while this page is open.
-            float next = Time.unscaledTime + 2f;
-            _live += () =>
+            _live = () => Catalog(() =>
             {
-                if (Time.unscaledTime < next) return;
-                next = Time.unscaledTime + 2f;
-                if (ManagerVan.Capacity != capacity || Changed(items, ManagerSupply.Read(_shop).Listings)) redraw();
-            };
+                if (_menu.Capacity != capacity || Changed(items, _menu.Listings)) redraw();
+                else update?.Invoke();
+            }, refresh: true);
         }
 
         private void Edit(int page)
         {
             Start(_bay + "  ·  " + _shop);
-            var listings = ManagerSupply.Read(_shop).Listings;
+            var listings = _menu.Listings;
             var items = _cart.Keys.Where(id => !listings.ContainsKey(id))
                 .Concat(listings.Values.OrderBy(s => s.Name).Select(s => s.Id)).ToArray();
             page = Math.Min(page, Math.Max(0, (items.Length - 1) / 5));
-            int capacity = ManagerVan.Capacity;
+            int capacity = _menu.Capacity;
             var summary = Label(_page!, "", 21, Ink, 0, .817f, 1, .886f, true, TextAnchor.MiddleCenter);
             var hint = Label(_page!, "", 18, Muted, 0, .753f, 1, .817f, false, TextAnchor.MiddleCenter);
             var save = Button("Start recurring order", Save, .32f, .135f, 1f, .236f, Teal);
@@ -304,11 +383,17 @@ namespace Schedule2.Logistics
                     }
                     else
                     {
-                        var live = ManagerSupply.Read(_shop).Listings;
-                        int slots = ManagerVan.Capacity;
+                        var live = GameBridge.IsHost ? ManagerSupply.Read(_shop).Listings : _menu.Listings;
+                        int slots = GameBridge.IsHost ? ManagerVan.Capacity : _menu.Capacity;
                         int added = ManagerOrder.Addition(_cart, live, slots, id, delta);
                         if (added > 0) _cart[id] = current + added;
-                        if (slots != capacity || Changed(listings, live)) { Edit(page); return; }
+                        if (slots != capacity || Changed(listings, live))
+                        {
+                            _menu.Listings = live;
+                            _menu.Capacity = slots;
+                            Edit(page);
+                            return;
+                        }
                     }
                     Total();
                 }
@@ -333,11 +418,10 @@ namespace Schedule2.Logistics
             Pager(page, items.Length, Edit, () => Sites());
         }
 
-        private void Save()
+        private void Save() => Submit(new ManagerRequest
         {
-            string result = ManagerService.Save(_site, _worker, _dock, _shop, _cart);
-            if (result.Length == 0) Sites("Order saved. Repeats 30 game minutes after the van leaves.");
-            else Sites(result);
-        }
+            Kind = ManagerAction.Save, Dock = _dock, Revision = _revision, Shop = _shop,
+            Cart = new Dictionary<string, int>(_cart)
+        });
     }
 }

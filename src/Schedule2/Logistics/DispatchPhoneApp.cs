@@ -194,6 +194,7 @@ namespace Schedule2.Logistics
         protected override void OnDestroyed()
         {
             CloseLab();
+            _managers?.Show(false);
             if (ReferenceEquals(_instance, this)) _instance = null;
             base.OnDestroyed();
         }

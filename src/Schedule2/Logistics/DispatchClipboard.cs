@@ -355,7 +355,7 @@ namespace Schedule2.Logistics
                 }, primary: true);
             }
             else Label(page, _managerHome != null ? ManagerService.Floor(code, _managerHome) + "Locker assigned"
-                : "The host can assign a locker.", 21, Ink, .06f, .55f, .94f, .74f, true);
+                : "Assign a locker in Dispatch → Managers.", 21, Ink, .06f, .55f, .94f, .74f, true);
             Label(page, message.Length > 0 ? message : "Leave daily wages in the locker.",
                 18, Muted, .06f, .32f, .94f, .53f);
             Label(page, "Set bay orders in Phone → Dispatch → Managers.", 18, Ink, .06f, .06f, .94f, .30f);

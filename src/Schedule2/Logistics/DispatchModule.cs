@@ -59,8 +59,13 @@ namespace Schedule2.Logistics
             DriverHiring.Install(harmony);
         }
 
-        private static bool AllowHandlerWork(object __instance) =>
-            !Ready || !GameBridge.IsHost || (!IsDriver(__instance) && !ManagerService.IsManager(__instance));
+        private static bool AllowHandlerWork(object __instance)
+        {
+            if (!Ready || !GameBridge.IsHost) return true;
+            bool handler = !IsDriver(__instance) && !ManagerService.IsManager(__instance);
+            if (__instance is Component worker && worker != null) HandlerWalking.Update(worker, handler);
+            return handler;
+        }
 
         private static bool AllowGateToClose(Component __instance)
         {
@@ -135,6 +140,7 @@ namespace Schedule2.Logistics
 
         public void OnPreSceneChange()
         {
+            HandlerWalking.Clear();
             ClientConfigurationSync.Clear();
             ManagementUiGuards.Clear();
             ClientVehicleVisibility.Clear();
@@ -152,6 +158,7 @@ namespace Schedule2.Logistics
         {
             if (string.IsNullOrEmpty(id) || DispatchSaveData.Drivers is not { } drivers ||
                 drivers.Any(driver => driver.Id == id)) return;
+            if (Employee(id) is Component worker && worker != null) HandlerWalking.Update(worker, false);
             drivers.Add(new DispatchSaveData.DeliveryDriver
             {
                 Id = id,

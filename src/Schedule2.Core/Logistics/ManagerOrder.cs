@@ -25,6 +25,9 @@ namespace Schedule2.Core.Logistics
         public ManagerPayment? PendingPayment { get; set; }
         public float LastPaid { get; set; }
         internal string Status = "";
+        // An editor can stay open while another player changes this bay. This
+        // token belongs to the live configuration only, never to saved cargo.
+        internal string Revision { get; private set; } = Guid.NewGuid().ToString("N");
         public bool HasCargo => Cargo.Any(value => !string.IsNullOrEmpty(value));
 
         public static bool Eligible(string code) => string.Equals(code, Bunker, StringComparison.OrdinalIgnoreCase) ||
@@ -46,8 +49,15 @@ namespace Schedule2.Core.Logistics
             job.Store = store;
             job.Cart = new Dictionary<string, int>(cart);
             job.Enabled = true;
+            job.Revision = Guid.NewGuid().ToString("N");
             job.Schedule(now);
             return job;
+        }
+
+        public void Pause()
+        {
+            Enabled = false;
+            Revision = Guid.NewGuid().ToString("N");
         }
 
         private void Schedule(int now)
@@ -90,11 +100,13 @@ namespace Schedule2.Core.Logistics
             Schedule(now);
         }
 
-        public readonly struct Listing
+        // Writable fields let the co-op menu deserialize the host's catalog.
+        // Purchases always use a fresh copy from the host's actual shop.
+        public struct Listing
         {
-            public readonly string Id, Name;
-            public readonly int Limit, Stock;
-            public readonly float Price;
+            public string Id, Name;
+            public int Limit, Stock;
+            public float Price;
             public Listing(string id, string name, int limit, int stock, float price)
             { Id = id; Name = name; Limit = limit; Stock = stock; Price = price; }
         }

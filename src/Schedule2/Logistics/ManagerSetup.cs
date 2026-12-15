@@ -93,11 +93,11 @@ namespace Schedule2.Logistics
                 validate.Invoke(null, new object?[] { item, null }) is true;
         }
 
-        internal static (Component Item, string Label)[] FreeLockers(string code, string id)
+        internal static (Component Item, string Label)[] FreeLockers(string code, string id, Vector3? viewer = null)
         {
             var worker = CurrentManager(code, id);
             if (worker == null || Home(worker) != null) return Array.Empty<(Component, string)>();
-            var here = Player.Local?.Position ?? worker.transform.position;
+            var here = viewer ?? Player.Local?.Position ?? worker.transform.position;
             return Members(Native(Owned(code)), "BuildableItems").OfType<Component>()
                 .Where(item => FreeLocker(item, code))
                 .OrderBy(item => (item.transform.position - here).sqrMagnitude)
