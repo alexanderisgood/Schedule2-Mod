@@ -35,14 +35,20 @@ namespace Schedule2.Logistics
             {
                 if (worker == null || GameBridge.GetMember(worker, "Fired") is true) return true;
                 if (GameBridge.GetMember(worker, "Movement") is not Component movement || movement == null) return false;
-                if (Adjusted.ContainsKey(movement)) return true;
                 if (GameBridge.GetMember(movement, "WalkSpeed") is not float speed)
                     throw new MissingMemberException("Movement.WalkSpeed");
+                // Manny creates a Handler before Dispatch registers a new driver.
+                // Reclassify that hire against the original pace, never the bonus.
+                bool known = Adjusted.TryGetValue(movement, out var previous);
+                if (known && !previous.CanRestore(speed)) return true;
                 if (speed == 0f) return false;
-                if (!EmployeeWalkSpeed.TryCreate(speed, out var pace)) return true;
+                bool handler = DispatchNative.ReadString(worker, "EmployeeType") is ("Handler" or "Packager") &&
+                    !ManagerService.IsManager(worker) && !DispatchModule.IsDriver(worker);
+                if (!EmployeeWalkSpeed.TryCreate(known ? previous.Original : speed, out var pace, handler) ||
+                    speed == pace.Applied) return true;
                 if (!DispatchNative.SetMember(movement, "WalkSpeed", pace.Applied))
                     throw new MissingMemberException("Movement.WalkSpeed");
-                Adjusted.Add(movement, pace);
+                Adjusted[movement] = pace;
             }
             catch (Exception error) { Warn(error); }
             return true;

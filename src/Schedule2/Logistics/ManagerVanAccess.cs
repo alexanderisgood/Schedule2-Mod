@@ -100,9 +100,10 @@ namespace Schedule2.Logistics
         {
             if (van.NeedsReplication)
             {
-                foreach (var slot in Members(van.Storage, "ItemSlots"))
+                foreach (var slot in van.RefilledSlots ?? Members(van.Storage, "ItemSlots"))
                     if (GameBridge.GetMember(slot, "ItemInstance") != null)
                         Method(slot, "ReplicateStoredInstance", 0)!.Invoke(slot, null);
+                van.RefilledSlots = null;
                 van.NeedsReplication = false;
             }
             van.Door!.Enable();

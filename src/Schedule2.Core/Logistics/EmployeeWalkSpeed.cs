@@ -5,15 +5,15 @@ namespace Schedule2.Core.Logistics
     {
         public readonly float Original, Applied;
 
-        private EmployeeWalkSpeed(float original)
+        private EmployeeWalkSpeed(float original, bool handler)
         {
             Original = original;
-            Applied = original * 1.3f;
+            Applied = original * (handler ? 1.5f : 1.3f);
         }
 
-        public static bool TryCreate(float original, out EmployeeWalkSpeed pace)
+        public static bool TryCreate(float original, out EmployeeWalkSpeed pace, bool handler = false)
         {
-            pace = new EmployeeWalkSpeed(original);
+            pace = new EmployeeWalkSpeed(original, handler);
             return original > 0f && pace.Applied > original && !float.IsInfinity(pace.Applied);
         }
 

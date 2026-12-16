@@ -88,7 +88,7 @@ namespace Schedule2.Logistics
                     {
                         menu.Message = Save(site, id, request.Dock, request.Shop, request.Cart);
                         if (menu.Message.Length == 0)
-                            menu.Message = "Order saved. Repeats 30 game minutes after the van leaves.";
+                            menu.Message = "Order saved. Missing stock refills in 30 game minutes.";
                     }
                     break;
             }

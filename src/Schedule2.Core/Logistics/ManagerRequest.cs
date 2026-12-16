@@ -46,6 +46,7 @@ namespace Schedule2.Core.Logistics
     {
         public string Dock = "", Name = "", Revision = "", Store = "", Status = "";
         public Dictionary<string, int> Cart = new();
+        public Dictionary<string, int>? Refill;
         public bool Enabled, HasVan;
         public float LastPaid;
 
@@ -54,13 +55,16 @@ namespace Schedule2.Core.Logistics
             var bay = new ManagerBay { Dock = dock, Name = name, Status = "+ Set order" };
             if (order == null) return bay;
             bay.Revision = order.Revision;
-            bay.HasVan = order.HasCargo || order.VanId.Length != 0;
+            bay.HasVan = order.HasCargo || order.HasRefill || order.VanId.Length != 0;
             if (!order.HasOrder && !bay.HasVan && order.PendingPayment == null) return bay;
             if (order.Employee == worker)
             {
                 bay.Enabled = order.Enabled;
                 bay.Store = order.Store;
                 bay.Cart = new Dictionary<string, int>(order.Cart);
+                if (order.Enabled && order.RefillScheduled && order.Missing.Count != 0 &&
+                    !order.HasRefill && order.PendingPayment == null)
+                    bay.Refill = new Dictionary<string, int>(order.Missing);
                 bay.LastPaid = order.LastPaid;
             }
             bay.Status = order.PendingPayment is { } pending ? $"Checking bank · ${pending.Amount:N2}" :

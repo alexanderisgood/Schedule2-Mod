@@ -276,12 +276,26 @@ namespace Schedule2.Logistics
             var problem = ManagerOrder.Quote(_cart, items, capacity, out var price, out var slots);
             var names = _cart.Select(c => $"{c.Value} × {(items.TryGetValue(c.Key, out var item) ? item.Name : c.Key)}");
             Note(string.Join("  ·  ", names), .555f, .883f);
-            string total = TotalText(capacity, slots, price);
-            if (capacity > 0 && problem != null) total += "\n" + problem;
-            Note(total, .45f, .55f);
-            string Receipt(ManagerBay bay) => bay.LastPaid > 0 ? $"{bay.Status}\nLast paid from bank · ${bay.LastPaid:N2}" : bay.Status;
-            var status = Note(Receipt(order), .31f, .45f);
-            WatchShop(items, capacity, DrawReview, () => status.text = Receipt(Job(_dock)!));
+            var total = Note("", .45f, .55f);
+            var status = Note("", .31f, .45f);
+            void RefreshReceipt()
+            {
+                var bay = Job(_dock)!;
+                if (bay.Refill is { Count: > 0 } missing && capacity > 0)
+                {
+                    var wait = ManagerOrder.Quote(missing, items, capacity, out var refillPrice, out _);
+                    total.text = wait ?? $"Next refill · {missing.Values.Sum(n => (long)n)} units · ${refillPrice:N2}";
+                }
+                else
+                {
+                    total.text = TotalText(capacity, slots, price);
+                    if (capacity > 0 && problem != null && (!bay.Enabled || !bay.HasVan))
+                        total.text += "\n" + problem;
+                }
+                status.text = bay.LastPaid > 0 ? $"{bay.Status}\nLast paid from bank · ${bay.LastPaid:N2}" : bay.Status;
+            }
+            RefreshReceipt();
+            WatchShop(items, capacity, DrawReview, RefreshReceipt);
             Button("Edit items", () => Edit(0), 0, .212f, .485f, .302f, Teal);
             Button("Change shop", Shops, .515f, .212f, 1, .302f, Muted);
             Button(order.Enabled ? "Pause orders" : "Resume orders", () =>
@@ -341,7 +355,7 @@ namespace Schedule2.Logistics
         {
             if (capacity < 1) return "Van unavailable";
             if (slots == 0 && _cart.Count != 0) return $"Van capacity · {capacity} slots";
-            string cost = float.IsInfinity(price) ? "Check total" : $"Bank cost ${price:N2} per van";
+            string cost = float.IsInfinity(price) ? "Check total" : $"Full order ${price:N2}";
             return $"{slots}/{capacity} slots  ·  {cost}";
         }
 
@@ -380,7 +394,7 @@ namespace Schedule2.Logistics
                 summary.text = TotalText(capacity, slots, price);
                 hint.color = problem != null && _cart.Count > 0 ? Red : Muted;
                 hint.text = capacity < 1 ? "Waiting for van capacity." : problem ??
-                    "Charged on arrival. Repeats after unloading.";
+                    "Only missing items are bought on refill.";
                 if (save.interactable && slots == capacity)
                     hint.text = _cart.Any(line => ManagerOrder.Addition(_cart, listings, capacity, line.Key, 1) > 0)
                         ? "All slots used. You can still fill partial stacks."

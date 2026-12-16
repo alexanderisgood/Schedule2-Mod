@@ -2,9 +2,13 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.164 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.164/Schedule2-v0.1.164-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.164)
+**[Download Schedule 2 v0.1.165 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.165/Schedule2-v0.1.165-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.165)
 
-For co-op, update the host and every joining player to v0.1.164 and restart both games. Back up your save before updating.
+For co-op, update the host and every joining player to v0.1.165 and restart both games. Back up your save before updating.
+
+**Faster Handlers and automatic van refills**
+
+Handlers walk at **1.5×** their base speed. Other employees keep their **1.3×** pace. Managers now refill partly unloaded vans after 30 game minutes. If a van still holds 20 batteries, those 20 come off the next purchase. Check **Dispatch → Managers** for the refill estimate and last payment. [How recurring orders work](#hiring-a-manager)
 
 **Two new stops in Bellhaven**
 
@@ -40,7 +44,7 @@ Open **Dispatch → Managers**, select the bay and choose **Remove order → Con
 
 **Three bunker garages and faster employees**
 
-Use the vehicle lift to reach Street, B1, B2 and B3. Select a floor in **Dispatch → Managers → Bunker** to send a van to one of 24 bays. All employees now walk at 1.3× their base speed. **VanceCare → Poppy seeds** shows the next requirement for Mara’s stock and now counts recruited dealers on existing saves.
+Use the vehicle lift to reach Street, B1, B2 and B3. Select a floor in **Dispatch → Managers → Bunker** to send a van to one of 24 bays. **VanceCare → Poppy seeds** shows the next requirement for Mara’s stock and now counts recruited dealers on existing saves.
 
 **Unloading a Manager delivery**
 
@@ -235,7 +239,7 @@ Existing orders and bay names stay on B1. For shorter Handler trips, choose the 
 
 ### Employee walking speed
 
-Cleaners, Botanists, Handlers, Chemists, Managers and Delivery Drivers on foot walk at **1.3×** their original speed at every property. This replaces the previous Handler bonus. Running speed, driving speed and task durations stay the same.
+Handlers walk at **1.5×** their original speed at every property. Cleaners, Botanists, Chemists, Managers and Delivery Drivers on foot stay at **1.3×**. Running speed, driving speed and task durations stay the same.
 
 ### Hiring a Manager
 
@@ -251,13 +255,15 @@ For the bunker, tap **B1**, **B2** or **B3** to see that floor’s eight bays. S
 
 Tap **Start recurring order**. The first van is due in 30 game minutes. The Manager waits for pay, a clear bay, stock and enough bank funds. Each van is charged on arrival at the shop’s current prices. Open the bay in **Dispatch → Managers** to see the last amount paid from the bank. While **Checking bank** is displayed, the Manager holds that shipment and waits for confirmation without charging it again.
 
-To stop a recurring order, open **Dispatch → Managers**, select the property and floor, then tap the bay. **Pause orders** keeps the shopping list for later. **Remove order → Confirm removal** clears an active or paused order and stops future purchases for that bay. Any payment already underway will finish, and you can still unload paid cargo. Tap the bay again to set a new order.
-
 If an older save shows more than 30 minutes left, keep the order in place. On the next unpaused host check, the Manager treats that order as due and checks the usual delivery requirements. Open **Dispatch → Managers** and tap the bay to see what it’s waiting for. A van can take a moment to initialize before the Manager loads it and charges the bank.
 
 Walk up to the rear doors and choose **Open delivery van**. A Handler can also unload it using a route from the loading bay to a shelf.
 
-Empty the van and close its inventory to start the next 30-minute cycle. Each bay has its own order, so all 24 bunker bays can use the same shop. These orders leave the Delivery app and its normal limits unchanged. Tap a bay again to edit or pause its order. Cargo you already paid for stays in the van.
+The order sets a target for each item. As soon as the Manager sees a shortage in a partly loaded van, a 30-game-minute timer starts. At delivery, the Manager counts the remaining goods again and buys only the difference. For example, if the order is 40 batteries and 10 bags of soil and 20 batteries remain, the refill costs 20 batteries and 10 bags of soil. Check the bay in Dispatch for the current refill estimate and last bank payment.
+
+Close the van to let the Manager refill it. Other goods stay in place. If the refill cannot fit, make room in the van. Empty vans leave as usual. Each bay has its own order, so all 24 bunker bays can use the same shop. These orders leave the Delivery app and its normal limits unchanged.
+
+To stop a recurring order, open **Dispatch → Managers**, select the property and floor, then tap the bay. **Pause orders** keeps the shopping list for later. **Remove order → Confirm removal** clears an active or paused order and stops future purchases for that bay. Any payment already underway will finish, and you can still unload paid cargo. Tap the bay again to set a new order.
 
 ### Carrying more stock
 
@@ -324,7 +330,7 @@ The shop catalogue loads on each player’s machine. Other players can now see t
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker, High Tide Laundry and Brynmore Puffs. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.164/Schedule2-v0.1.164-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.165/Schedule2-v0.1.165-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

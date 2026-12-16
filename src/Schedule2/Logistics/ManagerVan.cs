@@ -22,6 +22,7 @@ namespace Schedule2.Logistics
             internal readonly object Storage;
             internal RearDoor? Door;
             internal bool NeedsReplication;
+            internal List<object>? RefilledSlots;
             internal int Count = -1;
             internal float EmptySince = -1;
             internal Parked(Component car)
@@ -62,16 +63,33 @@ namespace Schedule2.Logistics
 
         internal static string Deliver(ManagerOrder order, Stop bay, ref float available)
         {
-            if (!GameBridge.IsHost || order.PendingPayment != null || order.HasCargo || order.VanId.Length != 0)
+            bool refill = order.VanId.Length != 0;
+            if (!GameBridge.IsHost || order.PendingPayment != null || order.HasRefill ||
+                (refill ? !order.RefillScheduled || !Fleet.ContainsKey(order) : order.HasCargo))
                 throw new InvalidOperationException("Order already in progress.");
             if (Capacity < 1) return "Waiting for van";
+            var purchase = refill ? order.Missing : order.Cart;
             var supply = ManagerSupply.Read(order.Store);
-            var problem = ManagerOrder.Quote(order.Cart, supply.Listings, Capacity, out float total, out _);
+            var problem = ManagerOrder.Quote(purchase, supply.Listings, Capacity, out float total, out _);
             if (problem != null) return problem;
             float balance = Math.Min(available, Money.GetOnlineBalance());
             if (!(balance >= total)) return $"Need ${total:N0} in bank";
-            var contents = supply.Packs(order.Cart);
-            if (!Place(order, bay, contents, () => supply.Charge(order, total, bay.Name))) return "Preparing van";
+            var contents = supply.Packs(purchase);
+            void Charge() => supply.Charge(order, purchase, total, bay.Name);
+            if (refill)
+            {
+                var van = Fleet[order];
+                var plan = PlanRefill(van, contents);
+                if (plan == null) return "Make room in van";
+                order.RefillCargo = contents.Select(SavePack).ToArray();
+                try { Charge(); }
+                catch { order.RefillCargo = Array.Empty<string>(); throw; }
+                available = balance - total;
+                if (order.PendingPayment != null) return "Checking bank";
+                ApplyRefill(order, bay, van, plan);
+                return $"Refilled · ${total:N2}";
+            }
+            if (!Place(order, bay, contents, Charge)) return "Preparing van";
             available = balance - total;
             return order.PendingPayment == null ? $"Delivered · ${total:N2}" : "Checking bank";
         }
@@ -233,19 +251,19 @@ namespace Schedule2.Logistics
         // An empty van can still be spawning or waiting for a player to
         // close the trunk. Keep its record until Check has released it.
         internal static bool CanForget(ManagerOrder job) =>
-            !job.HasOrder && job.PendingPayment == null && job.VanId.Length == 0 && !job.HasCargo &&
+            !job.HasOrder && job.PendingPayment == null && job.VanId.Length == 0 && !job.HasCargo && !job.HasRefill &&
             !Preparing.ContainsKey(job) && !Fleet.ContainsKey(job);
 
         private static bool Open(object storage) => GameBridge.GetMember(storage, "IsOpened") is true ||
             GameBridge.GetMember(storage, "CurrentPlayerAccessor") is Component user && user != null;
 
-        private static object?[] SavedContents(ManagerOrder job)
+        private static object?[] SavedContents(string[] cargo)
         {
             var type = GameBridge.GetGameType("ScheduleOne.Persistence.ItemDeserializer")!;
             var load = type.GetMethod("LoadItem", new[] { typeof(string) })!;
             // Trailing empty slots in an older, larger inventory aren't cargo.
-            int length = Array.FindLastIndex(job.Cargo, raw => !string.IsNullOrEmpty(raw)) + 1;
-            return job.Cargo.Take(length).Select(raw => string.IsNullOrEmpty(raw) ? null :
+            int length = Array.FindLastIndex(cargo, raw => !string.IsNullOrEmpty(raw)) + 1;
+            return cargo.Take(length).Select(raw => string.IsNullOrEmpty(raw) ? null :
                 load.Invoke(null, new object[] { raw }) ?? throw new InvalidOperationException("Waiting for saved cargo.")).ToArray();
         }
 
@@ -287,25 +305,31 @@ namespace Schedule2.Logistics
             }
             if (!Fleet.TryGetValue(job, out var van))
             {
-                if (job.VanId.Length == 0 && !job.HasCargo) return null;
+                if (job.VanId.Length == 0 && !job.HasCargo && !job.HasRefill) return null;
                 var car = Resolve(job.VanId, bay);
                 if (car == null)
                 {
+                    // The last items could have been unloaded while the bank
+                    // was confirming a refill. Only its paid additions remain.
+                    if (!job.HasCargo && job.HasRefill)
+                    {
+                        job.Cargo = job.RefillCargo;
+                        job.FinishRefill();
+                    }
                     if (!job.HasCargo) { job.Depart(now); return "Van departed"; }
                     if (ManagerService.Reserved(bay, DeliveryRegistry.GetAll(), job)) return "Paid cargo waiting";
-                    return Place(job, bay, SavedContents(job), null) ? "Ready to unload" : "Preparing van";
+                    return Place(job, bay, SavedContents(job.Cargo), null) ? "Ready to unload" : "Preparing van";
                 }
                 if (GameBridge.GetMember(car, "IsPlayerOwned") is true ||
                     !bay.AtMarker(car, 5f)) return "Check van";
                 if (bay.IsBlocked(job.VanId)) return "Waiting for bay";
                 if (!Ready(car)) return "Loading van";
                 van = new Parked(car);
-                // Only an empty, newly rebound trunk may need restoration. An
-                // empty live van below is an unload and must never be refilled.
+                // Only a newly rebound empty trunk may need its saved contents.
                 if (job.HasCargo && !Members(van.Storage, "ItemSlots").Any(s => GameBridge.GetMember(s, "ItemInstance") != null))
                 {
                     if (Open(van.Storage) || GameBridge.GetMember(car, "IsOccupied") is true) return "Loading van";
-                    var contents = SavedContents(job);
+                    var contents = SavedContents(job.Cargo);
                     try { job.Cargo = Fill(van, contents); }
                     catch { Release(bay, car); throw; }
                 }
@@ -320,7 +344,7 @@ namespace Schedule2.Logistics
                 return "Waiting for van";
             }
             if (!Ready(van.Car)) return "Loading van";
-            if (GameBridge.GetMember(van.Car, "IsPlayerOwned") is true ||
+            if (GameBridge.GetMember(van.Car, "IsPlayerOwned") is true || ReadString(van.Car, "GUID") != job.VanId ||
                 !bay.AtMarker(van.Car, 5f)) return "Check van";
             if (van.Door == null || !van.Door.Active)
             {
@@ -328,17 +352,27 @@ namespace Schedule2.Logistics
                 van.Door = new RearDoor(van.Car, van.Storage, bay.Marker.position);
             }
             BindDock(bay, van);
-            int count = Members(van.Storage, "ItemSlots").Sum(slot => GameBridge.GetMember(slot, "Quantity") as int? ?? 0);
+            int count = job.CountStock(StockOnBoard(van), now);
             bool open = Open(van.Storage);
             if (van.Count != count || open)
             {
                 Snapshot(job);
                 van.Count = count;
             }
-            if (count > 0 || open || GameBridge.GetMember(van.Car, "IsOccupied") is true ||
-                Members(van.Storage, "ItemSlots").Any(s => GameBridge.GetMember(s, "IsLocked") is true))
+            bool busy = open || GameBridge.GetMember(van.Car, "IsOccupied") is true;
+            if (count > 0 || busy || job.HasRefill || Members(van.Storage, "ItemSlots").Any(Locked))
             {
                 van.EmptySince = -1;
+                if (job.HasRefill)
+                {
+                    if (busy || bay.IsBlocked(job.VanId)) return "Paid refill waiting";
+                    var plan = PlanRefill(van, SavedContents(job.RefillCargo));
+                    if (plan == null) return "Paid · make room";
+                    ApplyRefill(job, bay, van, plan);
+                    return $"Refilled · ${job.LastPaid:N2}";
+                }
+                if (count > 0 && job.RefillScheduled)
+                    return busy ? "Close van to refill" : null;
                 return count > 0 ? $"Unload · {count} left" : "Waiting to leave";
             }
             if (van.EmptySince < 0) van.EmptySince = Time.unscaledTime;

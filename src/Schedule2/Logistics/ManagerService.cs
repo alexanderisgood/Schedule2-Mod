@@ -223,7 +223,7 @@ namespace Schedule2.Logistics
                 try
                 {
                     long before = (long)job.Due - now;
-                    int wait = job.MinutesUntilDue(now);
+                    job.MinutesUntilDue(now);
                     if (before > ManagerOrder.LeadMinutes && !job.HasCargo && job.VanId.Length == 0)
                         Logger.Msg($"Recovered a {before}-minute Manager countdown at {code}, dock {job.Dock}.");
                     var bay = bays.FirstOrDefault(b => b.Id == job.Dock);
@@ -235,17 +235,25 @@ namespace Schedule2.Logistics
                     if (state != null) { job.Status = state; continue; }
                     if (!job.Enabled || job.Employee != id) { job.Status = "Paused"; continue; }
                     if (!paid) { job.Status = "Check locker and pay"; continue; }
-                    if (wait > 0) { job.Status = $"Due in {wait} min"; continue; }
-                    bool blocked = Reserved(bay, deliveries ??= DeliveryRegistry.GetAll(), job);
-                    if (!job.CanOrder(id, paid, blocked, now)) { job.Status = "Waiting for bay"; continue; }
+                    bool refill = job.VanId.Length != 0;
+                    int wait = job.MinutesUntilDue(now);
+                    if (wait > 0)
+                    {
+                        job.Status = refill ? $"Refill in {wait} min" : $"Due in {wait} min";
+                        continue;
+                    }
+                    bool blocked = Reserved(bay, deliveries ??= DeliveryRegistry.GetAll(), job, refill);
+                    if (!(refill ? job.CanRefill(id, paid, blocked, now) : job.CanOrder(id, paid, blocked, now)))
+                    { job.Status = "Waiting for bay"; continue; }
                     job.Status = ManagerVan.Deliver(job, bay, ref available);
                 }
                 catch (Exception error) { job.Status = "Check delivery"; Report(job.Dock, error); }
             }
         }
 
-        internal static bool Reserved(Stop bay, IReadOnlyList<Delivery> deliveries, ManagerOrder job) =>
-            bay.ReservedExcept(ManagerVan.Pending(job)) || deliveries.Any(d => d.Status != DeliveryStatus.Completed &&
+        internal static bool Reserved(Stop bay, IReadOnlyList<Delivery> deliveries, ManagerOrder job, bool refill = false) =>
+            (refill ? bay.IsBlocked(job.VanId) || DispatchSaveData.DriverReserves(bay.Id) :
+                bay.ReservedExcept(ManagerVan.Pending(job))) || deliveries.Any(d => d.Status != DeliveryStatus.Completed &&
                 string.Equals(d.DestinationCode, bay.Property.PropertyCode, StringComparison.OrdinalIgnoreCase) &&
                 d.LoadingDock?.GUID == bay.Id);
 

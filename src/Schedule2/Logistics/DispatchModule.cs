@@ -162,6 +162,7 @@ namespace Schedule2.Logistics
                 Id = id,
                 LastUpdate = "Assign a vehicle with your clipboard and leave my wages at my locker."
             });
+            EmployeeWalking.Register(Employee(id));
             Logger.Msg($"Hired Delivery Driver {Name(id)}.");
             SendUpdate(id, "Manny gave me your number. Get me a locker and use the clipboard to assign my vehicle and deliveries.");
         }

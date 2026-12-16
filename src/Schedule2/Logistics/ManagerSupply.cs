@@ -94,7 +94,7 @@ namespace Schedule2.Logistics
             return false;
         }
 
-        internal void Charge(ManagerOrder order, float price, string site)
+        internal void Charge(ManagerOrder order, IReadOnlyDictionary<string, int> purchase, float price, string site)
         {
             var taken = new List<(object Row, int Stock)>();
             float before = Money.GetOnlineBalance();
@@ -103,7 +103,7 @@ namespace Schedule2.Logistics
             var payment = new ManagerPayment { Amount = price, Reference = $"{site} · {Guid.NewGuid().ToString("N").Substring(0, 12)}" };
             try
             {
-                foreach (var line in order.Cart)
+                foreach (var line in purchase)
                 {
                     if (Listings[line.Key].Stock == int.MaxValue) continue;
                     var row = _rows[line.Key];

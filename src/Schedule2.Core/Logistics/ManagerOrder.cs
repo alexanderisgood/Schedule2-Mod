@@ -20,6 +20,14 @@ namespace Schedule2.Core.Logistics
         public int Due { get; set; }
         public string VanId { get; set; } = "";
         public string[] Cargo { get; set; } = Array.Empty<string>();
+        // Only the clock survives an unload or reload. Recount the physical
+        // stock on the host right before each purchase.
+        public bool RefillScheduled { get; set; }
+        internal readonly Dictionary<string, int> Missing = new();
+        // Purchased additions stay separate from the accessible, saved trunk
+        // until the bank confirms the debit and the new stock fits.
+        public string[] RefillCargo { get; set; } = Array.Empty<string>();
+        internal bool HasRefill => RefillCargo.Length != 0;
         // Keep an in-flight debit with its original cargo, even if the next
         // standing order is edited, paused or loaded from a save.
         public ManagerPayment? PendingPayment { get; set; }
@@ -54,6 +62,8 @@ namespace Schedule2.Core.Logistics
             job.Cart = new Dictionary<string, int>(cart);
             job.Enabled = true;
             job._revision = Guid.NewGuid().ToString("N");
+            job.Missing.Clear();
+            job.RefillScheduled = false;
             job.Schedule(now);
             return job;
         }
@@ -61,6 +71,9 @@ namespace Schedule2.Core.Logistics
         public void Pause()
         {
             Enabled = false;
+            RefillScheduled = false;
+            Missing.Clear();
+            Status = "Paused";
             _revision = Guid.NewGuid().ToString("N");
         }
 
@@ -93,10 +106,61 @@ namespace Schedule2.Core.Logistics
             return remaining > 0 ? (int)remaining : 0;
         }
 
-        public bool CanOrder(string employee, bool paid, bool blocked, int now) =>
+        // The first shortage starts one delivery window for the whole bay.
+        // Further pickups change the quantities without pushing the deadline back.
+        public int CountStock(IEnumerable<(string Id, int Quantity)> stock, int now)
+        {
+            Missing.Clear();
+            if (Enabled && !HasRefill && PendingPayment == null)
+                foreach (var line in Cart) Missing.Add(line.Key, line.Value);
+            long count = 0;
+            try
+            {
+                foreach (var (id, quantity) in stock)
+                {
+                    if (string.IsNullOrEmpty(id) || quantity <= 0)
+                        throw new InvalidOperationException("Invalid van stock.");
+                    count += quantity;
+                    if (!Missing.TryGetValue(id, out int need)) continue;
+                    if (quantity >= need) Missing.Remove(id);
+                    else Missing[id] = need - quantity;
+                }
+            }
+            catch
+            {
+                // A partial read must never produce a price or authorize a purchase.
+                Missing.Clear();
+                throw;
+            }
+            if (Missing.Count == 0) RefillScheduled = false;
+            // Empty vans depart. Keep an existing deadline for the next van,
+            // but never issue an in-place refill for a departing vehicle.
+            else if (count == 0) Missing.Clear();
+            else if (!RefillScheduled)
+            {
+                Due = now + LeadMinutes;
+                RefillScheduled = true;
+            }
+            return (int)Math.Min(count, int.MaxValue);
+        }
+
+        private bool CanBuy(string employee, bool paid, bool blocked, int now) =>
             Eligible(Site) && Enabled && paid && !blocked && employee == Employee &&
-            Employee.StartsWith(IdPrefix, StringComparison.Ordinal) && VanId.Length == 0 &&
-            PendingPayment == null && !HasCargo && Cart.Count != 0 && MinutesUntilDue(now) == 0;
+            Employee.StartsWith(IdPrefix, StringComparison.Ordinal) && PendingPayment == null &&
+            !HasRefill && HasOrder && MinutesUntilDue(now) == 0;
+
+        public bool CanOrder(string employee, bool paid, bool blocked, int now) =>
+            VanId.Length == 0 && !HasCargo && CanBuy(employee, paid, blocked, now);
+
+        public bool CanRefill(string employee, bool paid, bool blocked, int now) =>
+            VanId.Length != 0 && RefillScheduled && Missing.Count > 0 && CanBuy(employee, paid, blocked, now);
+
+        internal void FinishRefill()
+        {
+            RefillCargo = Array.Empty<string>();
+            RefillScheduled = false;
+            Missing.Clear();
+        }
 
         public void ConfirmPayment()
         {
@@ -107,10 +171,12 @@ namespace Schedule2.Core.Logistics
 
         public void Depart(int now)
         {
-            if (PendingPayment != null || HasCargo) throw new InvalidOperationException("There is still cargo in the van.");
+            if (PendingPayment != null || HasCargo || HasRefill) throw new InvalidOperationException("There is still cargo in the van.");
             VanId = "";
             Cargo = Array.Empty<string>();
-            if (HasOrder) Schedule(now);
+            if (HasOrder && !RefillScheduled) Schedule(now);
+            RefillScheduled = false;
+            Missing.Clear();
         }
 
         // Writable fields let the co-op menu deserialize the host's catalog.
