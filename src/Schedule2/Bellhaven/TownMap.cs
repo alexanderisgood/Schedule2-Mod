@@ -84,7 +84,7 @@ namespace Schedule2.Bellhaven
             Place(_sheet, MapX, MapY, 0, 0);
             _sheet.SetSiblingIndex(background.GetSiblingIndex()+1);
 
-            var pixels=Array.ConvertAll(DrawCoast(), code => Palette[(int)code]);
+            var pixels=Array.ConvertAll(DrawCoast(TownBusinesses.Registered), code => Palette[(int)code]);
             _atlas=new Texture2D(CoastWidth,CoastHeight,TextureFormat.RGBA32,false)
             {
                 name="Bellhaven street plan", wrapMode=TextureWrapMode.Clamp, filterMode=FilterMode.Bilinear

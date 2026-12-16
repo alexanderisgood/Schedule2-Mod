@@ -36,10 +36,10 @@ namespace Schedule2.Bellhaven
         private readonly Material _glow;
         private readonly List<Vector3> _lampSites = new();
         private readonly List<Light> _lights = new();
-        private readonly float[] _distance = new float[8];
-        private readonly Vector3[] _nearest = new Vector3[8];
+        private readonly float[] _distance = new float[4];
+        private readonly Vector3[] _nearest = new Vector3[4];
         private Vector3 _lastPlayer = Vector3.positiveInfinity;
-        private readonly List<(Vector3 at, GameObject obj)> _signs = new();
+        private readonly List<(Vector3 at, Vector3 normal, GameObject obj, bool visible)> _signs = new();
         internal StreetMesh(Transform root)
         {
             _root = root;
@@ -64,6 +64,7 @@ namespace Schedule2.Bellhaven
             lamps.Apply(false, true);
             _paint.SetTexture(_paint.HasProperty("_BaseMap") ? "_BaseMap" : "_MainTex", colors);
             if (_paint.HasProperty("_Smoothness")) _paint.SetFloat("_Smoothness", .08f);
+            if (_paint.HasProperty("_Glossiness")) _paint.SetFloat("_Glossiness", .08f);
             _glow = new Material(_paint) { name = "Bellhaven • marquee" };
             _assets.Add(_glow);
             if (_glow.HasProperty("_EmissionMap") && _glow.HasProperty("_EmissionColor"))
@@ -83,7 +84,7 @@ namespace Schedule2.Bellhaven
         }
 
         private Transform Flush(string name, bool illuminated = true, bool ground = false, bool collisionOnly = false,
-            bool holdMasonry = false)
+            bool holdMasonry = false, bool moving = false, bool castShadows = true)
         {
             Transform? first = null;
             foreach (var batch in _batches)
@@ -104,15 +105,24 @@ namespace Schedule2.Bellhaven
                 {
                     mesh.RecalculateNormals();
                     if (batch.Shared != null) mesh.RecalculateTangents();
-                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    var filter = go.AddComponent<MeshFilter>();
+                    filter.sharedMesh = mesh;
                     var renderer = go.AddComponent<MeshRenderer>();
                     renderer.sharedMaterial = batch.Shared ?? (illuminated ? _glow : _paint);
                     renderer.allowOcclusionWhenDynamic = false;
+                    if (!castShadows) renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    if (_islandPass)
+                    {
+                        _islandVisuals.Add(renderer);
+                        if (!moving && castShadows && !ground)
+                            _blocks.Add(new Block(renderer,filter,mesh,DistantMesh(batch,name)));
+                    }
                     if (!ground) mesh.UploadMeshData(true);
                 }
                 batch.Vertices.Clear();
                 batch.UV.Clear();
                 batch.Indices.Clear();
+                batch.Detail.Clear();
             }
             return first ?? throw new InvalidOperationException("Empty Bellhaven mesh " + name);
         }
@@ -140,6 +150,7 @@ namespace Schedule2.Bellhaven
         private void Box(float x, float y, float z, float w, float h, float d, int c, bool solid = false,
             float yaw = 0, float roll = 0, float pitch = 0, Finish finish = Finish.Paint, bool bottom = true)
         {
+            int start = _batches[0].Vertices.Count;
             var o = WorldPoint(x, y, z);
             var rot = pitch == 0 && yaw == 0 && roll == 0 ? _basis : _basis * Quaternion.Euler(pitch, yaw, roll);
             var r = rot * new Vector3(w * .5f, 0, 0);
@@ -151,11 +162,14 @@ namespace Schedule2.Bellhaven
             Face(c, o-r-u+f, o-r+u+f, o-r+u-f, o-r-u-f, finish);
             Face(c, o-r+u-f, o-r+u+f, o+r+u+f, o+r+u-f, finish);
             if (bottom) Face(c, o-r-u+f, o-r-u-f, o+r-u-f, o+r-u+f, finish);
+            if (!solid && finish == Finish.Paint && Mathf.Max(w*h,Mathf.Max(w*d,h*d))<.26f)
+                _batches[0].Detail.Add((start,_batches[0].Vertices.Count));
             if (solid) Solid("Bellhaven structure", new Vector3(x,y,z), new Vector3(w, h, d)).localRotation = rot;
         }
 
         private void Drum(float x, float y, float z, float radius, float top, float h, int c, int sides = 10, bool bottom = true)
         {
+            int start = _batches[0].Vertices.Count;
             var a = WorldPoint(x, y, z);
             var b = a + Vector3.up * h;
             Vector3 prev = Vector3.right;
@@ -178,6 +192,8 @@ namespace Schedule2.Bellhaven
                 }
                 prev = next;
             }
+            if (radius<.36f && top<.36f && h<1.1f)
+                _batches[0].Detail.Add((start,_batches[0].Vertices.Count));
         }
 
         private void Label(float x, float y, float z, float w, float h, string text, int front = -1, bool side = false)
@@ -186,11 +202,11 @@ namespace Schedule2.Bellhaven
                 _basis * Quaternion.Euler(0, (front < 0 ? 0 : 180) + (side ? 90 : 0), 0), new Vector2(w, h), text.ToUpperInvariant());
             if (face == null) return;
             var obj = face.transform.parent.gameObject;
-            _signs.Add((obj.transform.position, obj));
+            _signs.Add((obj.transform.position, -obj.transform.forward, obj, false));
             obj.SetActive(false);
         }
 
-        // Share eight shadowless lamps across the entire island.
+        // Share four shadowless lamps across the entire island.
         private bool _outOfRange;
 
         internal void Refresh(Vector3 player)
@@ -200,17 +216,23 @@ namespace Schedule2.Bellhaven
             if ((player - _lastPlayer).sqrMagnitude < 1) return;
             _outOfRange = distant;
             _lastPlayer = player;
-            foreach (var (at, sign) in _signs)
+            RefreshBlocks(player);
+            for (int i=0; i<_signs.Count; i++)
             {
-                bool show = (at - player).sqrMagnitude < 65 * 65;
-                if (sign != null && sign.activeSelf != show) sign.SetActive(show);
+                var (at, normal, sign, visible) = _signs[i];
+                var delta = player-at;
+                float range = visible ? 43 : 40;
+                bool show = delta.sqrMagnitude < range*range && Vector3.Dot(delta,normal)>-1.5f;
+                if (show == visible || sign == null) continue;
+                sign.SetActive(show);
+                _signs[i] = (at, normal, sign, show);
             }
             var local = player - _root.position;
             int active = 0;
             foreach (var pos in _lampSites)
             {
                 float distance = (pos - local).sqrMagnitude;
-                if (distance > 27 * 27) continue;
+                if (distance > 21 * 21) continue;
                 int i = active;
                 while (i > 0 && distance < _distance[i - 1])
                 {
@@ -228,10 +250,12 @@ namespace Schedule2.Bellhaven
             }
             for (int i = 0; i < active; i++)
             {
-                _lights[i].transform.localPosition = _nearest[i];
-                _lights[i].enabled = true;
+                var light = _lights[i];
+                if (light.transform.localPosition != _nearest[i]) light.transform.localPosition = _nearest[i];
+                if (!light.enabled) light.enabled = true;
             }
-            while (active < _lights.Count) _lights[active++].enabled = false;
+            for (int i=active; i<_lights.Count; i++)
+                if (_lights[i].enabled) _lights[i].enabled = false;
         }
 
         public void Dispose()

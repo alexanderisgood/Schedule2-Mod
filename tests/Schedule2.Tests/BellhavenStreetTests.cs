@@ -218,11 +218,28 @@ public class BellhavenStreetTests
         Assert.Equal(0, Zone(X + door.x, Z + door.z));
         Assert.True(CanResume(door));
         Assert.False(CanResume(centre));
-        Assert.True(CanResume(centre, laundryOpen:true));
+        Assert.True(CanResume(centre, businessesOpen:true));
         Assert.Contains(People.SelectMany(Routine), s => (s.Place-door).Length < 3);
-        foreach (var lot in Addresses.Concat(Terraces.Skip(1)))
-            Assert.False(CanResume(lot.Position(0,-lot.Depth/2), laundryOpen:true));
+        foreach (var lot in Addresses.Concat(Terraces.Where((_,i) => i != 0 && i != PuffsLot)))
+            Assert.False(CanResume(lot.Position(0,-lot.Depth/2), businessesOpen:true));
         Assert.Equal("schedule2_quaylaundry", LaundryCode);
+    }
+
+    [Fact]
+    public void NewShopsHaveIndependentKeysAndReachableErrands()
+    {
+        Assert.Equal(3, new[] { LaundryCode, PuffsCode, CornerCode }.Distinct().Count());
+        Assert.Equal((Laundry.Width,Laundry.Depth), (Puffs.Width,Puffs.Depth));
+        var inside = Puffs.Position(0,-Puffs.Depth/2);
+        Assert.True(CanResume(inside, businessesOpen:true));
+        Assert.False(CanResume(inside));
+        Assert.False(CanResume(Corner.Position(0,-1), businessesOpen:true));
+        foreach (var shop in new[] { Corner, Puffs })
+        {
+            Assert.True(CanResume(shop.Position(0,1.1f)));
+            Assert.Contains(People.SelectMany(Routine), s => s.Task == Activity.Errand &&
+                (s.Place-shop.Position(0,1.1f)).Length < 3);
+        }
     }
 
     [Fact]

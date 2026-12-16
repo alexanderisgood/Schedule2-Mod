@@ -106,12 +106,12 @@ namespace Schedule2.Core.Bellhaven
             }
         }
 
-        public static Ink[] DrawCoast()
+        public static Ink[] DrawCoast(bool businessesOpen = true)
         {
             var coast = new MapCanvas(CoastWidth, CoastHeight, CoastLeft-(int)X, CoastBottom-(int)Z);
             DrawWater(coast);
             DrawHeadland(coast.Pixels);
-            var town = DrawAtlas();
+            var town = DrawAtlas(businessesOpen);
             const int left = ((int)X - CoastLeft)*PixelsPerMetre - AtlasWidth/2;
             const int bottom = ((int)Z - CoastBottom)*PixelsPerMetre - AtlasHeight/2;
             for (int row = 0; row < AtlasHeight; row++)

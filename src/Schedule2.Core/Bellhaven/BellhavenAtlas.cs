@@ -204,7 +204,7 @@ namespace Schedule2.Core.Bellhaven
             }
         }
 
-        public static Ink[] DrawAtlas()
+        public static Ink[] DrawAtlas(bool businessesOpen = true)
         {
             var map = new MapCanvas(AtlasWidth, AtlasHeight, -AtlasWidth/(2*PixelsPerMetre), -AtlasHeight/(2*PixelsPerMetre));
             DrawBank(map, NorthBank);
@@ -220,7 +220,7 @@ namespace Schedule2.Core.Bellhaven
             DrawRoads(map);
             DrawBuildings(map, Addresses);
             DrawBuildings(map, Terraces);
-            DrawLandmarks(map);
+            DrawLandmarks(map,businessesOpen);
             return map.Pixels;
         }
     }

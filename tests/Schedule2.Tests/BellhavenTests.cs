@@ -202,8 +202,14 @@ public class BellhavenTests
         Assert.Equal(AtlasWidth*AtlasHeight,atlas.Length);
         Assert.Equal(Ink.Market,atlas[AtlasIndex((-45,-66))]);
         Assert.Equal(Ink.Landmark,atlas[AtlasIndex(ClockSquare)]);
+        var cottages = DrawAtlas(businessesOpen:false);
+        Assert.Equal(Ink.Roof,cottages[AtlasIndex(Puffs.Position(0,-Puffs.Depth/2))]);
+        Assert.Equal(Ink.Landmark,cottages[AtlasIndex(Corner.Position(0,-Corner.Depth/2))]);
         foreach(var lot in Addresses.Concat(Terraces))
-            Assert.Equal(Ink.Roof,atlas[AtlasIndex(lot.Position(0,-lot.Depth/2))]);
+        {
+            var ink = lot.Equals(Puffs) ? Ink.Blossom : lot.Equals(Corner) ? Ink.Landmark : Ink.Roof;
+            Assert.Equal(ink,atlas[AtlasIndex(lot.Position(0,-lot.Depth/2))]);
+        }
         foreach(var (x,s,n,width) in Bridges)
         {
             for(float z=s;z<n;z+=.25f)

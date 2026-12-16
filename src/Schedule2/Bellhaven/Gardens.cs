@@ -5,25 +5,31 @@ namespace Schedule2.Bellhaven
 {
     internal sealed partial class StreetMesh
     {
-        private GameObject? _footprint;
+        private readonly System.Collections.Generic.List<GameObject> _footprints = new();
 
         // The property is a sibling of our NavMeshSurface. Reserve the lot
         // during the one-time bake, then let the native door and steps handle
         // player collision. No permanent box collider across the entrance.
         internal void ReleaseFootprint()
         {
-            if (_footprint == null) return;
-            _footprint.SetActive(false);
-            UnityEngine.Object.Destroy(_footprint);
-            _footprint = null;
+            foreach (var block in _footprints)
+            {
+                block.SetActive(false);
+                UnityEngine.Object.Destroy(block);
+            }
+            _footprints.Clear();
+        }
+
+        private void ReserveBusiness(Lot lot, string name)
+        {
+            Frame(lot.Front.x, lot.Front.z, lot.Yaw);
+            _footprints.Add(Solid(name, new Vector3(0, 2.5f, -lot.Depth/2),
+                new Vector3(lot.Width, 5, lot.Depth)).gameObject);
         }
 
         private void LaundryFront()
         {
-            var lot = Laundry;
-            Frame(lot.Front.x, lot.Front.z, lot.Yaw);
-            _footprint = Solid(LaundryName, new Vector3(0, 2.5f, -lot.Depth/2),
-                new Vector3(lot.Width, 5, lot.Depth)).gameObject;
+            ReserveBusiness(Laundry, LaundryName);
             Box(0,4,.11f,5.22f,1.16f,.19f,Teal);
             Box(0,4,.216f,5,.98f,.04f,Ink);
             Label(-.39f,4,.268f,3.85f,1,"HIGH TIDE LAUNDRY",1);
@@ -42,10 +48,17 @@ namespace Schedule2.Bellhaven
             LightAt(0,3.37f,1.12f);
         }
 
-        private void Gardens(bool laundry)
+        private void Gardens(bool businesses)
         {
-            if (laundry) LaundryFront();
-            for(int i=laundry ? 1 : 0;i<Terraces.Length;i++) Cottage(Terraces[i],i);
+            CornerFront();
+            if (businesses)
+            {
+                LaundryFront();
+                PuffsFront();
+            }
+            Flush("Bellhaven shopfronts");
+            for(int i=businesses ? 1 : 0;i<Terraces.Length;i++)
+                if (i != CornerLot && !(businesses && i == PuffsLot)) Cottage(Terraces[i],i);
             Flush("Back lane cottages");
             for(int zone=0;zone<Groves.Length;zone++)
             {
@@ -146,6 +159,7 @@ namespace Schedule2.Bellhaven
         // Offset facet rings let adjoining leaves form one asymmetric crown.
         private void Crown(Vector3 local,float r,float h,int c,int seed)
         {
+            int first=_batches[0].Vertices.Count;
             Vector3 center=_pivot+_basis*local;
             Vector3 up=Vector3.up*h;
             Vector3 Ray(int i)
@@ -164,6 +178,7 @@ namespace Schedule2.Bellhaven
                 Face(c,hi,hi2,center+up);
                 last=next;
             }
+            if (r<1) _batches[0].Detail.Add((first,_batches[0].Vertices.Count));
         }
 
         private void Tree(Point p,int zone,int i)

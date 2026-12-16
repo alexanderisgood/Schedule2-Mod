@@ -2,13 +2,21 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.163 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.163/Schedule2-v0.1.163-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.163)
+**[Download Schedule 2 v0.1.164 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.164/Schedule2-v0.1.164-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.164)
 
-For co-op, update the host and every joining player to v0.1.163 and restart both games. Back up your save before updating.
+For co-op, update the host and every joining player to v0.1.164 and restart both games. Back up your save before updating.
+
+**Two new stops in Bellhaven**
+
+Look for the gold crown by the lighthouse bridge. **Kings Corner** sells the Gas-Mart range at its walk-up counter 24 hours a day. On the south side of Neon Mile, the pink cloud marks **Brynmore Puffs**. Buy the vape shop from Ray for $4,000 by default to run a separate laundering business from its back office. [Find both shops](docs/BELLHAVEN.md#shops-and-businesses)
+
+**Skating and performance**
+
+The town and tunnel now share a continuous riding surface. Standard boards and the Afterburner use continuous collision detection here and recover from shallow falls through the road. Bellhaven renders less detail in the distance, limits lights and shadows and spreads resident checks across updates.
 
 **Bellhaven streets and phone map**
 
-Follow the signs to the fish auction or cross the canal to the freight siding. Look for raised pavements, level crossings and new displays in the shop windows. The phone map shows eight landmarks and keeps contact progress off the streets.
+Follow the signs to the fish auction or cross the canal to the freight siding. Look for raised pavements, level crossings and new displays in the shop windows. The phone map shows landmarks and keeps contact progress off the streets.
 
 **Backpack cash fix**
 
@@ -315,8 +323,8 @@ The shop catalogue loads on each player’s machine. Other players can now see t
 
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
-3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker and High Tide Laundry. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.163/Schedule2-v0.1.163-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker, High Tide Laundry and Brynmore Puffs. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.164/Schedule2-v0.1.164-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

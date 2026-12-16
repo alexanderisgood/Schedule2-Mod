@@ -7,18 +7,23 @@ namespace Schedule2.Bellhaven
     {
         // Only the two hubs and cabin hinges move. All colliders remain static.
         private Transform _rim=null!, _sails=null!;
+        private MeshRenderer _rimView=null!, _sailView=null!;
         private readonly Transform[] _cabs = new Transform[14];
         private const float WheelRadius=13.3f;
         private static readonly Quaternion WheelFacing=Quaternion.Euler(0,56,0);
         private static readonly Quaternion MillFacing=Quaternion.Euler(0,138,0);
-        internal void Animate(float seconds)
+        internal void Animate(float seconds,bool visibleOnly=false)
         {
             if(_rim==null || _sails==null) return;
-            float phase=seconds%120*3;
-            _rim.localRotation=WheelFacing*Quaternion.Euler(0,0,phase);
-            var upright=Quaternion.Euler(0,0,-phase);
-            foreach(var cab in _cabs) cab.localRotation=upright;
-            _sails.localRotation=MillFacing*Quaternion.Euler(0,0,18-seconds%30*12);
+            if (!visibleOnly || _rimView.isVisible)
+            {
+                float phase=seconds%120*3;
+                _rim.localRotation=WheelFacing*Quaternion.Euler(0,0,phase);
+                var upright=Quaternion.Euler(0,0,-phase);
+                foreach(var cab in _cabs) cab.localRotation=upright;
+            }
+            if (!visibleOnly || _sailView.isVisible)
+                _sails.localRotation=MillFacing*Quaternion.Euler(0,0,18-seconds%30*12);
         }
 
         private static Vector3 Rim(int i,float radius,float z=0)
@@ -49,7 +54,8 @@ namespace Schedule2.Bellhaven
                 }
                 if(i%4==0) Beam(Rim(i,WheelRadius,-1.47f),Rim(i,WheelRadius,1.47f),.22f,Ink);
             }
-            _rim=Flush("Saltwater wheel");
+            _rim=Flush("Saltwater wheel",moving:true);
+            _rimView=_rim.GetComponent<MeshRenderer>();
             _rim.localPosition=At(Wheel,17.48f);
             for(int i=0;i<_cabs.Length;i++)
             {
@@ -63,7 +69,7 @@ namespace Schedule2.Bellhaven
                     Box(0,-.3f,s*.89f,.14f,.56f,.12f,Ink);
                     foreach(int t in Sides) Box(t*.8f,-1,s*.81f,.09f,.97f,.09f,Ink);
                 }
-                var cab=Flush("Gondola");
+                var cab=Flush("Gondola",moving:true);
                 cab.SetParent(_rim,false);
                 cab.localPosition=Rim(i*4,WheelRadius);
                 _cabs[i]=cab;
@@ -152,7 +158,8 @@ namespace Schedule2.Bellhaven
                 }
             }
             Box(0,0,0,1.17f,1.17f,.97f,Red,roll:45);
-            _sails=Flush("Mill sails");
+            _sails=Flush("Mill sails",moving:true);
+            _sailView=_sails.GetComponent<MeshRenderer>();
             _sails.localPosition=hub;
             Animate(0);
             Frame(Mill.x,Mill.z,138,Ground(Mill.x,Mill.z));

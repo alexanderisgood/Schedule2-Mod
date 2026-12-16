@@ -34,10 +34,13 @@ namespace Schedule2.Bellhaven
             }
             Patch("ScheduleOne.Map.MapPositionUtility", "GetMapPosition", nameof(Place), true);
             Patch("ScheduleOne.Map.Map", "GetRegionFromPosition", nameof(Region));
+            Patch(KingsCorner.ShopType, "Awake", nameof(ShopAwake));
             Patch(Behaviour, "Activate", nameof(Travel));
             Patch(Behaviour, "Resume", nameof(Travel));
             Patch(Behaviour, "Deactivate", nameof(Return), true);
         }
+
+        private static void ShopAwake(Component __instance) => KingsCorner.Prepare(__instance);
 
         // MapApp centres POIs on ContentRect. Its eastern extension moves that
         // centre, so apply one offset to every pin, including the player arrow.

@@ -58,9 +58,12 @@ namespace Schedule2.Core.Bellhaven
                 int destination = slot % 3 == 0 ? ward ^ 2 : ward;
                 var shop = Addresses[destination * PeoplePerWard + (slot + 7) % CustomersPerWard];
                 if (ward == 0 && slot == 2) shop = Laundry;
+                if (ward == 1 && slot == 2) shop = Puffs;
+                bool kiosk = ward == 0 && slot == 5;
+                if (kiosk) shop = Corner;
                 bool call = slot % 3 == 1;
                 yield return new Stop(call ? Activity.Phone : Activity.Errand, lunch,
-                    shop.Position(-2, 2.35f), shop.Facing, call ? 50 : 0);
+                    kiosk ? shop.Position(-1.8f, 1.14f) : shop.Position(-2, 2.35f), shop.Facing, call ? 50 : 0);
                 yield return new Stop(Activity.Work, lunch + 85, person.Work, work);
                 yield return new Stop(Activity.Meet, Start[ward] + 605 + 14 * (slot / 2),
                     person.Evening, person.EveningFacing);

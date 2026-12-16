@@ -39,6 +39,7 @@ namespace Schedule2.Bellhaven
             public readonly List<Vector3> Vertices = new();
             public readonly List<Vector2> UV = new();
             public readonly List<int> Indices = new();
+            public readonly List<(int from,int to)> Detail = new();
         }
 
         private Batch[] _batches = new Batch[(int)Finish.Count];

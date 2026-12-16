@@ -27,11 +27,12 @@ namespace Schedule2.Bellhaven
 
         internal static void Animate()
         {
-            if (_visiting && Ready) _streets?.Animate(Time.time);
+            if (_visiting && Ready) _streets?.Animate(Time.time,visibleOnly:true);
         }
 
         public int Order => 25;
         internal static bool Ready { get; private set; }
+        internal static MeshCollider? RidingSurface => Ready ? _streets?.RidingSurface : null;
 
         internal static Vector3 At((float x, float z) site) =>
             new(X + site.x, Y + Core.Bellhaven.StreetGrade.Shared.Height(site), Z + site.z);
@@ -41,7 +42,7 @@ namespace Schedule2.Bellhaven
         public void Initialize()
         {
             TownHooks.Install();
-            QuayLaundry.Register();
+            TownBusinesses.Register();
         }
 
         public void OnPreLoad()
@@ -60,7 +61,7 @@ namespace Schedule2.Bellhaven
                 _root.transform.position = new Vector3(X, Y, Z);
                 _streets = new StreetMesh(_root.transform);
                 _road = new ManorRoad();
-                _streets.Build(_road.Open(), QuayLaundry.Registered);
+                _streets.Build(_road.Open(), TownBusinesses.Registered);
                 _sites = new TownSites(_root.transform);
                 try { _sites.Bake(); }
                 finally { _streets.ReleaseFootprint(); }
@@ -80,6 +81,7 @@ namespace Schedule2.Bellhaven
         {
             if (SceneManager.GetActiveScene().name != "Main") return;
             Prepare();
+            KingsCorner.Bind(_streets?.CornerCounter);
             if (_loop == null) _loop = MelonCoroutines.Start(Refresh());
         }
 
@@ -103,7 +105,7 @@ namespace Schedule2.Bellhaven
                             Point local = (pos.x-X, pos.z-Z);
                             float floor = road ? RoadHeight(pos.x) : Y + Core.Bellhaven.StreetGrade.Shared.Height(local);
                             bool buried = pos.y < floor - 1.2f;
-                            if (!Ready || buried || (checkSpawn && !CanResume(local, QuayLaundry.Registered)))
+                            if (!Ready || buried || (checkSpawn && !CanResume(local, TownBusinesses.Registered)))
                                 Recover(Ready && !road ? IslandFeet : MainlandFeet, !Ready || road);
                             else checkSpawn = false;
                         }
@@ -111,9 +113,13 @@ namespace Schedule2.Bellhaven
                         if (Ready && _streets != null && _sites != null)
                         {
                             _streets.Refresh(pos);
-                            if (tick++ % 5 == 0)
+                            // Share the refresh across four wards and the map.
+                            // No single frame walks all 44 native NPC wrappers.
+                            int phase = tick;
+                            tick = (tick+1) % (Wards.Length+1);
+                            if (phase < Wards.Length) _sites.RefreshWard(phase);
+                            else
                             {
-                                _sites.Refresh();
                                 _map ??= new TownMap();
                                 _map.Refresh(_sites);
                             }
@@ -163,6 +169,7 @@ namespace Schedule2.Bellhaven
                 try { action(); }
                 catch (Exception ex) { Warn("Unload", ex); }
             }
+            Cleanup(KingsCorner.Release);
             Cleanup(() => _map?.Dispose());
             Cleanup(() => _sites?.Dispose());
             Cleanup(() => _streets?.Dispose());

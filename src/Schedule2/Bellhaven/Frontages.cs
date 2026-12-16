@@ -29,6 +29,11 @@ namespace Schedule2.Bellhaven
             var across = _basis * (side ? Vector3.back : Vector3.right) * (face * width/2);
             var up = Vector3.up * (height/2);
             Face(color,mid+across-up,mid+across+up,mid-across+up,mid-across-up);
+            if (width*height<.22f)
+            {
+                int end = _batches[0].Vertices.Count;
+                _batches[0].Detail.Add((end-4,end));
+            }
         }
 
         // Rotate a whole casement onto a side wall without changing the shop's

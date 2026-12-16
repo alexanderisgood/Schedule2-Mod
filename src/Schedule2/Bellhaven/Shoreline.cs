@@ -443,7 +443,8 @@ namespace Schedule2.Bellhaven
                 }
             }
             shoals.Draw((color,a,b,c) => Face(color,Surf(a),Surf(c),Surf(b)));
-            Flush("Bell sound",false);
+            Flush("Bell sound",false,castShadows:false);
+            _islandPass=true;
             Edge(SouthBank,false);
             Flush("Harbour wall");
             Edge(NorthBank,true);
@@ -467,6 +468,7 @@ namespace Schedule2.Bellhaven
             Oval(ClockSquare,8.4f,7.4f,Clay,73,32);
             Oval(ClockSquare,8,7,Mortar,76,32);
             Flush("Rail sleepers",false);
+            _islandPass=false;
         }
 
         private void FinishPaving()
@@ -476,7 +478,8 @@ namespace Schedule2.Bellhaven
             _paving=null;
             _floor.Draw(Pave);
             _floor=null;
-            Flush("Promenades, orchard paths and old rails",false,true);
+            FinishDeck();
+            Flush("Promenades, orchard paths and old rails",false,castShadows:false);
         }
     }
 }

@@ -178,39 +178,38 @@ namespace Schedule2.Bellhaven
         internal readonly int[] Known = new int[Wards.Length];
         internal readonly bool[] Open = new bool[Wards.Length];
 
+        private MethodInfo? _region;
+
         // Derive zone progress from the normal save. A late join can rebuild it
         // from synced relationships without a second save format or RPC.
-        internal void Refresh()
+        internal void RefreshWard(int i)
         {
-            var map = GameBridge.NativeSingleton("ScheduleOne.Map.Map");
-            if (map == null) return;
-            var region = AccessTools.Method(map.GetType(), "GetRegionData");
-            if (region == null) return;
-            var regionType = region.GetParameters()[0].ParameterType;
-            for (int i = 0; i < Wards.Length; i++)
+            int first = i * PeoplePerWard;
+            int known = 0;
+            for (int j = first; j < first + PeoplePerWard; j++)
             {
-                int first = i * PeoplePerWard;
-                int known = 0;
-                for (int j = first; j < first + PeoplePerWard; j++)
-                {
-                    var p = People[j];
-                    if ((_npcs[j] == null || _npcs[j]!.gameObject == null) && NPC.Get(p.Id) is { } npc) Bind(npc, p);
-                    if (!p.Dealer && _npcs[j]?.Relationship.IsUnlocked == true) known++;
-                }
-                Known[i] = known;
-                if (!Open[i])
-                {
-                    var data = region.Invoke(map, new[] { Enum.Parse(regionType, Regions[i]) });
-                    Open[i] = data != null && GameBridge.GetMember(data, "IsUnlocked") is true;
-                }
-                // As in MapRegionData.SetUnlocked, seed just the first contact.
-                // The rest require native introductions, samples and reputation.
-                if (known == 0 && GameBridge.IsHost && CanIntroduce(i, Open[i], i == 0 ? 0 : Known[i-1]) &&
-                    _npcs[first] is { } starter && starter.gameObject != null)
-                {
-                    Introduce(starter);
-                    if (starter.Relationship.IsUnlocked) Known[i]++;
-                }
+                var p = People[j];
+                if ((_npcs[j] == null || _npcs[j]!.gameObject == null) && NPC.Get(p.Id) is { } npc) Bind(npc, p);
+                if (!p.Dealer && _npcs[j]?.Relationship.IsUnlocked == true) known++;
+            }
+            Known[i] = known;
+            if (!Open[i])
+            {
+                var map = GameBridge.NativeSingleton("ScheduleOne.Map.Map");
+                if (map == null) return;
+                _region ??= AccessTools.Method(map.GetType(), "GetRegionData");
+                if (_region == null) return;
+                var regionType = _region.GetParameters()[0].ParameterType;
+                var data = _region.Invoke(map, new[] { Enum.Parse(regionType, Regions[i]) });
+                Open[i] = data != null && GameBridge.GetMember(data, "IsUnlocked") is true;
+            }
+            // As in MapRegionData.SetUnlocked, seed just the first contact.
+            // The rest require native introductions, samples and reputation.
+            if (known == 0 && GameBridge.IsHost && CanIntroduce(i, Open[i], i == 0 ? 0 : Known[i-1]) &&
+                _npcs[first] is { } starter && starter.gameObject != null)
+            {
+                Introduce(starter);
+                if (starter.Relationship.IsUnlocked) Known[i]++;
             }
         }
 

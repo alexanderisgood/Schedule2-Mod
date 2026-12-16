@@ -6,7 +6,7 @@ namespace Schedule2.Core.Bellhaven
     {
         // Small, fixed pictograms help orient the player without competing with
         // the game's selectable pins. Keep them on the same sheet as the roads.
-        private static void DrawLandmarks(MapCanvas map)
+        private static void DrawLandmarks(MapCanvas map, bool businessesOpen)
         {
             Point centre = default;
             void Badge(Point at)
@@ -19,6 +19,25 @@ namespace Schedule2.Core.Bellhaven
             void Bar(Point a, Point b, float w = .82f, Ink ink = Ink.Landmark) =>
                 map.Line(centre+a, centre+b, w, ink, false);
             void Dot(Point p, float r, Ink ink = Ink.Landmark) => map.Disc(centre+p, r, ink);
+
+            Badge(Corner.Position(0,-Corner.Depth/2));
+            Bar((-2,-2.1f),(2,-2.1f),.8f);
+            for (int s=-1;s<=1;s+=2)
+            {
+                Bar((2.21f*s,-.9f),(2.92f*s,1.66f),.84f);
+                Bar((2.92f*s,1.66f),(1.18f*s,.28f));
+                Bar((1.18f*s,.28f),(0,2.37f));
+                Bar((0,-.68f),(2.1f*s,-.68f),1.13f);
+            }
+            if (businessesOpen)
+            {
+                Badge(Puffs.Position(0,-Puffs.Depth/2));
+                Dot((-2.03f,-.54f),1.39f,Ink.Blossom);
+                Dot((-.43f,.41f),2.24f,Ink.Blossom);
+                Dot((1.87f,-.23f),1.67f,Ink.Blossom);
+                Bar((-2,-1.41f),(2,-1.41f),.95f,Ink.Blossom);
+                Dot((2.24f,2.18f),.55f,Ink.Porcelain);
+            }
 
             Badge(ClockSquare);
             Dot((0, 0), 3.6f, Ink.Landmark);

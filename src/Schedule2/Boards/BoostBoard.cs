@@ -3,6 +3,7 @@ using System.Reflection;
 using S1API.Entities;
 using S1API.Input;
 using S1API.Logging;
+using Schedule2.Bellhaven;
 using Schedule2.Core.Boards;
 using UnityEngine;
 
@@ -18,6 +19,8 @@ namespace Schedule2.Boards
         private static Rigidbody? _body;
         private static BoardSkin? _skin;
         private static Component? _ride;
+        private static Component? _mounted;
+        private static readonly SkateSurface Surface = new();
         private static Action? _detachLanding;
         private static Component? _hand, _inspectedHand, _handBoard;
         private static readonly BoardMount Mount = new();
@@ -201,6 +204,7 @@ namespace Schedule2.Boards
                 Component? board = player == null ? null : Active(player);
                 if (player == null || board == null)
                 {
+                    ReleaseSurface();
                     if (_ride != null || _skin != null) Dismount();
                     // Some mounts clear the hand before the network object
                     // appears. A positive different selection cancels the hint.
@@ -210,6 +214,7 @@ namespace Schedule2.Boards
                 }
                 if (!OwnedByRider(player, board))
                 {
+                    ReleaseSurface();
                     if (!_reportedWait && (selected == BoardCatalog.Id || _handBoard == board))
                     {
                         Logger.Warning("Afterburner waiting for the local rider or network owner.");
@@ -217,6 +222,13 @@ namespace Schedule2.Boards
                     }
                     if (_ride != null || _skin != null) Dismount();
                     return;
+                }
+                // Bellhaven's ground handling also applies to stock boards.
+                if (_mounted != board || Surface.Body == null)
+                {
+                    ReleaseSurface();
+                    _mounted = board;
+                    Surface.Body = GameBridge.GetMember(board, "Rb") as Rigidbody ?? board.GetComponent<Rigidbody>();
                 }
                 if (_ride != board || _skin == null)
                 {
@@ -232,10 +244,11 @@ namespace Schedule2.Boards
                 // entire mounted hierarchy each frame while it spawns.
                 if (_body == null)
                 {
-                    _body = GameBridge.GetMember(board, "Rb") as Rigidbody ?? board.GetComponent<Rigidbody>();
+                    _body = Surface.Body;
                     if (_body == null && now >= _searchBodyAt)
                     {
                         _body = board.GetComponentInChildren<Rigidbody>();
+                        Surface.Body = _body;
                         _searchBodyAt = now + .06f;
                     }
                 }
@@ -276,13 +289,22 @@ namespace Schedule2.Boards
 
         internal static void PhysicsTick()
         {
-            if (!Loaded || _skin == null || _body == null || _body.isKinematic) return;
+            if (!Loaded || ReferenceEquals(_mounted,null)) return;
             try
             {
                 // Never accept a network impulse or modify shared SkateboardData.
                 // Recheck ownership here because a dismount can occur between frames.
-                if (Player.Local is not { } player || Active(player) is not { } board || board == null ||
-                    _ride != board || board.transform != _skin.Root || !OwnedByRider(player, board)) return;
+                bool onApproach = Surface.NeedsStep;
+                if (_skin == null && !onApproach) return;
+                if (_mounted == null || Player.Local is not { } player || Active(player) is not { } board ||
+                    _mounted != board || !OwnedByRider(player, board))
+                {
+                    ReleaseSurface();
+                    return;
+                }
+                if (onApproach) Surface.Step(Town.RidingSurface, GameBridge.GetMember(board,"IsOwner") is not false);
+                if (_skin == null || _body == null || _body.isKinematic || _ride != board ||
+                    board.transform != _skin.Root) return;
                 if (_drive.Airborne) _drive.ObserveGround(Time.time, Grounded(board));
                 LimitForwardLean(_body);
                 Vector3 velocity = _body.velocity;
@@ -317,8 +339,16 @@ namespace Schedule2.Boards
         {
             if (!_warned) Logger.Warning($"Afterburner unavailable. {ex.GetBaseException()}");
             _warned = true;
+            ReleaseSurface();
             Dismount();
             _inspectAt = Time.unscaledTime + 2;
+        }
+
+        private static void ReleaseSurface()
+        {
+            if (ReferenceEquals(_mounted,null)) return;
+            _mounted = null;
+            Surface.Release();
         }
 
         private static void Dismount()
@@ -352,6 +382,7 @@ namespace Schedule2.Boards
         internal static void Stop()
         {
             Loaded = false;
+            ReleaseSurface();
             Dismount();
             BoardSync.Clear();
             _camera = null;

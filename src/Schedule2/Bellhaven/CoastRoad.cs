@@ -47,7 +47,8 @@ namespace Schedule2.Bellhaven
                 }
                 a=b;
             }
-            Flush("Manor road • carriageway",false,true);
+            _deck!.Collect(_batches);
+            Flush("Manor road • carriageway",false);
 
             for (float a=RoadStart; a<QuayX;)
             {

@@ -18,10 +18,11 @@ namespace Schedule2.Bellhaven
             return ((value>>22)^value)%65536u/65536f;
         }
 
-        internal void Build(Func<float,float> ridgeHeight, bool laundry = false)
+        internal void Build(Func<float,float> ridgeHeight, bool businesses = false)
         {
             Terrain();
             CoastRoad(ridgeHeight);
+            _islandPass=true;
             Clock();
             Frame();
             Flush("Fountain court");
@@ -50,7 +51,7 @@ namespace Schedule2.Bellhaven
             Works();
             Frame();
             Flush("Railhead and shipyard");
-            Gardens(laundry);
+            Gardens(businesses);
             Frame();
             StreetFurniture();
             Frame();
