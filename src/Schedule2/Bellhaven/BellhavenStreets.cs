@@ -18,9 +18,10 @@ namespace Schedule2.Bellhaven
             return ((value>>22)^value)%65536u/65536f;
         }
 
-        internal void Build()
+        internal void Build(Func<float,float> ridgeHeight)
         {
             Terrain();
+            CoastRoad(ridgeHeight);
             Clock();
             Frame();
             Flush("Fountain court");
@@ -49,11 +50,9 @@ namespace Schedule2.Bellhaven
             Gardens();
             Frame();
             Flush("Verge planting");
-            Frame(-29,19);
-            Tram();
-            Platform=Stop(-16,.04f,-82.8f,1,"HYLAND");
+            FishMarket();
             Frame();
-            Flush("Terminal 03");
+            Flush("Netter’s Quay • weigh house");
             for(int i=0;i<_nearest.Length;i++)
             {
                 var lamp=Node("Street lighting",Vector3.zero).gameObject.AddComponent<Light>();
@@ -65,27 +64,6 @@ namespace Schedule2.Bellhaven
                 lamp.enabled=false;
                 _lights.Add(lamp);
             }
-        }
-
-        // This gets added after collecting the island navmesh.
-        internal void BuildMainland()
-        {
-            Mainland=Stop(144.6f-X,4.2f-Y,-100.3f-Z,-1,"BELLHAVEN");
-            Flush("Hyland station");
-        }
-
-        private Transform Stop(float x,float y,float z,int front,string destination)
-        {
-            Box(x,y+1.6f,z,.14f,3.2f,.14f,Teal);
-            Box(x,y+2.86f,z,2.65f,.67f,.19f,Ink);
-            Box(x,y+3.22f,z,2.7f,.075f,.23f,Ice);
-            Box(x,y+1.28f,z,.77f,1.15f,.28f,Mustard);
-            Box(x,y+1.37f,z+front*.15f,.62f,.72f,.04f,Ink);
-            Box(x,y+.86f,z+front*.16f,.26f,.07f,.05f,Ice);
-            Label(x,y+2.86f,z+front*.109f,2.52f,.54f,destination,front);
-            Label(x,y+1.37f,z+front*.18f,.57f,.55f,"TRAM\nFREE",front);
-            LightAt(x,y+2.5f,z+front);
-            return Solid("Bellhaven tram to "+destination,new Vector3(x,y+1.26f,z),new Vector3(.82f,2.52f,.39f));
         }
 
         private void Beam(Vector3 a,Vector3 b,float thickness,int color)
@@ -186,7 +164,7 @@ namespace Schedule2.Bellhaven
                 Lamp(p.x,p.z);
                 StringLights(At(p,4.7f),At(ClockSquare,7.5f),true);
             }
-            Bench(-16,-12,92);
+            Bench(-17,-10.3f,92);
             Bench(-8,-20,-8);
         }
     }

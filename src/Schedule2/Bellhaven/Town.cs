@@ -2,9 +2,7 @@ using System;
 using System.Collections;
 using MelonLoader;
 using S1API.Entities;
-using S1API.Interaction;
 using S1API.Logging;
-using S1API.Map;
 using Schedule2.Properties;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -15,8 +13,6 @@ namespace Schedule2.Bellhaven
 {
     public sealed class Town : ISchedule2Module
     {
-        private const string MainlandPin = "schedule2:bellhaven-tram";
-        private const string ReturnPin = "schedule2:bellhaven-return";
         private static readonly Log Logger = new("Schedule2.Bellhaven");
         internal static readonly Vector3 MainlandFeet = new(143.8f, 4.2f, -101.4f);
         internal static readonly Vector3 IslandFeet = At((LandingX, LandingZ));
@@ -24,9 +20,9 @@ namespace Schedule2.Bellhaven
         private static StreetMesh? _streets;
         private static TownSites? _sites;
         private static TownMap? _map;
-        private static InteractionPrompt? _outbound, _inbound;
+        private static ManorRoad? _road;
         private static object? _loop;
-        private static float _nextRide;
+        private static float _nextRecovery;
         private static bool _failed, _warned, _visiting;
 
         internal static void Animate()
@@ -58,10 +54,10 @@ namespace Schedule2.Bellhaven
                 _root = new GameObject("Schedule 2 • Bellhaven");
                 _root.transform.position = At((0, 0));
                 _streets = new StreetMesh(_root.transform);
-                _streets.Build();
+                _road = new ManorRoad();
+                _streets.Build(_road.Open());
                 _sites = new TownSites(_root.transform);
                 _sites.Bake();
-                _streets.BuildMainland();
                 _sites.Create();
                 Ready = true;
                 Logger.Msg("Bellhaven streets, navigation and meeting points ready.");
@@ -93,14 +89,16 @@ namespace Schedule2.Bellhaven
                     if (Player.Local is { IsLocal: true } player)
                     {
                         var pos = player.Position;
-                        bool here = Contains(pos.x, pos.z);
+                        bool road = OnRoad(pos.x,pos.z);
+                        bool here = Contains(pos.x, pos.z) || road;
                         _visiting = here;
                         if (here && !player.IsDead && !player.IsInVehicle)
                         {
                             Point local = (pos.x-X, pos.z-Z);
-                            bool buried = pos.y < Y + Ground(local.x,local.z) - 1.2f;
+                            float floor = road ? RoadHeight(pos.x) : Y + Ground(local.x,local.z);
+                            bool buried = pos.y < floor - 1.2f;
                             if (!Ready || buried || (checkSpawn && !CanResume(local)))
-                                Land(Ready ? IslandFeet : MainlandFeet, !Ready);
+                                Recover(Ready && !road ? IslandFeet : MainlandFeet, !Ready || road);
                             else checkSpawn = false;
                         }
                         else if (!here) checkSpawn = false;
@@ -109,13 +107,9 @@ namespace Schedule2.Bellhaven
                             _streets.Refresh(pos);
                             if (tick++ % 5 == 0)
                             {
-                                _inbound ??= Prompt(_streets.Platform, true);
-                                _outbound ??= Prompt(_streets.Mainland, false);
                                 _sites.Refresh();
                                 _map ??= new TownMap();
                                 _map.Refresh(_sites);
-                                Pin(MainlandPin, "Bellhaven Tram", _streets.Mainland.position);
-                                Pin(ReturnPin, "Hyland Tram", _streets.Platform.position);
                             }
                         }
                     }
@@ -129,35 +123,9 @@ namespace Schedule2.Bellhaven
             }
         }
 
-        private static void Pin(string id, string name, Vector3 point)
+        private static void Recover(Vector3 point, bool faceSouth)
         {
-            if (MapPOIManager.Get(id) is { IsRemoved: false }) return;
-            new MapPOIBuilder(id).WithLabel(name).WithPosition(point).WithTextVisibility(MapPOITextVisibility.Always).Build();
-        }
-
-        private static InteractionPrompt Prompt(Transform kiosk, bool returning) =>
-            InteractionPrompt.CreateBuilder(kiosk.gameObject).WithRange(2.8f).WithoutAngleLimit().WithPriority(8)
-                .WithMessage(returning ? "Free tram to Hyland" : "Free tram to Bellhaven")
-                .OnInteractionStarted(() => Ride(returning)).Build();
-
-        private static void Ride(bool returning)
-        {
-            try
-            {
-                if (!Ready || _streets == null || _inbound == null || _outbound == null ||
-                    Player.Local is not { IsLocal: true } rider || Time.unscaledTime < _nextRide ||
-                    rider.IsInVehicle || rider.IsSkating || rider.IsSleeping || rider.IsDead || rider.IsUnconscious ||
-                    rider.IsRagdolled || rider.IsArrested || rider.IsTased) return;
-                var source = returning ? _streets.Platform : _streets.Mainland;
-                if ((source.position - rider.Position).sqrMagnitude > 16) return;
-                Land(returning ? MainlandFeet : IslandFeet, returning);
-            }
-            catch (Exception ex) { Warn("Tram", ex); }
-        }
-
-        private static void Land(Vector3 point, bool faceSouth)
-        {
-            if (Time.unscaledTime < _nextRide) return;
+            if (Time.unscaledTime < _nextRecovery) return;
             foreach (float offset in new[] { 0f, -.94f, .94f, -1.88f, 1.88f, -2.82f })
             {
                 var at = point + Vector3.right * offset;
@@ -167,7 +135,7 @@ namespace Schedule2.Bellhaven
                 if (Physics.CheckCapsule(feet + Vector3.up * .44f, feet + Vector3.up * 1.57f, .36f,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) continue;
                 if (BunkerWorld.RecoverPlayer(feet + Vector3.up * .06f, Quaternion.Euler(0, faceSouth ? 180 : 0, 0)))
-                    _nextRide = Time.unscaledTime + 1.25f;
+                    _nextRecovery = Time.unscaledTime + 1.25f;
                 return;
             }
         }
@@ -178,10 +146,10 @@ namespace Schedule2.Bellhaven
             _failed = _warned = false;
         }
 
-        private static void Release()
+        internal static void Release()
         {
             Ready = _visiting = false;
-            _nextRide = 0;
+            _nextRecovery = 0;
             if (_loop != null) MelonCoroutines.Stop(_loop);
             _loop = null;
             void Cleanup(Action action)
@@ -189,15 +157,12 @@ namespace Schedule2.Bellhaven
                 try { action(); }
                 catch (Exception ex) { Warn("Unload", ex); }
             }
-            Cleanup(() => _inbound?.Remove());
-            Cleanup(() => _outbound?.Remove());
-            Cleanup(() => MapPOIManager.Remove(MainlandPin));
-            Cleanup(() => MapPOIManager.Remove(ReturnPin));
             Cleanup(() => _map?.Dispose());
             Cleanup(() => _sites?.Dispose());
             Cleanup(() => _streets?.Dispose());
+            Cleanup(() => _road?.Dispose());
+            _road = null;
             if (_root != null) Object.Destroy(_root);
-            _inbound = _outbound = null;
             _root = null;
             _streets = null;
             _sites = null;

@@ -94,7 +94,12 @@ namespace Schedule2.Bellhaven
                 Point a=bank[i], b=bank[(i+1)%bank.Length], diff=b-a;
                 Point outward=diff.Unit.Right * (north?1:-1);
                 float len=diff.Length;
-                bool gate=false;
+                bool gate=!north && a.x==QuayX-X && b.x==a.x;
+                if(gate)
+                {
+                    Parapet(a,(a.x,QuayZ-Z-RoadHalfWidth),outward,false);
+                    Parapet((a.x,QuayZ-Z+RoadHalfWidth),b,outward,false);
+                }
                 foreach(var bridge in Bridges)
                 {
                     if(Math.Abs((a.x+b.x)*.5f-bridge.x)>.01f || a.z!=b.z ||
@@ -249,10 +254,11 @@ namespace Schedule2.Bellhaven
         {
             Land(NorthBank,true);
             Land(SouthBank,false);
-            Box(0,-2.73f,0,314,.16f,298,Sea);
+            // Continue the water past the sightline, stopping inside the ridge.
+            Box(204,-2.73f,0,660,.16f,890,Sea);
             for(int i=0;i<1100;i++)
             {
-                float x=Noise(i+130)*288-144,z=Noise(i+5721)*238-119;
+                float x=Noise(i+130)*269-118,z=Noise(i+5721)*238-119;
                 if(Mathf.Abs(x)<75 && Mathf.Abs(z)<45 && Mathf.Abs(z)>8) continue;
                 Box(x,-2.63f,z,.46f+Noise(i+35)*2.93f,.02f,.063f,i%8==0?Wave:Shallows,yaw:10);
             }

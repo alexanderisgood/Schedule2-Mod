@@ -166,7 +166,7 @@ namespace Schedule2.Bellhaven
             if(p.Index==18) Record(w,d);
         }
 
-        // The backs of the inn and the ice house face the incoming tram.
+        // The backs of the inn and the ice house face the auction shed.
         // Give their old painted adverts the full width of each gable.
         private void HarbourMural(float depth,float width,float height,int index)
         {

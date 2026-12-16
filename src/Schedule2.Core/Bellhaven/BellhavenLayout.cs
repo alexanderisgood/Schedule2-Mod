@@ -56,7 +56,7 @@ namespace Schedule2.Core.Bellhaven
             (88,2),(102,-1),(105,-23),(103,-31),(106,-44),(104,-49),(96,-54),(84,-62),(81,-71),
             (70,-79),(56,-80),(46,-77),(34,-80),(18,-87),(1,-81),(-8,-72),(-14,-67),
             (-28,-72),(-53,-72),(-64,-69),(-70,-61),(-73,-51),(-78,-46),(-85,-47),
-            (-94,-54),(-100,-53),(-106,-46),(-108,-34)
+            (-94,-54),(-100,-53),(-106,-46),(-108,-37),(-108,-27)
         };
         public static readonly Point[] NorthBank = {
             (-104,-9),(-90,-6),(-81,0),(-73,7),(-63,7),(-52,4),(-42,3),(-31,4),(-15,14),
@@ -98,6 +98,7 @@ namespace Schedule2.Core.Bellhaven
         // channel or behind a relocated facade. Keep valid street positions.
         public static bool CanResume(Point p)
         {
+            if (OnRoad(X+p.x,Z+p.z)) return true;
             foreach(var (x,s,n,w) in Bridges)
                 if(p.z>=s && p.z<=n && Math.Abs(p.x-x)<w*.5f) return true;
             if(!OnBank(p,NorthBank) && !OnBank(p,SouthBank)) return false;
@@ -132,7 +133,7 @@ namespace Schedule2.Core.Bellhaven
         }
 
         public static readonly Street[] Streets = {
-            new Street(Way.Avenue,6.1f,(-95,-34),(-83,-27),(-70,-21),(-56,-22),(-42,-25),(-29,-23),(-17,-16),(-9,-13)),
+            new Street(Way.Avenue,6.1f,(-108,-32),(-95,-32),(-83,-27),(-70,-21),(-56,-22),(-42,-25),(-29,-23),(-17,-16),(-9,-13)),
             new Street(Way.Avenue,6.5f,(-9,-13),(6,-19),(15,-29),(29,-33),(44,-30),(55,-23),(65,-18),(77,-16),(89,-21)),
             new Street(Way.Lane,4.6f,(-68,-21),(-66,-37),(-57,-48),(-46,-50),(-32,-49),(-17,-46),(-5,-53),(1,-65),(15,-70),(28,-64),(38,-57),(50,-58),(61,-60),(73,-56),(83,-45),(89,-21)),
             new Street(Way.Trail,4,(-45,-62),(-46,-50),(-42,-40),(-36,-32),(-34,-24)),

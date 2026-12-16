@@ -7,7 +7,7 @@ namespace Schedule2.Core.Bellhaven
         // The phone uses a single static image, including the rail spur and
         // house footprints. Unity overlays the moving pins and progress labels.
         public const int AtlasWidth=456, AtlasHeight=376, PixelsPerMetre=2;
-        public enum Ink : byte { Water, Quay, Mile, Orchard, Works, Avenue, Lane, Trail, Rail, Roof, Landmark, Tram }
+        public enum Ink : byte { Water, Quay, Mile, Orchard, Works, Avenue, Lane, Trail, Rail, Roof, Landmark, Market, Clear, Hill, Ridge }
 
         public static bool OnBank(Point p,Point[] ring)
         {
@@ -94,9 +94,9 @@ namespace Schedule2.Core.Bellhaven
                     for(float x=-lot.Width/2;x<=lot.Width/2;x+=.32f)
                     for(float z=0;z<=lot.Depth;z+=.32f)
                         atlas[AtlasIndex(lot.Position(x,-z))]=Ink.Roof;
-            foreach(var p in new Point[]{ ClockSquare,(-97,-39),Wheel,Mill,(43,77),(19,-80),(94,27) })
+            foreach(var p in new Point[]{ ClockSquare,(-97,-40),Wheel,Mill,(43,77),(19,-80),(94,27) })
                 Disc(p,3.4f,Ink.Landmark);
-            Disc((LandingX,LandingZ),2.3f,Ink.Tram);
+            Disc((-45,-66),2.3f,Ink.Market);
             return atlas;
         }
     }

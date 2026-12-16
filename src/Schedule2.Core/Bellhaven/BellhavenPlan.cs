@@ -158,8 +158,9 @@ namespace Schedule2.Core.Bellhaven
 
         public static Resident? Find(string? id) => id != null && Directory.TryGetValue(id, out var p) ? p : null;
         public static bool Contains(float x, float z) => Math.Abs(x - X) <= HalfWidth + 3 && Math.Abs(z - Z) <= HalfDepth + 3;
-        // Place the island as a scaled inset in the unused southwest corner of the phone map.
-        public const float MapX = -774, MapY = -785, Scale = 1.93f;
-        public static (float x, float y) Project(float x, float z) => (MapX + (x - X) * Scale, MapY + (z - Z) * Scale);
+        // Native phone coordinates, centred on the extended map for both towns.
+        public const float Scale = 1024f / 204.54f, MapX = (X - 10.49f) * Scale - EastExtension / 2, MapY = (Z + 3.69f) * Scale;
+        public const float EastExtension = 1792;
+        public static (float x, float y) Project(float x, float z) => ((x - 10.49f) * Scale - EastExtension / 2, (z + 3.69f) * Scale);
     }
 }

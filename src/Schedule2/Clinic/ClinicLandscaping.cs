@@ -128,7 +128,7 @@ namespace Schedule2.Clinic
             return kind is "rock" or "stone" or "pebble" or "grass" or "tuft";
         }
 
-        private int ClearTerrainTrees(Terrain terrain, Vector3 position, Func<Vector3, bool> overlaps)
+        internal int ClearTerrainTrees(Terrain terrain, Vector3 position, Func<Vector3, bool> overlaps)
         {
             if (terrain == null || terrain.gameObject.scene.name != "Main" ||
                 TreeInstances == null || TreePosition == null) return 0;

@@ -57,7 +57,7 @@ namespace Schedule2.Bellhaven
             Physics.SyncTransforms();
             bake.Invoke(nav, null);
             if (!NavMesh.SamplePosition(Town.At((LandingX, LandingZ)), out _, 1f, NavMesh.AllAreas))
-                throw new InvalidOperationException("No walkable surface at Bellhaven station");
+                throw new InvalidOperationException("No walkable surface at Netter’s Quay");
         }
 
         private static Transform Anchor(Transform parent, string name, Vector3 position, float yaw)

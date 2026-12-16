@@ -127,8 +127,8 @@ public class BellhavenTests
                 Assert.True(OnBank(stop,p.WardIndex<2 ? SouthBank:NorthBank));
                 Assert.True(CanResume(stop));
                 var map=Project(x,z);
-                Assert.InRange(map.x,-1024,-550);
-                Assert.InRange(map.y,-1024,-600);
+                Assert.InRange(map.x,1024-EastExtension/2,1024+EastExtension/2);
+                Assert.InRange(map.y,-1024,1024);
                 Assert.InRange(Math.Abs(stop.x-(map.x-MapX)/Scale),0,.0001f);
                 Assert.InRange(Math.Abs(stop.z-(map.y-MapY)/Scale),0,.0001f);
                 Assert.InRange(AtlasIndex(stop),0,AtlasWidth*AtlasHeight-1);
@@ -196,11 +196,11 @@ public class BellhavenTests
     }
 
     [Fact]
-    public void PhoneMapMatchesTheChannelCrossingsHousesAndStations()
+    public void PhoneMapMatchesTheChannelCrossingsHousesAndMarket()
     {
         var atlas=DrawAtlas();
         Assert.Equal(AtlasWidth*AtlasHeight,atlas.Length);
-        Assert.Equal(Ink.Tram,atlas[AtlasIndex((LandingX,LandingZ))]);
+        Assert.Equal(Ink.Market,atlas[AtlasIndex((-45,-66))]);
         Assert.Equal(Ink.Landmark,atlas[AtlasIndex(ClockSquare)]);
         foreach(var lot in Addresses.Concat(Terraces))
             Assert.Equal(Ink.Roof,atlas[AtlasIndex(lot.Position(0,-lot.Depth/2))]);
@@ -213,6 +213,67 @@ public class BellhavenTests
         foreach(var p in People)
             Assert.NotEqual(Ink.Water,atlas[AtlasIndex(p.Home)]);
         Assert.Equal(-1,AtlasIndex((-200,0)));
+    }
+
+    [Fact]
+    public void ManorRoadJoinsTheOriginalStreetAndTheQuayAtGrade()
+    {
+        Assert.Equal(4.01f,RoadHeight(RoadStart),3);
+        Assert.Equal(-105,RoadZ(RoadStart));
+        Assert.Equal(296,QuayX);
+        Assert.Equal(-94,RoadZ(QuayX));
+        var start=Streets[0].Path[0];
+        Assert.Equal(QuayX,X+start.x);
+        Assert.Equal(QuayZ,Z+start.z);
+        Assert.Equal(Y+Ground(start.x,start.z),RoadHeight(QuayX),3);
+        Assert.True(OnBank((start.x+.01f,start.z-RoadHalfWidth),SouthBank));
+        Assert.True(OnBank((start.x+.01f,start.z+RoadHalfWidth),SouthBank));
+        for(float x=RoadStart;x<=QuayX;x+=.25f)
+        {
+            Assert.InRange(Math.Abs(RoadHeight(x)-RoadHeight(x-.25f)),0,.116f);
+            Assert.InRange(Math.Abs(RoadZ(x)-RoadZ(x-.25f)),0,.064f);
+            Assert.InRange(RoadHeight(x),-3.601f,4.011f);
+            if(x>=163.5f && x<=191) Assert.True(RoadHeight(x)+Headroom<1.2f);
+            if(x>=245) Assert.Equal(Y,RoadHeight(x),3);
+        }
+    }
+
+    [Fact]
+    public void SavesStayOnBothFootwaysAndBothLanes()
+    {
+        for(float x=RoadStart;x<=QuayX;x+=.5f)
+        {
+            foreach(float lane in new[]{-3.75f,-1.5f,0,1.5f,3.75f})
+            {
+                float z=RoadZ(x)+lane;
+                Assert.True(OnRoad(x,z));
+                Assert.True(CanResume((x-X,z-Z)));
+            }
+            Assert.False(OnRoad(x,RoadZ(x)+RoadHalfWidth+.1f));
+        }
+        Assert.False(CanResume((QuayX-X-1,QuayZ-Z+6)));
+        Assert.False(OnRoad(RoadStart-1,StartZ));
+    }
+
+    [Fact]
+    public void PhoneMapUsesOneScaleFromTheManorToBellhaven()
+    {
+        var coast=DrawCoast();
+        Ink At(float x,float z) => coast[(int)((z-CoastBottom)*PixelsPerMetre)*CoastWidth+
+            (int)((x-CoastLeft)*PixelsPerMetre)];
+        Assert.Equal(CoastWidth*CoastHeight,coast.Length);
+        Assert.Equal(Ink.Clear,At(160,StartZ+16));
+        Assert.Equal(Ink.Market,At(X-45,Z-66));
+        Assert.Equal(Ink.Landmark,At(X+ClockSquare.x,Z+ClockSquare.z));
+        Assert.Equal(-EastExtension/2,Project(10.49f,-3.69f).x);
+        Assert.Equal(0,Project(10.49f,-3.69f).y);
+        for(float x=RoadStart;x<=QuayX+8;x+=.5f)
+        {
+            float z=RoadZ(x);
+            Assert.True(At(x,z) is Ink.Avenue or Ink.Landmark,$"Map gap at {x}");
+            Assert.InRange(Math.Abs(Project(x+.5f,z).x-Project(x,z).x-Scale*.5f),0,.00025f);
+            Assert.Equal(Project(x,z).y,Project(x+.5f,z).y);
+        }
     }
 
     [Fact]

@@ -2,15 +2,15 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.160 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.160/Schedule2-v0.1.160-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.160)
+**[Download Schedule 2 v0.1.161 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.161/Schedule2-v0.1.161-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.161)
 
-For co-op, update the host and every joining player to v0.1.160 and restart both games. Back up your save before updating.
+For co-op, update the host and every joining player to v0.1.161 and restart both games. Back up your save before updating.
 
-**Bellhaven is open**
+**The road to Bellhaven**
 
-Take the free yellow tram on the public road below Hyland Manor. Start at Netter’s Quay, cross the channel to Foundry Ward, climb Orchard Hill or follow the lights along Neon Mile. The town has 40 customers and four recruitable dealers. Check the southwest corner of the phone map for your next contact. [See the route and unlocks](docs/BELLHAVEN.md)
+Follow the public road east below Hyland Manor. Walk, skate or drive through the lit tunnel and cross the bridge to the striped lighthouse at Netter’s Quay. The route is open before you own the manor. Pan east on the phone map to find the four districts, their 40 customers and four recruitable dealers. [See the route and unlocks](docs/BELLHAVEN.md)
 
-![Bellhaven as seen from the harbour, with the windmill on the left and the fairground on the right](docs/Bellhaven.png)
+![Bellhaven with the new bridge and striped lighthouse on the left and the fairground on the right](docs/Bellhaven.png)
 
 **Removing a Manager order**
 
@@ -302,7 +302,7 @@ The shop catalogue loads on each player’s machine. Other players can now see t
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.160/Schedule2-v0.1.160-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.161/Schedule2-v0.1.161-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

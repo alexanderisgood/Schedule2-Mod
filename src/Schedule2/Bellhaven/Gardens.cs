@@ -9,7 +9,7 @@ namespace Schedule2.Bellhaven
         // and all bridge approaches. Only the canopy varies between sites.
         private static readonly Point[][] Groves = {
             new Point[] {
-                (-86,-19),(-89,-38),(-7,-37),(-25,-68),(-65,-60),(-7,-43),(-101,-31),(-76,-44),
+                (-86,-19),(-89,-38),(-7,-37),(-25,-68),(-65,-60),(-7,-43),(-101,-26),(-76,-44),
                 (-9,-28),(-21,-62),(-12,-65),(-66,-46),(-40,-11),(-61,-65),(-86,-44),(-92,-49),
                 (-70,-52),(-54,-53),(-25,-54),(-73,-9),(-101,-48),(-41,-19),(-62,-27),(-73,-36),
                 (-99,-25),(-17,-27),(-62,-33),
@@ -55,7 +55,7 @@ namespace Schedule2.Bellhaven
                 Flush(Wards[zone].Name+" planting",false);
             }
             Frame();
-            foreach(Point p in new Point[]{(-88,-27),(-71,-19),(-56,-26),(-53,-18),(-38,-24),(-22,-22),
+            foreach(Point p in new Point[]{(-88,-34),(-71,-17),(-56,-26),(-53,-18),(-38,-29),(-22,-22),
                 (-20,-39),(-26,-46),(-51,-60),(-39,-61),(-11,3),(-70,6),(-72,23),(-23,44),(-46,61),
                 (1,-9),(13,-35),(29,-29),(42,-35),(63,-16),(66,1),(62,17),(11,21),(23,23),(43,31),
                 (60,54),(28,44),(28,63),(70,31),(86,-17),(75,-60),(8,-66),(2,-60)})
@@ -107,8 +107,24 @@ namespace Schedule2.Bellhaven
             Box(0,1.27f,.04f,1.4f,2.56f,.18f,Wood);
             Box(0,1.85f,.15f,1,.77f,.1f,Glass);
             Box(0,2.66f,.36f,1.96f,.16f,.94f,Teal,pitch:15);
+            // Letter slots, porch lights and window boxes.
+            Box(0,1.14f,.145f,.51f,.11f,.05f,Mustard);
+            Box(-.48f,.87f,.17f,.1f,.19f,.09f,Gold);
+            Box(.96f,1.94f,.11f,.23f,.37f,.21f,Ink);
+            Box(.96f,1.93f,.22f,.15f,.24f,.09f,Warm);
             foreach(int s in Sides)
             {
+                if ((i+s)%3==0)
+                {
+                    float x=w*.31f*s;
+                    Box(x,.78f,.35f,w*.23f,.31f,.51f,Terracotta);
+                    for(int j=-2;j<=2;j++)
+                    {
+                        float dx=x+j*w*.043f;
+                        Drum(dx,.91f,.38f,.14f,.17f,.19f,Leaf,5);
+                        Drum(dx,1.07f,.38f,.08f,.1f,.11f,j%2==0 ? Blush:Gold,5);
+                    }
+                }
                 for(int j=0;j<lot.Floors;j++)
                 {
                     Window(w*.31f*s,1.53f+j*3.05f,0,1,w*.19f,(j+i+s)%4==0);

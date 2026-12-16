@@ -5,7 +5,7 @@ namespace Schedule2.Bellhaven
 {
     internal sealed partial class StreetMesh
     {
-        // The market runs uphill from the ticket machine. Its tents face the
+        // The market runs uphill from the auction shed. Its tents face the
         // footpath, leaving the lane clear where it crosses the procession.
         private void Harbour()
         {
@@ -22,7 +22,7 @@ namespace Schedule2.Bellhaven
             }
             Box(0,4.16f,0,7.52f,.23f,.56f,Teal);
             Label(0,4.8f,-.28f,6.46f,.88f,"B E L L H A V E N");
-            Label(0,4.8f,.28f,6.57f,.86f,"TRAM 03   •   HYLAND",1);
+            Label(0,4.8f,.28f,6.57f,.86f,"NETTER'S QUAY",1);
             StringLights(new Vector3(-3.5f,4,0),new Vector3(3.5f,4,0),true);
             LightAt(0,4.36f,-.81f);
             Frame();
@@ -42,7 +42,7 @@ namespace Schedule2.Bellhaven
             Tables(-59,-42,18,Red);
             Tables(-75,-29,30,Teal);
             Bench(-73,-42,132);
-            Frame(-97,-39,65);
+            Frame(-97,-40,65);
             Drum(0,0,0,4.8f,4.3f,1.2f,Rock);
             Solid("West light",new Vector3(0,9,0),new Vector3(6.8f,18,6.8f));
             for(int i=0;i<6;i++)

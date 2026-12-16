@@ -43,9 +43,6 @@ namespace Schedule2.Bellhaven
         private readonly Vector3[] _nearest = new Vector3[8];
         private Vector3 _lastPlayer = Vector3.positiveInfinity;
         private readonly List<(Vector3 at, GameObject obj)> _signs = new();
-        internal Transform Mainland { get; private set; } = null!;
-        internal Transform Platform { get; private set; } = null!;
-
         internal StreetMesh(Transform root)
         {
             _root = root;
