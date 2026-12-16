@@ -32,9 +32,6 @@ namespace Schedule2.Bellhaven
 
         private readonly Transform _root;
         private readonly List<Object> _assets = new();
-        private readonly List<Vector3> _points = new();
-        private readonly List<Vector2> _uv = new();
-        private readonly List<int> _faces = new();
         private readonly Material _paint;
         private readonly Material _glow;
         private readonly List<Vector3> _lampSites = new();
@@ -46,6 +43,8 @@ namespace Schedule2.Bellhaven
         internal StreetMesh(Transform root)
         {
             _root = root;
+            for (int i = 0; i < _batches.Length; i++) _batches[i] = new Batch();
+            ReadFinishes();
             var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard")
                 ?? throw new InvalidOperationException("Missing world shader");
             _paint = new Material(shader) { name = "Bellhaven • enamel" };
@@ -83,41 +82,39 @@ namespace Schedule2.Bellhaven
             return obj.transform;
         }
 
-        private Transform Flush(string name, bool illuminated = true, bool ground = false)
+        private Transform Flush(string name, bool illuminated = true, bool ground = false, bool collisionOnly = false,
+            bool holdMasonry = false)
         {
-            if (_points.Count == 0) throw new InvalidOperationException("Empty Bellhaven mesh " + name);
-            var mesh = new Mesh { name = name };
-            _assets.Add(mesh);
-            if (_points.Count >= 65535) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
-            GameBridge.SetUnityArray(mesh, "vertices", _points.ToArray());
-            GameBridge.SetUnityArray(mesh, "uv", _uv.ToArray());
-            GameBridge.SetUnityArray(mesh, "triangles", _faces.ToArray());
-            mesh.RecalculateNormals();
-            mesh.RecalculateBounds();
-            var go = Node(name, Vector3.zero).gameObject;
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            if (ground) go.AddComponent<MeshCollider>().sharedMesh = mesh;
-            var renderer = go.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = illuminated ? _glow : _paint;
-            renderer.allowOcclusionWhenDynamic = false;
-            _points.Clear();
-            _uv.Clear();
-            _faces.Clear();
-            return go.transform;
-        }
-
-        private void Face(int c, Vector3 a, Vector3 b, Vector3 d, Vector3? e = null)
-        {
-            var uv = new Vector2((c + .5f) / Palette.Length, .5f);
-            int start = _points.Count;
-            _points.Add(a); _points.Add(b); _points.Add(d);
-            _uv.Add(uv); _uv.Add(uv); _uv.Add(uv);
-            _faces.Add(start); _faces.Add(start + 1); _faces.Add(start + 2);
-            if (e.HasValue)
+            Transform? first = null;
+            foreach (var batch in _batches)
             {
-                _points.Add(e.Value); _uv.Add(uv);
-                _faces.Add(start); _faces.Add(start + 2); _faces.Add(start + 3);
+                if (batch.Vertices.Count == 0 || (holdMasonry && batch.Shared != null)) continue;
+                var mesh = new Mesh { name = name };
+                _assets.Add(mesh);
+                if (batch.Vertices.Count >= 65535) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+                GameBridge.SetUnityArray(mesh, "vertices", batch.Vertices.ToArray());
+                if (!collisionOnly) GameBridge.SetUnityArray(mesh, "uv", batch.UV.ToArray());
+                GameBridge.SetUnityArray(mesh, "triangles", batch.Indices.ToArray());
+                mesh.RecalculateBounds();
+                var node = Node(name, Vector3.zero);
+                first ??= node;
+                var go = node.gameObject;
+                if (ground) go.AddComponent<MeshCollider>().sharedMesh = mesh;
+                if (!collisionOnly)
+                {
+                    mesh.RecalculateNormals();
+                    if (batch.Shared != null) mesh.RecalculateTangents();
+                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    var renderer = go.AddComponent<MeshRenderer>();
+                    renderer.sharedMaterial = batch.Shared ?? (illuminated ? _glow : _paint);
+                    renderer.allowOcclusionWhenDynamic = false;
+                    if (!ground) mesh.UploadMeshData(true);
+                }
+                batch.Vertices.Clear();
+                batch.UV.Clear();
+                batch.Indices.Clear();
             }
+            return first ?? throw new InvalidOperationException("Empty Bellhaven mesh " + name);
         }
 
         // Use the same street-local frame for a shop, all of its trim, text
@@ -141,23 +138,23 @@ namespace Schedule2.Bellhaven
         }
 
         private void Box(float x, float y, float z, float w, float h, float d, int c, bool solid = false,
-            float yaw = 0, float roll = 0, float pitch = 0)
+            float yaw = 0, float roll = 0, float pitch = 0, Finish finish = Finish.Paint, bool bottom = true)
         {
             var o = WorldPoint(x, y, z);
-            var rot = _basis * Quaternion.Euler(pitch, yaw, roll);
+            var rot = pitch == 0 && yaw == 0 && roll == 0 ? _basis : _basis * Quaternion.Euler(pitch, yaw, roll);
             var r = rot * new Vector3(w * .5f, 0, 0);
             var u = rot * new Vector3(0, h * .5f, 0);
             var f = rot * new Vector3(0, 0, d * .5f);
-            Face(c, o-r-u-f, o-r+u-f, o+r+u-f, o+r-u-f);
-            Face(c, o+r-u+f, o+r+u+f, o-r+u+f, o-r-u+f);
-            Face(c, o+r-u-f, o+r+u-f, o+r+u+f, o+r-u+f);
-            Face(c, o-r-u+f, o-r+u+f, o-r+u-f, o-r-u-f);
-            Face(c, o-r+u-f, o-r+u+f, o+r+u+f, o+r+u-f);
-            Face(c, o-r-u+f, o-r-u-f, o+r-u-f, o+r-u+f);
+            Face(c, o-r-u-f, o-r+u-f, o+r+u-f, o+r-u-f, finish);
+            Face(c, o+r-u+f, o+r+u+f, o-r+u+f, o-r-u+f, finish);
+            Face(c, o+r-u-f, o+r+u-f, o+r+u+f, o+r-u+f, finish);
+            Face(c, o-r-u+f, o-r+u+f, o-r+u-f, o-r-u-f, finish);
+            Face(c, o-r+u-f, o-r+u+f, o+r+u+f, o+r+u-f, finish);
+            if (bottom) Face(c, o-r-u+f, o-r-u-f, o+r-u-f, o+r-u+f, finish);
             if (solid) Solid("Bellhaven structure", new Vector3(x,y,z), new Vector3(w, h, d)).localRotation = rot;
         }
 
-        private void Drum(float x, float y, float z, float radius, float top, float h, int c, int sides = 10)
+        private void Drum(float x, float y, float z, float radius, float top, float h, int c, int sides = 10, bool bottom = true)
         {
             var a = WorldPoint(x, y, z);
             var b = a + Vector3.up * h;
@@ -165,10 +162,20 @@ namespace Schedule2.Bellhaven
             for (int i = 1; i <= sides; i++)
             {
                 float angle = i * Mathf.PI * 2 / sides;
-                var next = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
-                Face(c, a + prev * radius, b + prev * top, b + next * top, a + next * radius);
-                if (top > 0) Face(c, b, b + next * top, b + prev * top);
-                Face(c, a, a + prev * radius, a + next * radius);
+                var next = i == sides ? Vector3.right : new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
+                if (top == 0) Face(c, a + prev * radius, b, a + next * radius);
+                else
+                {
+                    if (radius == 0) Face(c, a, b + prev * top, b + next * top);
+                    else Face(c, a + prev * radius, b + prev * top, b + next * top, a + next * radius);
+                }
+                // A fan from the rim needs two fewer triangles per cap. Leave
+                // off the underside of structures rooted in ground or seabed.
+                if (i > 1 && i < sides)
+                {
+                    if (top > 0) Face(c, b + Vector3.right * top, b + next * top, b + prev * top);
+                    if (bottom && radius > 0) Face(c, a + Vector3.right * radius, a + prev * radius, a + next * radius);
+                }
                 prev = next;
             }
         }
@@ -184,9 +191,14 @@ namespace Schedule2.Bellhaven
         }
 
         // Share eight shadowless lamps across the entire island.
+        private bool _outOfRange;
+
         internal void Refresh(Vector3 player)
         {
+            bool distant = player.x < Core.Bellhaven.BellhavenPlan.RoadStart - 75;
+            if (distant && _outOfRange) return;
             if ((player - _lastPlayer).sqrMagnitude < 1) return;
+            _outOfRange = distant;
             _lastPlayer = player;
             foreach (var (at, sign) in _signs)
             {

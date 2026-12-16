@@ -16,6 +16,7 @@ namespace Schedule2.Bellhaven
     internal sealed class TownSites : IDisposable
     {
         private readonly Transform _root;
+        private readonly object?[] _homes = new object?[People.Length];
         private readonly object?[] _sites = new object?[People.Length];
         private readonly NPC?[] _npcs = new NPC?[People.Length];
         private readonly Action?[] _introductions = new Action?[People.Length];
@@ -73,16 +74,22 @@ namespace Schedule2.Bellhaven
             foreach (var p in People)
             {
                 float direction = p.Address.Yaw;
-                var at = p.Dealer ? p.Address.At(0, .1f) : p.Meeting;
-                var node = Anchor(_root, p.MeetingName, Town.At(at), direction);
-                node.gameObject.SetActive(false);
-                var site = p.Dealer ? House(node, p, direction) : Meeting(node, p, direction);
-                _sites[p.Index] = site;
-                node.gameObject.SetActive(true);
+                var house = Anchor(_root, p.HomeName, Town.At(p.Address.At(0, .1f)), direction);
+                house.gameObject.SetActive(false);
+                var home = House(house, p, direction);
+                _homes[p.Index] = home;
+                house.gameObject.SetActive(true);
                 // Awakening normally registers the wrapper. Handle a scene loaded
                 // before the corresponding S1API patch was attached as well.
-                if (p.Dealer ? Building.GetByName(p.District.House) == null : DeliveryLocation.GetByGuid(p.LocationId) == null)
-                    Registry(p, site, "Register");
+                if (Building.GetByName(p.HomeName) == null) Registry(typeof(Building), home, "Register");
+                if (p.Dealer) continue;
+
+                var node = Anchor(_root, p.MeetingName, Town.At(p.Meeting), direction);
+                node.gameObject.SetActive(false);
+                var site = Meeting(node, p, direction);
+                _sites[p.Index] = site;
+                node.gameObject.SetActive(true);
+                if (DeliveryLocation.GetByGuid(p.LocationId) == null) Registry(typeof(DeliveryLocation), site, "Register");
             }
         }
 
@@ -100,7 +107,7 @@ namespace Schedule2.Bellhaven
         private static object House(Transform node, Resident p, float direction)
         {
             var building = Add(node.gameObject, "ScheduleOne.Map.NPCEnterableBuilding");
-            Set(building, "BuildingName", p.District.House);
+            Set(building, "BuildingName", p.HomeName);
             Set(building, "BakedGUID", p.HouseId);
             var doorNode = Anchor(node, "Front door", node.position + Vector3.up * 1.25f + node.forward * .14f, direction);
             doorNode.gameObject.AddComponent<BoxCollider>().size = new Vector3(1.5f, 2.5f, .24f);
@@ -117,14 +124,14 @@ namespace Schedule2.Bellhaven
             return building;
         }
 
-        private static void Registry(Resident p, object site, string action) =>
-            AccessTools.Method(p.Dealer ? typeof(Building) : typeof(DeliveryLocation), action, new[] { typeof(object) })
+        private static void Registry(Type wrapper, object site, string action) =>
+            AccessTools.Method(wrapper, action, new[] { typeof(object) })
                 ?.Invoke(null, new[] { site });
 
         internal void Bind(NPC npc, Resident p)
         {
             int i = p.Index;
-            if (_sites[i] is not { } site || npc.gameObject == null || ReferenceEquals(_npcs[i], npc)) return;
+            if ((p.Dealer ? _homes[i] : _sites[i]) is not { } site || npc.gameObject == null || ReferenceEquals(_npcs[i], npc)) return;
             try
             {
                 if (p.Dealer)
@@ -226,14 +233,21 @@ namespace Schedule2.Bellhaven
         {
             var deregister = (GameBridge.GetGameType("GUIDManager") ?? GameBridge.GetGameType("Il2Cpp.GUIDManager")) is { } registry
                 ? AccessTools.Method(registry, "DeregisterObject") : null;
+            void Remove(Type wrapper, object? value)
+            {
+                if (value is Component site && site != null)
+                {
+                    Registry(wrapper, site, "Unregister");
+                    deregister?.Invoke(null, new object[] { site });
+                }
+            }
             foreach (var p in People)
             {
                 try
                 {
                     Unlisten(p.Index);
-                    if (_sites[p.Index] is not Component site || site == null) continue;
-                    Registry(p, site, "Unregister");
-                    deregister?.Invoke(null, new object[] { site });
+                    Remove(typeof(DeliveryLocation), _sites[p.Index]);
+                    Remove(typeof(Building), _homes[p.Index]);
                 }
                 catch (Exception ex) { Town.Warn("Unload " + p.Id, ex); }
             }

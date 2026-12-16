@@ -21,12 +21,24 @@ namespace Schedule2.Bellhaven
             (Brick,Teal,Tar),(Rust,Cream,Tile),(Truffle,Mustard,Copper)
         };
 
+        // Glass and painted strips sit on a solid frame. Build just the
+        // exposed face, oriented outwards even on rear and side elevations.
+        private void Pane(float x,float y,float z,float width,float height,int color,int face,bool side=false)
+        {
+            var mid = WorldPoint(x,y,z);
+            var across = _basis * (side ? Vector3.back : Vector3.right) * (face * width/2);
+            var up = Vector3.up * (height/2);
+            Face(color,mid+across-up,mid+across+up,mid-across+up,mid-across-up);
+        }
+
         private void Window(float x,float y,float z,int face,float width,bool lit)
         {
             Box(x,y,z+face*.05f,width+.18f,1.68f,.13f,Ink);
-            Box(x,y,z+face*.13f,width,1.52f,.07f,lit ? Warm:Glass);
-            Box(x,y,z+face*.19f,.075f,1.55f,.06f,Slate);
-            Box(x,y+.33f,z+face*.19f,width,.06f,.06f,Slate);
+            Pane(x,y,z+face*.135f,width,1.52f,lit ? Warm:Glass,face);
+            // A darker transom and offset mullions give the window depth.
+            Pane(x,y+.55f,z+face*.15f,width,.37f,lit ? Cream : Denim,face);
+            Pane(x,y,z+face*.169f,.075f,1.55f,Slate,face);
+            Pane(x,y+.33f,z+face*.188f,width,.08f,Slate,face);
             Box(x,y-.85f,z+face*.16f,width+.29f,.12f,.3f,Chalk);
         }
 
@@ -37,22 +49,35 @@ namespace Schedule2.Bellhaven
             var (wall,trim,roof)=Paint[p.Index];
             float w=lot.Width,d=lot.Depth,h=4.46f+2.85f*(lot.Floors-1);
             Frame(lot.Front.x,lot.Front.z,lot.Yaw,Ground(lot.Front.x,lot.Front.z));
-            Box(0,h*.5f,-d*.5f,w,h,d,wall,true);
-            Box(0,.28f,-d*.5f,w+.1f,.56f,d+.1f,zone==2 ? Wood:Slate);
+            var finish = wall switch
+            {
+                Brick or Rust or Truffle => Finish.Warehouse,
+                Clay or Terracotta or Red => Finish.Brickwork,
+                _ => Finish.Paint
+            };
+            Box(0,h*.5f,-d*.5f,w,h,d,wall,true,finish:finish,bottom:false);
+            Box(0,.28f,-d*.5f,w+.1f,.56f,d+.1f,zone==2 ? Wood:Slate, finish:zone==2 ? Finish.Paint : Finish.Quay,bottom:false);
             Box(0,h,-d*.5f,w+.28f,.28f,d+.32f,roof);
-            Box(0,1.28f,.05f,1.8f,2.58f,.11f,Truffle);
+            Box(0,1.28f,.05f,1.8f,2.58f,.11f,Truffle,bottom:false);
             Box(0,1.21f,.13f,1.53f,2.42f,.12f,zone==1?Teal:Wood);
             Box(0,1.76f,.22f,1.24f,1.1f,.09f,Glass);
             Box(-.52f,1,.27f,.16f,.27f,.1f,Gold);
-            Box(0,.11f,.35f,2.13f,.17f,.71f,Stone);
+            Box(0,.11f,.37f,2.13f,.17f,.71f,Stone);
+            Pane(0,2.12f,.281f,1.23f,.05f,trim,1);
+            Pane(0,.52f,.215f,1.35f,.12f,zone==3 ? Steel : Mustard,1);
+            if (p.Dealer)
+            {
+                Box(.57f,1.86f,.31f,.43f,.42f,.13f,Ink);
+                Pane(.57f,1.86f,.394f,.27f,.27f,Warm,1);
+            }
             Box(0,1.22f,-d-.04f,1.52f,2.44f,.14f,Tile);
             Box(0,2.55f,-d-.23f,1.92f,.13f,.5f,Ink);
 
             foreach(int s in Sides)
             {
                 float edge=s*(w*.5f-.19f);
-                Box(edge,h/2,.09f,.29f,h,.25f,zone==3?Truffle:Canvas);
-                Box(edge,h/2,-d-.12f,.14f,h,.18f,Steel);
+                Box(edge,h/2,.09f,.29f,h+.08f,.25f,zone==3?Truffle:Canvas,bottom:false);
+                Box(edge,h/2,-d-.12f,.14f,h-.08f,.18f,Steel);
                 float center=s*(w*.25f+.33f);
                 Window(center,1.54f,0,1,w*.5f-1.86f,(p.Index+s)%4==0);
                 if(zone==2 || (zone==0 && i%3==0))
@@ -61,7 +86,7 @@ namespace Schedule2.Bellhaven
                     for(int plant=0;plant<6;plant++)
                     {
                         float u=center+(plant-2.5f)*(w*.5f-1.94f)/5;
-                        Drum(u,.82f,.36f,.2f,.23f,.25f,plant%2==0 ? Leaf:Jade,5);
+                        Drum(u,.82f+.04f*(plant%2),.36f,.2f,.23f,.25f,plant%2==0 ? Leaf:Jade,5,bottom:false);
                         Drum(u,1.04f,.38f,.11f,.1f,.16f,(plant+i)%2==0?Gold:Magenta,5);
                     }
                 }
@@ -75,8 +100,8 @@ namespace Schedule2.Bellhaven
                     {
                         float sx=s*w*.5f,z=-d*(.25f+.5f*bay);
                         Box(sx+s*.04f,y,z,.12f,1.77f,d*.3f,Ink);
-                        Box(sx+s*.13f,y,z,.09f,1.55f,d*.3f-.18f,(i+bay+floor)%6==0?Warm:Glass);
-                        Box(sx+s*.17f,y+.36f,z,.08f,.09f,d*.3f,Tile);
+                        Pane(sx+s*.12f,y,z,d*.3f-.18f,1.55f,(i+bay+floor)%6==0?Warm:Glass,s,true);
+                        Pane(sx+s*.14f,y+.36f,z,d*.3f,.09f,Tile,s,true);
                     }
                     if(floor==0) continue;
                     float upper=2.75f+floor*2.85f;
@@ -113,7 +138,7 @@ namespace Schedule2.Bellhaven
             else
             {
                 Box(0,2.84f,.86f,w-.24f,.21f,1.81f,Slate);
-                Box(0,2.86f,1.8f,w-.24f,.14f,.11f,trim);
+                Box(0,2.86f,1.8f,w-.18f,.14f,.11f,trim);
                 if(zone==1) for(int j=-4;j<=4;j++) Box(j*w*.1f,2.67f,1.77f,.12f,.12f,.16f,Lemon);
             }
             if(zone==3 && i%2==0)
@@ -121,8 +146,8 @@ namespace Schedule2.Bellhaven
                 for(int k=0;k<3;k++)
                 {
                     float dz=d/3;
-                    Box(0,h+.71f,-(k+.5f)*dz,w,.17f,dz*1.11f,roof,pitch:-25);
-                    Box(0,h+.68f,-k*dz,w,1.27f,.12f,Glass);
+                    Box(0,h+.71f,-(k+.5f)*dz,w+.16f,.17f,dz*1.11f,roof,pitch:-25);
+                    Box(0,h+.68f,-k*dz,w-.12f,1.27f,.12f,Glass);
                 }
             }
             else if(zone==2 || (zone==0 && i%3!=1) || (zone==3 && i==3))
@@ -134,10 +159,11 @@ namespace Schedule2.Bellhaven
                     Vector3 e=WorldPoint(side*w/2,h,0);
                     Vector3 f=WorldPoint(side*w/2,h,-d);
                     Vector3 g=WorldPoint(side*w/2,h+rise,-d/2);
-                    Face(wall,e,f,g); Face(wall,g,f,e);
+                    if(side>0) Face(wall,e,f,g,finish:finish);
+                    else Face(wall,g,f,e,finish:finish);
                 }
                 Box(0,h+rise,-d*.5f,w+.52f,.2f,.28f,Truffle);
-                Box(w*.27f,h+rise*.6f,-d*.56f,.62f,rise+1.6f,.71f,Brick);
+                Box(w*.27f,h+rise*.6f,-d*.56f,.62f,rise+1.6f,.71f,Brick,finish:Finish.Warehouse);
                 Box(w*.27f,h+rise*1.1f+.76f,-d*.56f,.79f,.19f,.83f,Tar);
                 if(zone==2 && lot.Floors>1)
                 {
@@ -217,13 +243,22 @@ namespace Schedule2.Bellhaven
             float x=width*.5f;
             for(int band=0;band<6;band++)
                 Box(x+.04f,1.2f+band*.88f,-depth/2,.081f,.8f,depth-.52f,Bunting[band]);
-            for(int k=0;k<32;k++)
+            // Joined annuli replace overlapping rectangular spokes. Grooves,
+            // the coloured label and the rim share their exact boundaries.
+            Vector3 Ring(int i,float radius,float front)
             {
-                float a=k*Mathf.PI/16;
-                float u=Mathf.Cos(a), v=Mathf.Sin(a);
-                Box(x+.16f,3.6f+u*1.25f,-depth/2+v*1.25f,.19f,2.51f,.55f,Ink,pitch:k*11.25f);
-                Box(x+.27f,3.6f+u*1.93f,-depth/2+v*1.93f,.09f,.071f,.4f,Slate,pitch:k*11.25f);
-                Box(x+.29f,3.6f+u*.5f,-depth/2+v*.5f,.12f,1.04f,.21f,Magenta,pitch:k*11.25f);
+                float a=i%32*Mathf.PI/16;
+                return WorldPoint(x+front,3.6f+Mathf.Cos(a)*radius,-depth/2+Mathf.Sin(a)*radius);
+            }
+            for(int i=0;i<32;i++)
+            {
+                void Band(float inner,float outer,int color) => Face(color,Ring(i,inner,.27f),
+                    Ring(i,outer,.27f),Ring(i+1,outer,.27f),Ring(i+1,inner,.27f));
+                Face(Magenta,Ring(i,0,.27f),Ring(i,1,.27f),Ring(i+1,1,.27f));
+                Band(1,1.9f,Ink);
+                Band(1.9f,1.97f,Slate);
+                Band(1.97f,2.5f,Ink);
+                Face(Ink,Ring(i,2.5f,.27f),Ring(i,2.5f,.066f),Ring(i+1,2.5f,.066f),Ring(i+1,2.5f,.27f));
             }
             Box(x+.38f,3.6f,-depth/2,.17f,.33f,.33f,Chalk,roll:0,pitch:45);
         }
@@ -232,7 +267,7 @@ namespace Schedule2.Bellhaven
         {
             for(int i=0;i<3;i++)
             {
-                Box(0,height+.61f+i,-3.4f,12-i*3,1.13f,5,Plum);
+                Box(0,height+.61f+i,-3.4f,12-i*3,1,5,Plum,bottom:false);
                 Box(0,height+1+i,-3.4f,12.15f-i*3,.13f,5.06f,i%2==0?Pink:Ice);
             }
             Box(0,height-.15f,.54f,3.4f,9.14f,1.28f,Ink);

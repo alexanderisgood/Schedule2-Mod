@@ -18,7 +18,7 @@ namespace Schedule2.Bellhaven
             return ((value>>22)^value)%65536u/65536f;
         }
 
-        internal void Build(Func<float,float> ridgeHeight)
+        internal void Build(Func<float,float> ridgeHeight, bool laundry = false)
         {
             Terrain();
             CoastRoad(ridgeHeight);
@@ -31,7 +31,10 @@ namespace Schedule2.Bellhaven
                 {
                     var p=People[zone*PeoplePerWard+j];
                     Shop(p);
-                    if(j==5 || j==CustomersPerWard) Flush(p.District.Name+" • "+p.MeetingName);
+                    // Keep dense details local to each block, but batch the
+                    // handful of native masonry faces per material town-wide.
+                    if(j==5 || j==CustomersPerWard)
+                        Flush(p.District.Name+" • "+p.MeetingName,holdMasonry:p.Index!=People.Length-1);
                 }
                 Frame();
             }
@@ -47,12 +50,14 @@ namespace Schedule2.Bellhaven
             Works();
             Frame();
             Flush("Railhead and shipyard");
-            Gardens();
+            Gardens(laundry);
             Frame();
             Flush("Verge planting");
+            FinishPaving();
             FishMarket();
             Frame();
             Flush("Netter’s Quay • weigh house");
+            _batches = Array.Empty<Batch>();
             for(int i=0;i<_nearest.Length;i++)
             {
                 var lamp=Node("Street lighting",Vector3.zero).gameObject.AddComponent<Light>();

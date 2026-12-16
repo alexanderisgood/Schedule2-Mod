@@ -9,8 +9,8 @@ namespace Schedule2.Bellhaven
         // and all bridge approaches. Only the canopy varies between sites.
         private static readonly Point[][] Groves = {
             new Point[] {
-                (-86,-19),(-89,-38),(-7,-37),(-25,-68),(-65,-60),(-7,-43),(-101,-26),(-76,-44),
-                (-9,-28),(-21,-62),(-12,-65),(-66,-46),(-40,-11),(-61,-65),(-86,-44),(-92,-49),
+                (-86,-19),(-89,-38),(-7,-37),(-25,-68),(-67,-63),(-7,-43),(-101,-26),(-76,-44),
+                (-9,-28),(-21,-62),(-12,-65),(-64,-66),(-40,-11),(-61,-65),(-86,-44),(-92,-49),
                 (-70,-52),(-54,-53),(-25,-54),(-73,-9),(-101,-48),(-41,-19),(-62,-27),(-73,-36),
                 (-99,-25),(-17,-27),(-62,-33),
             },
@@ -44,9 +44,47 @@ namespace Schedule2.Bellhaven
             },
         };
 
-        private void Gardens()
+        private GameObject? _footprint;
+
+        // The property is a sibling of our NavMeshSurface. Reserve the lot
+        // during the one-time bake, then let the native door and steps handle
+        // player collision. No permanent box collider across the entrance.
+        internal void ReleaseFootprint()
         {
-            for(int i=0;i<Terraces.Length;i++) Cottage(Terraces[i],i);
+            if (_footprint == null) return;
+            _footprint.SetActive(false);
+            UnityEngine.Object.Destroy(_footprint);
+            _footprint = null;
+        }
+
+        private void LaundryFront()
+        {
+            var lot = Laundry;
+            Frame(lot.Front.x, lot.Front.z, lot.Yaw);
+            _footprint = Solid(LaundryName, new Vector3(0, 2.5f, -lot.Depth/2),
+                new Vector3(lot.Width, 5, lot.Depth)).gameObject;
+            Box(0,4,.11f,5.22f,1.16f,.19f,Teal);
+            Box(0,4,.216f,5,.98f,.04f,Ink);
+            Label(-.39f,4,.268f,3.85f,1,"HIGH TIDE LAUNDRY",1);
+            // A porthole with a wave and two bubbles on the fascia.
+            for (int i=0; i<12; i++)
+            {
+                float angle = i * Mathf.PI / 6;
+                Box(1.99f + .33f*Mathf.Cos(angle), 4 + .33f*Mathf.Sin(angle), .26f,
+                    .06f,.18f,.04f, Ice, roll:i*30);
+            }
+            Box(1.99f,3.92f,.26f,.46f,.064f,.05f,Aqua,roll:10);
+            Box(1.9f,4.09f,.26f,.12f,.12f,.05f,Chalk,roll:45);
+            Box(2.07f,4.16f,.26f,.08f,.08f,.05f,Mint,roll:45);
+            Box(0,4.6f,.24f,5.38f,.1f,.64f,Teal);
+            Box(0,4.53f,.51f,5.22f,.06f,.05f,Ice);
+            LightAt(0,3.37f,1.12f);
+        }
+
+        private void Gardens(bool laundry)
+        {
+            if (laundry) LaundryFront();
+            for(int i=laundry ? 1 : 0;i<Terraces.Length;i++) Cottage(Terraces[i],i);
             Flush("Back lane cottages");
             for(int zone=0;zone<Groves.Length;zone++)
             {
@@ -102,8 +140,8 @@ namespace Schedule2.Bellhaven
             Frame(p.x,p.z,lot.Yaw,Ground(p.x,p.z));
             int wall=i switch { 1 or 4 or 10=>Sky, 3 or 6=>Clay, 5 or 11=>Cream, 8 or 12=>Blush, 0 or 13=>Jade, _=>Chalk };
             float w=lot.Width,d=lot.Depth,h=lot.Floors*3.01f+.66f;
-            Box(0,h*.5f,-d*.5f,w,h,d,wall,true);
-            Box(0,.28f,-d*.5f,w+.15f,.58f,d+.14f,Slate);
+            Box(0,h*.5f,-d*.5f,w,h,d,wall,true,bottom:false);
+            Box(0,.28f,-d*.5f,w+.15f,.58f,d+.14f,Slate,bottom:false);
             Box(0,1.27f,.04f,1.4f,2.56f,.18f,Wood);
             Box(0,1.85f,.15f,1,.77f,.1f,Glass);
             Box(0,2.66f,.36f,1.96f,.16f,.94f,Teal,pitch:15);
@@ -117,7 +155,7 @@ namespace Schedule2.Bellhaven
                 if ((i+s)%3==0)
                 {
                     float x=w*.31f*s;
-                    Box(x,.78f,.35f,w*.23f,.31f,.51f,Terracotta);
+                    Box(x,.78f,.42f,w*.23f,.31f,.51f,Terracotta);
                     for(int j=-2;j<=2;j++)
                     {
                         float dx=x+j*w*.043f;
@@ -130,7 +168,7 @@ namespace Schedule2.Bellhaven
                     Window(w*.31f*s,1.53f+j*3.05f,0,1,w*.19f,(j+i+s)%4==0);
                     Window(w*.26f*s,1.53f+j*3.05f,-d,-1,w*.18f,(i+j+s+1)%4==0);
                     Box(s*w*.5f,1.57f+j*3,-d*.36f,.12f,1.42f,1.84f,Ink);
-                    Box(s*(w*.5f+.07f),1.57f+j*3,-d*.36f,.09f,1.26f,1.62f,Glass);
+                    Pane(s*(w*.5f+.09f),1.57f+j*3,-d*.36f,1.62f,1.26f,Glass,s,true);
                 }
                 Box(s*w*.25f,h+w*.145f,-d*.5f,w*.61f,.24f,d+.57f,i%3==0 ? Teal:i%2==0 ? Tile:Rust,roll:-30*s);
                 float z=s<0?-d:0;
@@ -138,7 +176,7 @@ namespace Schedule2.Bellhaven
                 Face(wall,a,b,c);
                 Face(wall,c,b,a);
                 Box(0,h+.54f,z,.82f,.75f,.21f,Wood);
-                Box(s*(w*.5f-.12f),h/2,.05f,.18f,h,.2f,Oak);
+                Box(s*(w*.5f-.12f),h/2,.05f,.18f,h+.08f,.2f,Oak,bottom:false);
             }
             Box(-w*.23f,h+.25f*w,-d*.64f,.8f,w*.36f,.76f,Brick);
             Box(-w*.23f,h+.43f*w,-d*.64f,.95f,.15f,.91f,Ink);
@@ -172,12 +210,12 @@ namespace Schedule2.Bellhaven
             float size=.8f+Noise(i+21)*.59f;
             bool orchard=zone==2, palm=zone==1 && p.x>28 && i%3!=0;
             float y=Ground(p.x,p.z);
-            if(orchard) Oval(p,2.2f*size,1.84f*size,i%4==0 ? Grass:Moss,.009f+i*.000006f,9);
-            else if(!palm) Oval(p,1.64f,1.44f,Moss,.011f,10);
+            if(orchard) Oval(p,2.2f*size,1.84f*size,i%4==0 ? Grass:Moss,9,9);
+            else if(!palm) Oval(p,1.64f,1.44f,Moss,11,10);
             Frame(p.x,p.z,i*137.5f,y);
             float h=(palm?6.2f:3.47f)*size;
             Solid("Tree",new Vector3(0,1.33f,0),new Vector3(.59f,3.05f,.59f));
-            Drum(0,-.34f,0,.35f*size,.165f*size,h+.4f,palm ? Oak:Bark,7);
+            Drum(0,-.34f,0,.35f*size,.165f*size,h+.4f,palm ? Oak:Bark,7,bottom:false);
             if(palm)
             {
                 for(int j=0;j<9;j++)
@@ -188,10 +226,15 @@ namespace Schedule2.Bellhaven
                     Vector3 far=tip+axis*3.14f-Vector3.up*(.84f-Noise(j+i)*1.1f);
                     Vector3 side=Vector3.Cross(axis,Vector3.up)*.59f;
                     int color=j%3==0 ? Apple:j%2==0 ? Leaf:Jade;
+                    var ridge=elbow+Vector3.up*.24f;
                     foreach(int s in Sides)
                     {
-                        Face(color,tip,elbow-side*s,far,elbow+Vector3.up*.24f);
-                        Face(color,elbow+Vector3.up*.24f,far,elbow-side*s,tip);
+                        // Both sides of a folded frond must use the same diagonal.
+                        var edge=elbow-side*s;
+                        Face(color,tip,edge,ridge);
+                        Face(color,ridge,edge,far);
+                        Face(color,ridge,edge,tip);
+                        Face(color,far,edge,ridge);
                     }
                 }
                 for(int k=0;k<4;k++) Drum(k%2*.4f-.2f,h-.36f,k/2*.4f-.2f,.19f,.26f,.54f,Wood,6);
@@ -199,7 +242,7 @@ namespace Schedule2.Bellhaven
             else if(orchard && (i%4==0 || p.x< -87))
             {
                 for(int j=0;j<3;j++)
-                    Drum(0,(1.7f+j*1.68f)*size,0,(2.57f-.41f*j)*size,.09f,(4.32f-.29f*j)*size,
+                    Drum(0,(1.7f+j*1.68f)*size,0,(2.57f-.41f*j)*size,0,(4.32f-.29f*j)*size,
                         j==0?Pine:j==1?Jade:Leaf,8);
             }
             else

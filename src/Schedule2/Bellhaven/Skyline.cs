@@ -106,8 +106,16 @@ namespace Schedule2.Bellhaven
             for(int i=-6;i<=6;i++)
             {
                 float a=i*.219f;
-                Beam(new Vector3(0,1,-2),new Vector3(Mathf.Sin(a)*7.4f,1+Mathf.Cos(a)*7.4f,-2),1.21f,
-                    i%2==0 ? Blush:Magenta);
+                // Folded shell, each strip uses the preceding strip's edge.
+                Vector3 Shell(float t,float z,float r) => WorldPoint(Mathf.Sin(t)*r,1+Mathf.Cos(t)*r,z);
+                var centre=WorldPoint(0,1,-1.45f);
+                var left=Shell(a-.1095f,-2,7.28f);
+                var right=Shell(a+.1095f,-2,7.28f);
+                var tip=Shell(a,-1.45f,7.68f);
+                Face(Blush,centre,tip,left);
+                Face(Magenta,centre,right,tip);
+                Face(Blush,left,tip,centre);
+                Face(Magenta,tip,right,centre);
                 Box(Mathf.Sin(a)*7.4f,1+Mathf.Cos(a)*7.4f,-1.45f,.57f,.57f,.43f,Lemon,roll:-a*57.296f);
             }
             Box(0,3.9f,-.9f,6.6f,1.71f,.35f,Ink);
@@ -182,7 +190,8 @@ namespace Schedule2.Bellhaven
                 {
                     Point p=corner+(end-corner)*(i/16f);
                     Point q=corner+(end-corner)*((i+1)/16f);
-                    Beam(At(p,.25f),At(q,.25f),.51f,Noise(i+j*141)<.45f ? Pebble:Rock);
+                    bool light = Noise(i+j*141)<.45f;
+                    Beam(At(p,.25f),At(q,.25f),light ? .49f : .53f,light ? Pebble:Rock);
                     Drum(p.x,Ground(p.x,p.z)+.4f,p.z,.7f,.47f,.53f,(i+j)%3==0 ? Apple:Leaf,7);
                 }
             }
@@ -191,7 +200,7 @@ namespace Schedule2.Bellhaven
         private void Works()
         {
             Frame(43,77,-7);
-            Box(0,4,0,21,8,8,Brick,true);
+            Box(0,4,0,21,8,8,Brick,true,finish:Finish.Warehouse,bottom:false);
             for(int i=-2;i<=2;i++)
             {
                 Box(4*i,4.31f,-4,3.38f,4.81f,.16f,Ink);
@@ -252,7 +261,7 @@ namespace Schedule2.Bellhaven
             Label(0,12.41f,-4.27f,6.23f,1.88f,"UNION");
             Frame();
             foreach(var (x,z,a,c) in new[]{(41,70,1,Red),(50,69,6,Teal),(85,43,15,Blue),(89,42,15,Mustard),
-                (87,33,18,Red),(81,23,-28,Teal),(78,61,32,Red),(72,65,28,Delft),(15,11,18,Red)})
+                (87,33,18,Red),(81,23,-28,Teal),(78,61,32,Red),(70,66,28,Delft),(15,11,18,Red)})
             {
                 bool across=x<60 || z>55;
                 Frame(x,z,a+(across?90:0));

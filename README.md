@@ -2,9 +2,15 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.161 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.161/Schedule2-v0.1.161-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.161)
+**[Download Schedule 2 v0.1.162 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.162/Schedule2-v0.1.162-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.162)
 
-For co-op, update the host and every joining player to v0.1.161 and restart both games. Back up your save before updating.
+For co-op, update the host and every joining player to v0.1.162 and restart both games. Back up your save before updating.
+
+**Life on Netter’s Quay**
+
+Look for the blue porthole sign west of the fish auction. **High Tide Laundry** is available through Ray’s Realty for $4,000 by default. Install MapExpansions 1.6.1 for your game branch to use the business.
+
+Bellhaven’s residents now have daily routines. Catch the early shift at the foundry or follow the lunch crowd across the canal. In the evening, pairs of locals meet on the waterfront and around the other districts before heading home.
 
 **The road to Bellhaven**
 
@@ -301,8 +307,8 @@ The shop catalogue loads on each player’s machine. Other players can now see t
 
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
-3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.161/Schedule2-v0.1.161-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker and High Tide Laundry. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.162/Schedule2-v0.1.162-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

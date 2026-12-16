@@ -9,6 +9,14 @@ namespace Schedule2.Core.Bellhaven
         public const float BridgeStart = 286, QuayX = X - 108, QuayZ = Z - 32;
         public const float RoadHalfWidth = 4.25f, Headroom = 4.2f;
 
+        // Match the last Manor slab. Drop the kerbs to a flush crossing at
+        // Netter’s Quay, with the same profile on the visual and physics mesh.
+        public const float LaneEdge = 3f, RoadTile = 5f;
+        public static float Kerb(float x) =>
+            Math.Min(.07f + .02f * Math.Clamp((x - RoadStart) * 2, 0, 1),
+                .09f * Math.Clamp((QuayX - x) / 4, 0, 1));
+        public static float AsphaltV(float distance) => -distance / RoadTile;
+
         public static float RoadZ(float x)
         {
             float t = Math.Clamp((x - 200) / 65, 0, 1);

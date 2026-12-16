@@ -37,7 +37,11 @@ namespace Schedule2.Bellhaven
         internal static void Warn(string context, Exception ex) => Logger.Warning(context + " • " + ex.GetBaseException().Message);
         internal static void Bind(NPC npc, Resident person) => _sites?.Bind(npc, person);
 
-        public void Initialize() => TownHooks.Install();
+        public void Initialize()
+        {
+            TownHooks.Install();
+            QuayLaundry.Register();
+        }
 
         public void OnPreLoad()
         {
@@ -55,9 +59,10 @@ namespace Schedule2.Bellhaven
                 _root.transform.position = At((0, 0));
                 _streets = new StreetMesh(_root.transform);
                 _road = new ManorRoad();
-                _streets.Build(_road.Open());
+                _streets.Build(_road.Open(), QuayLaundry.Registered);
                 _sites = new TownSites(_root.transform);
-                _sites.Bake();
+                try { _sites.Bake(); }
+                finally { _streets.ReleaseFootprint(); }
                 _sites.Create();
                 Ready = true;
                 Logger.Msg("Bellhaven streets, navigation and meeting points ready.");
@@ -97,7 +102,7 @@ namespace Schedule2.Bellhaven
                             Point local = (pos.x-X, pos.z-Z);
                             float floor = road ? RoadHeight(pos.x) : Y + Ground(local.x,local.z);
                             bool buried = pos.y < floor - 1.2f;
-                            if (!Ready || buried || (checkSpawn && !CanResume(local)))
+                            if (!Ready || buried || (checkSpawn && !CanResume(local, QuayLaundry.Registered)))
                                 Recover(Ready && !road ? IslandFeet : MainlandFeet, !Ready || road);
                             else checkSpawn = false;
                         }

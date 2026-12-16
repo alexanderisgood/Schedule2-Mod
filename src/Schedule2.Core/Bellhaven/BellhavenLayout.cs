@@ -96,14 +96,15 @@ namespace Schedule2.Core.Bellhaven
 
         // A save from the rectangular town may put a player in the new
         // channel or behind a relocated facade. Keep valid street positions.
-        public static bool CanResume(Point p)
+        public static bool CanResume(Point p, bool laundryOpen = false)
         {
             if (OnRoad(X+p.x,Z+p.z)) return true;
             foreach(var (x,s,n,w) in Bridges)
                 if(p.z>=s && p.z<=n && Math.Abs(p.x-x)<w*.5f) return true;
             if(!OnBank(p,NorthBank) && !OnBank(p,SouthBank)) return false;
             foreach(var lot in Addresses) if(lot.Covers(p)) return false;
-            foreach(var lot in Terraces) if(lot.Covers(p)) return false;
+            for (int i = laundryOpen ? 1 : 0; i < Terraces.Length; i++)
+                if (Terraces[i].Covers(p)) return false;
             return true;
         }
 
@@ -133,7 +134,7 @@ namespace Schedule2.Core.Bellhaven
         }
 
         public static readonly Street[] Streets = {
-            new Street(Way.Avenue,6.1f,(-108,-32),(-95,-32),(-83,-27),(-70,-21),(-56,-22),(-42,-25),(-29,-23),(-17,-16),(-9,-13)),
+            new Street(Way.Avenue,6f,(-108,-32),(-102,-32),(-95,-32),(-83,-27),(-70,-21),(-56,-22),(-42,-25),(-29,-23),(-17,-16),(-9,-13)),
             new Street(Way.Avenue,6.5f,(-9,-13),(6,-19),(15,-29),(29,-33),(44,-30),(55,-23),(65,-18),(77,-16),(89,-21)),
             new Street(Way.Lane,4.6f,(-68,-21),(-66,-37),(-57,-48),(-46,-50),(-32,-49),(-17,-46),(-5,-53),(1,-65),(15,-70),(28,-64),(38,-57),(50,-58),(61,-60),(73,-56),(83,-45),(89,-21)),
             new Street(Way.Trail,4,(-45,-62),(-46,-50),(-42,-40),(-36,-32),(-34,-24)),
@@ -182,8 +183,10 @@ namespace Schedule2.Core.Bellhaven
         };
 
         // Non-contract addresses fill the lanes behind the shops.
+        public const string LaundryName = "High Tide Laundry", LaundryCode = "schedule2_quaylaundry";
+        public static Lot Laundry => Terraces[0];
         public static readonly Lot[] Terraces = {
-            new Lot(-61.410f,-51.456f,32,7,6,1),
+            new Lot(-64,-50,15,6,8,1),
             new Lot(-54.546f,-55.376f,29,6,6,2),
             new Lot(-19.695f,-52.513f,5,6,7,2),
             new Lot(-12.847f,-55.604f,-14,6,7,2),

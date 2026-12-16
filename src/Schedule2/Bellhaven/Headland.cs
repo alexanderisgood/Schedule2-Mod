@@ -38,13 +38,19 @@ namespace Schedule2.Bellhaven
             }
             void StoneFace(int color,Vector3 a,Vector3 b,Vector3 c)
             {
-                Face(color,a,b,c);
-                Face(color,c,b,a);
+                var finish = color == Moss || color == Leaf ? Finish.Paint : Finish.Cliff;
+                Face(color,a,b,c,finish:finish);
+                Face(color,c,b,a,finish:finish);
             }
             var left=Section(-270);
             for (int z=-268;z<=242;z+=2)
             {
                 var right=Section(z);
+                if (left[1].y < -4 && right[1].y < -4)
+                {
+                    left=right;
+                    continue;
+                }
                 bool mouth=Mathf.Abs(z-1-QuayZ)<opening;
                 for (int k=0;k<(mouth?ledge:right.Length-1);k++)
                 {
@@ -87,12 +93,12 @@ namespace Schedule2.Bellhaven
 
         private void Fir(Vector3 at,float height)
         {
-            Drum(at.x,at.y-.64f,at.z,.16f,.10f,.64f+height*.52f,Bark,6);
+            Drum(at.x,at.y-.64f,at.z,.16f,.10f,.64f+height*.52f,Bark,5,bottom:false);
             for (int i=0;i<3;i++)
             {
                 float r=height*(.32f-i*.062f);
-                Drum(at.x,at.y+height*(.19f+i*.206f),at.z,r,.04f,height*.46f,
-                    i==0 ? Pine : i==1 ? Jade : Leaf,7);
+                Drum(at.x,at.y+height*(.19f+i*.206f),at.z,r,0,height*.46f,
+                    i==0 ? Pine : i==1 ? Jade : Leaf,6);
             }
         }
     }

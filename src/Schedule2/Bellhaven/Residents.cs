@@ -5,6 +5,8 @@ using S1API.Entities.Appearances.AccessoryFields;
 using S1API.Entities.Appearances.BodyLayerFields;
 using S1API.Entities.Appearances.CustomizationFields;
 using S1API.Entities.Voices;
+using S1API.Entities.Equippables;
+using S1API.Entities.Schedule;
 using S1API.GameTime;
 using S1API.Map;
 using S1API.Products;
@@ -44,8 +46,6 @@ namespace Schedule2.Bellhaven
             var person = BellhavenPlan.People[Number];
             int i = person.Index;
             var facing = new Vector3(person.Address.Facing.x, 0, person.Address.Facing.z);
-            var work = new Vector3(person.Workplace.Facing.x, 0, person.Workplace.Facing.z);
-            var evening = person.EveningFacing;
             builder.WithIdentity(person.Id, person.First, person.Last)
                 .WithRegion((Region)person.WardIndex)
                 .WithSpawnPosition(Town.At(person.Home), Quaternion.LookRotation(facing))
@@ -69,12 +69,33 @@ namespace Schedule2.Bellhaven
                 .WithRelationshipDefaults(r => r.WithConnectionsById(person.Connections().ToArray()))
                 .WithSchedule(s =>
                 {
-                    s.WalkTo(Town.At(person.Home), 700, warpIfSkipped: true, forward: facing);
-                    s.WalkTo(Town.At(person.Work), 900 + 10 * person.Slot, warpIfSkipped: true, forward: work);
-                    if (!person.Dealer)
-                        s.WalkTo(Town.At(person.Evening), 1700 + 10 * person.Slot, warpIfSkipped: true,
-                            forward: new Vector3(evening.x, 0, evening.z));
-                    s.WalkTo(Town.At(person.Home), 2100 + 10 * person.Slot, warpIfSkipped: true, forward: facing);
+                    foreach (var stop in BellhavenPlan.Routine(person))
+                    {
+                        // The prefab is prepared before the scene. S1API resolves
+                        // this stable name once the doors have registered.
+                        if (stop.Task == BellhavenPlan.Activity.Rest)
+                        {
+                            s.Add(new StayInBuildingSpec
+                            {
+                                BuildingName = person.HomeName, DoorIndex = 0,
+                                StartTime = stop.Time, DurationMinutes = stop.Duration, Name = "Rest"
+                            });
+                            continue;
+                        }
+                        var at = Town.At(stop.Place.Pair);
+                        if (stop.Duration == 0)
+                        {
+                            s.WalkTo(at, stop.Time, within: .45f, warpIfSkipped: true,
+                                forward: new Vector3(stop.Facing.x, 0, stop.Facing.z), name: stop.Task.ToString());
+                            continue;
+                        }
+                        var pause = s.LocationBased(at, stop.Time, stop.Duration)
+                            .Within(.45f).WarpIfSkipped().FaceDestinationDirection(false).Named(stop.Task.ToString());
+                        if (stop.Task == BellhavenPlan.Activity.Coffee)
+                            pause.WithDrink(EquippablePath.Coffee).OnArriveDrinking();
+                        else
+                            pause.WithItem(EquippablePath.Phone_Raised).OnArriveHoldItem();
+                    }
                 });
 
             if (person.Dealer)

@@ -18,7 +18,33 @@ namespace Schedule2.Bellhaven
             for (float a=RoadStart; a<QuayX;)
             {
                 float b=Mathf.Floor(a)+1;
-                Face(Road,Lane(a,-edge),Lane(a,edge),Lane(b,edge),Lane(b,-edge));
+                // The native asphalt ends at V=0 with U increasing north.
+                // Keep its phase over the dip and right out to the quay.
+                float va=AsphaltV(a-RoadStart), vb=AsphaltV(b-RoadStart);
+                Quad(Road,Finish.Asphalt,Lane(a,-LaneEdge),Lane(a,LaneEdge),Lane(b,LaneEdge),Lane(b,-LaneEdge),
+                    new Vector2(0,va),new Vector2(1,va),new Vector2(1,vb),new Vector2(0,vb));
+                foreach (int side in Sides)
+                {
+                    float z=side*LaneEdge;
+                    float i=side<0 ? -edge : LaneEdge, o=side<0 ? -LaneEdge : edge;
+                    float h=Kerb(a), k=Kerb(b);
+                    // Choose individual squares from the pavement atlas, without
+                    // letting interpolation bleed into the adjacent rectangles.
+                    float u=(int)a%2==0 ? .0054f : .3388f;
+                    float v=(int)a%4<2 ? .3515f : .6721f;
+                    float end=u+.3098f*(b-a), top=v+.3098f;
+                    Quad(Paving,Finish.Pavement,Lane(a,i,h),Lane(a,o,h),Lane(b,o,k),Lane(b,i,k),
+                        new Vector2(u,v),new Vector2(u,top),new Vector2(end,top),new Vector2(end,v));
+                    var p=Lane(a,z); var q=Lane(b,z);
+                    var left=Lane(a,z,h); var right=Lane(b,z,k);
+                    if (side<0) Face(Stone,p,q,left);
+                    else Face(Stone,p,left,q);
+                    if (k>0)
+                    {
+                        if (side<0) Face(Stone,left,q,right);
+                        else Face(Stone,left,right,q);
+                    }
+                }
                 a=b;
             }
             Flush("Manor road • carriageway",false,true);
@@ -33,11 +59,12 @@ namespace Schedule2.Bellhaven
                     var p=Lane(a,z); var q=Lane(b,z);
                     var u=p+Vector3.up*Wall(a); var v=q+Vector3.up*Wall(b);
                     int wall=a<Portal ? Stone : a<BridgeStart ? Tile : Teal;
-                    if (side<0) Face(wall,p,q,v,u);
-                    else Face(wall,p,u,v,q);
+                    var finish=a<BridgeStart ? Finish.Tunnel : Finish.Paint;
+                    if (side<0) Face(wall,p,q,v,u,finish);
+                    else Face(wall,p,u,v,q,finish);
                 }
                 if (a>=Portal && a<BridgeStart) Face(Tar,Lane(a,edge,Headroom),Lane(a,-edge,Headroom),
-                    Lane(b,-edge,Headroom),Lane(b,edge,Headroom));
+                    Lane(b,-edge,Headroom),Lane(b,edge,Headroom),Finish.Tunnel);
                 a=b;
             }
             Flush("Manor road • tunnel lining",false,true);
@@ -49,12 +76,16 @@ namespace Schedule2.Bellhaven
                 {
                     Face(c,Lane(a,z,h),Lane(a,z+dz,h+dh),Lane(b,z+dz,h+dh),Lane(b,z,h));
                 }
-                if ((int)a%5<2) Stripe(-.062f,.016f,.124f,0,Cream);
+                if (!Available(Finish.Asphalt) && (int)a%5<2) Stripe(-.062f,.016f,.124f,0,Cream);
                 foreach (int s in Sides)
                 {
-                    Stripe(s==1 ? 3 : -edge,.008f,edge-3,0,Paving);
-                    Stripe(2.87f*s-.06f,.014f,.12f,0,Chalk);
-                    Stripe(3.14f*s-.045f,.014f,.09f,0,Mustard);
+                    if (!Available(Finish.Asphalt)) Stripe(2.87f*s-.06f,.014f,.12f,0,Chalk);
+                    // Low reflectors on the kerb, away from the vehicle lanes.
+                    if (a>=Portal && a<BridgeStart && (int)a%6==0)
+                    {
+                        var light=Lane(a,3.1f*s,Kerb(a)+.014f);
+                        Box(light.x,light.y,light.z,.22f,.034f,.09f,Warm);
+                    }
                     if (a<BridgeStart)
                     {
                         float side=s*(edge-.018f);
@@ -69,9 +100,9 @@ namespace Schedule2.Bellhaven
             // Keep the open cut fenced to grade on both sides of the manor road.
             foreach (int s in Sides)
             {
-                float z=StartZ-Z+s*(edge+.12f);
+                float z=StartZ-Z+s*(edge+.15f);
                 Box(153.25f-X,.77f,z,13.5f,1.58f,.26f,Stone,true);
-                Box(153.25f-X,1.58f,z,13.5f,.15f,.31f,Teal);
+                Box(153.25f-X,1.58f,z,13.54f,.15f,.31f,Teal);
                 for (float x=147;x<160;x+=3)
                     Box(x-X,1.61f,z,.19f,.12f,.35f,Warm);
             }
@@ -108,7 +139,7 @@ namespace Schedule2.Bellhaven
             // Grade-level markers are visible before the driver reaches the dip.
             foreach(int s in Sides)
             {
-                Frame(149-X,StartZ-Z+s*(edge+.12f),90);
+                Frame(149-X,StartZ-Z+s*(edge+.15f),90);
                 Box(0,2.18f,0,.14f,1.63f,.16f,Teal);
                 Box(0,3.16f,0,.86f,.86f,.13f,Gold,roll:45);
                 Box(0,3.16f,-.08f,.73f,.73f,.09f,Ink,roll:45);
@@ -125,9 +156,9 @@ namespace Schedule2.Bellhaven
             Box(middle,-.39f,QuayZ-Z,span,.76f,9.08f,Slate);
             foreach (int s in Sides)
             {
-                float z=QuayZ-Z+s*(edge+.12f);
+                float z=QuayZ-Z+s*(edge+.15f);
                 Box(middle,.63f,z,span,1.26f,.26f,Teal);
-                Box(middle,1.25f,z,span,.13f,.35f,Chalk);
+                Box(middle,1.25f,z,span+.06f,.13f,.35f,Chalk);
                 Box(middle,.93f,z+s*.16f,span,.11f,.06f,Gold);
                 for (int n=0;n<=4;n++)
                 {
@@ -159,9 +190,9 @@ namespace Schedule2.Bellhaven
             float top=front<0 ? 6-RoadHeight(x) : 6.6f;
             foreach (int s in Sides)
             {
-                Box(s*4.83f,top*.5f,0,1.16f,top+.14f,1.24f,Stone);
-                Box(s*4.58f,2.17f,front*.66f,.48f,4.33f,.15f,Teal);
-                for (int i=0;i<5;i++) Box(s*4.58f,.46f+i*.75f,front*.75f,.33f,.21f,.06f,Ice);
+                Box(s*4.89f,top*.5f,0,1.16f,top+.14f,1.24f,Stone);
+                Box(s*4.61f,2.17f,front*.66f,.48f,4.33f,.15f,Teal);
+                for (int i=0;i<5;i++) Box(s*4.61f,.49f+i*.75f,front*.75f,.33f,.21f,.06f,Ice);
             }
             Box(0,(Headroom+top)*.5f,0,10.8f,top-Headroom+.04f,1.22f,Stone,true);
             Box(0,top,0,11.24f,.26f,1.42f,Chalk);

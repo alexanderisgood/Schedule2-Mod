@@ -13,7 +13,7 @@ namespace Schedule2.Bellhaven
             foreach (int s in Sides)
             {
                 Box(s*3.65f,2.76f,0,.32f,5.52f,.34f,Teal,true);
-                Box(s*3.65f,.54f,0,.62f,1.08f,.62f,Clay);
+                Box(s*3.65f,.54f,0,.62f,1.08f,.62f,Clay,bottom:false);
                 Box(s*3.65f,4.92f,0,.53f,.21f,.53f,Gold);
                 Drum(s*3.65f,5.45f,0,.36f,.11f,.57f,Gold,8);
                 Beam(new Vector3(s*3.65f,2.8f,0),new Vector3(s*2.27f,4.22f,0),.23f,Teal);
@@ -132,10 +132,10 @@ namespace Schedule2.Bellhaven
             {
                 Box(s*1.64f,1.53f,-.28f,.09f,3.1f,.09f,Ink);
                 for(int i=-4;i<=4;i++)
-                    Box(i*.431f,2.88f,s*.71f,.437f,.13f,1.61f,i%2==0?c:Chalk,pitch:s*21);
+                    Box(i*.431f,2.88f,s*.71f,.431f,.13f,1.61f,i%2==0?c:Chalk,pitch:s*21);
             }
             for(int i=-4;i<=4;i++)
-                Box(i*.431f,2.45f,1.42f,.434f,.38f,.12f,i%2==0?c:Chalk);
+                Box(i*.431f,2.45f,1.42f,.431f,.38f,.12f,i%2==0?c:Chalk);
             Box(0,2.43f,1.49f,2.13f,.47f,.1f,Ink);
             Label(0,2.43f,1.56f,1.94f,.37f,name,1);
             bool catchOfDay=name=="LATE CATCH" || name=="SARDINES" || name=="FRESH ICE";

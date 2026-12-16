@@ -12,6 +12,12 @@ The bridge opens onto **Netter’s Quay**. Follow the avenue towards the clock f
 
 The middle bridge takes you back to the clock. To get home, head west to the striped lighthouse and cross the bridge under the **HYLAND POINT** sign. The market stalls, windmill, boats and fairground rides are scenery.
 
+## High Tide Laundry
+
+Look for the blue porthole sign on **Netter’s Quay**, just west of the fish auction. To buy the business, ask **Ray at Ray’s Realty** for his business listings and choose **High Tide Laundry**. It uses the base game’s laundromat price ($4,000 by default), capacity and laundering interface. Its ownership and operations are separate from the original laundromat.
+
+The business requires **MapExpansions 1.6.1** for your game branch. Without it, a cottage occupies the site and you can still visit the rest of Bellhaven.
+
 ## Meeting the locals
 
 Pan east on the phone map. The road through the ridge leads straight to Bellhaven. Each zone shows the number of customers you know or the next requirement. Explore the streets in any order. The first customer in each zone joins your contacts when you meet both requirements below.
@@ -25,14 +31,18 @@ Pan east on the phone map. The road through the ridge leads straight to Bellhave
 
 Each zone has ten customers. Follow mutual contacts, offer samples and complete orders to meet them. A completed deal can introduce you to the local dealer. Use the regular dealer controls for recruitment, stock, cash and assignments.
 
-Look for named storefronts on contracts. They mark meeting points along the pavement. Most storefronts are exterior scenery. After work, pairs of locals gather around the harbour, fairground, hill and freight yard before heading home.
+The quay and foundry crews get an early start. Neon Mile wakes up later. Customers stop for coffee, head to work and take lunch breaks for calls or errands, sometimes across the canal. Look for pairs meeting after work before they go indoors for the night. Dealers keep their own rounds and return home between shifts.
+
+Contracts still use the named meeting points on the pavement. Most shopfronts and private homes are exterior scenery for players.
 
 Customers have individual budgets, standards, preferred effects and ordering times. Every zone has buyers for the base game’s product families and Schedule 2’s existing lab and clinic products. The usual product unlocks and listing requirements apply.
 
 ## Co-op
 
-Use the same mod build on the host and each client. Players travel independently and share customer progress. The host handles introductions and dealer travel. Both sides use the same saved NPC IDs and meeting locations.
+Use the same mod build and matching dependencies on the host and each client. Players travel independently and share customer progress. The host handles introductions and dealer travel. Both sides use the same saved NPC IDs and meeting locations.
 
 ## Existing saves
 
-Bellhaven keeps its street layout, resident IDs and contract locations from v0.1.160. The road replaces the tram in v0.1.161. You can resume on the bridge or inside the tunnel. If an older save puts you in the channel or inside a relocated house, the mod tries to move you to clear ground by the market.
+Bellhaven keeps its resident IDs and contract locations from v0.1.160. The road replaced the tram in v0.1.161. You can resume on the bridge or inside the tunnel. If an older save puts you in the channel or inside a relocated house, the mod tries to move you to clear ground by the market.
+
+Starting with v0.1.162, the road, pavements, tunnel, cliffs and masonry use materials from the loaded Hyland Point map. If a material is unavailable, that surface uses Bellhaven’s own colours.

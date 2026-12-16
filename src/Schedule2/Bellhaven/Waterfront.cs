@@ -67,8 +67,8 @@ namespace Schedule2.Bellhaven
             Box(x,y+.24f,z,.83f,.052f,1.22f,Powder);
             foreach (int s in Sides)
             {
-                Box(x+s*.42f,y+.24f,z,.047f,.19f,1.28f,Sand);
-                Box(x,y+.24f,z+s*.62f,.88f,.19f,.048f,Sand);
+                Box(x+s*.42f,y+.24f,z,.047f,.19f,1.2f,Sand);
+                Box(x,y+.24f,z+s*.62f,.9f,.19f,.048f,Sand);
             }
             for (int j=0;j<4;j++)
             {

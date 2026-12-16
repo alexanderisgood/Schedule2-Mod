@@ -44,7 +44,9 @@ namespace Schedule2.Core.Bellhaven
             public bool Dealer => Slot == CustomersPerWard;
             public int Index => WardIndex * PeoplePerWard + Slot;
             public string LocationId => $"be11a001-2230-4570-a401-1000000000{Index:D2}";
-            public string HouseId => $"be11a002-2230-4570-a401-1000000000{WardIndex:D2}";
+            public string HouseId => Dealer ? $"be11a002-2230-4570-a401-1000000000{WardIndex:D2}" :
+                $"be11a003-2230-4570-a401-1000000000{Index:D2}";
+            public string HomeName => Dealer ? District.House : "Bellhaven / " + Shops[WardIndex, Slot];
 
             internal Resident(int district, int slot, string id, string name, bool female,
                 Family favorite = Family.Green, Family secondary = Family.Club, int budget = 0, int time = 0)
