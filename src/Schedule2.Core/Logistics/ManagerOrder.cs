@@ -27,7 +27,11 @@ namespace Schedule2.Core.Logistics
         internal string Status = "";
         // An editor can stay open while another player changes this bay. This
         // token belongs to the live configuration only, never to saved cargo.
-        internal string Revision { get; private set; } = Guid.NewGuid().ToString("N");
+        private string _revision = Guid.NewGuid().ToString("N");
+        // A delivery can outlive its order. A new cart for that bay should
+        // still be valid if the old van leaves while the cart is open.
+        internal bool HasOrder => Cart.Count != 0;
+        internal string Revision => HasOrder ? _revision : "";
         public bool HasCargo => Cargo.Any(value => !string.IsNullOrEmpty(value));
 
         public static bool Eligible(string code) => string.Equals(code, Bunker, StringComparison.OrdinalIgnoreCase) ||
@@ -49,7 +53,7 @@ namespace Schedule2.Core.Logistics
             job.Store = store;
             job.Cart = new Dictionary<string, int>(cart);
             job.Enabled = true;
-            job.Revision = Guid.NewGuid().ToString("N");
+            job._revision = Guid.NewGuid().ToString("N");
             job.Schedule(now);
             return job;
         }
@@ -57,7 +61,16 @@ namespace Schedule2.Core.Logistics
         public void Pause()
         {
             Enabled = false;
-            Revision = Guid.NewGuid().ToString("N");
+            _revision = Guid.NewGuid().ToString("N");
+        }
+
+        public void Remove()
+        {
+            // Keep the dock, payment and trunk together until the last van departs.
+            Pause();
+            Employee = Store = Status = "";
+            Cart.Clear();
+            Due = 0;
         }
 
         private void Schedule(int now)
@@ -97,7 +110,7 @@ namespace Schedule2.Core.Logistics
             if (PendingPayment != null || HasCargo) throw new InvalidOperationException("There is still cargo in the van.");
             VanId = "";
             Cargo = Array.Empty<string>();
-            Schedule(now);
+            if (HasOrder) Schedule(now);
         }
 
         // Writable fields let the co-op menu deserialize the host's catalog.

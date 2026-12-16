@@ -37,6 +37,56 @@ public sealed class ManagerTests
     }
 
     [Fact]
+    public void RemovalPreservesTheOriginalChargeAndCargoAcrossReloadWithoutReordering()
+    {
+        var job = Configure(new(), Bunker, Boss, "1", "Mart", Cart(), 30);
+        job.Cargo = ["", "paid stock"];
+        job.PendingPayment = new ManagerPayment { Amount = 110, Reference = "Bay 01 · 742" };
+        job.Remove();
+        var loaded = System.Text.Json.JsonSerializer.Deserialize<ManagerOrder>(
+            System.Text.Json.JsonSerializer.Serialize(job))!;
+        Assert.Empty(loaded.Employee);
+        Assert.Empty(loaded.Store);
+        Assert.Empty(loaded.Cart);
+        Assert.False(loaded.Enabled);
+        Assert.Equal("Bay 01 · 742", loaded.PendingPayment!.Reference);
+        Assert.False(loaded.CanOrder(Boss, true, false, 180));
+        loaded.ConfirmPayment();
+        Assert.Equal(110, loaded.LastPaid);
+        Assert.Equal(job.Cargo, loaded.Cargo);
+        Assert.Throws<InvalidOperationException>(() => loaded.Depart(190));
+        loaded.Cargo = [];
+        loaded.Depart(200);
+        Assert.Equal(0, loaded.Due);
+        Assert.False(loaded.CanOrder(Boss, true, false, 600));
+    }
+
+    [Theory]
+    [InlineData(Bunker)]
+    [InlineData(Docks)]
+    public void RemovingAndReplacingAnOrderDoesNotReplaceTheVanOrAnotherBay(string site)
+    {
+        var orders = new List<ManagerOrder>();
+        var job = Configure(orders, site, Boss, "1", "Mart", Cart(), 10);
+        var other = Configure(orders, site, Boss, "2", "Mart", Cart(), 10);
+        job.Pause();
+        job.VanId = "van";
+        job.Cargo = ["one remaining"];
+        job.Remove();
+        Assert.True(other.CanOrder(Boss, true, false, 50));
+        Assert.Equal(Cart(), other.Cart);
+        Assert.Same(job, Configure(orders, site, Boss, "1", "Store", new() { ["pot"] = 1 }, 80));
+        Assert.Equal(2, orders.Count);
+        Assert.Equal("van", job.VanId);
+        Assert.Equal("one remaining", Assert.Single(job.Cargo));
+        Assert.False(job.CanOrder(Boss, true, false, 180));
+        job.Cargo = [];
+        job.Depart(200);
+        Assert.False(job.CanOrder(Boss, true, false, 229));
+        Assert.True(job.CanOrder(Boss, true, false, 230));
+    }
+
+    [Fact]
     public void EditingTheNextOrderCannotRetryAnUnconfirmedDebit()
     {
         var orders = new List<ManagerOrder>();

@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Schedule2.Core.Logistics
 {
-    public enum ManagerAction { View, Hire, Call, Lockers, Assign, Shops, Catalog, Save, Pause }
+    public enum ManagerAction { View, Hire, Call, Lockers, Assign, Shops, Catalog, Save, Pause, Remove }
 
     // A client can propose a cart, never a price, payment, due time or van.
     public sealed class ManagerRequest
@@ -28,7 +28,7 @@ namespace Schedule2.Core.Logistics
             if (Kind == ManagerAction.Assign) return Guid.TryParseExact(Locker, "D", out var id) && id != Guid.Empty;
             if (Kind == ManagerAction.Catalog) return Key(Shop);
             if (!Key(Dock)) return false;
-            if (Kind == ManagerAction.Pause) return Token(Revision);
+            if (Kind is ManagerAction.Pause or ManagerAction.Remove) return Token(Revision);
             return Kind == ManagerAction.Save && (Revision == "" || Token(Revision)) && Key(Shop) &&
                 Cart.Count is > 0 and <= 64 && Cart.All(line => Key(line.Key) && line.Value > 0);
         }
@@ -36,7 +36,8 @@ namespace Schedule2.Core.Logistics
         public bool Matches(ManagerOrder? current) => current == null
             ? Kind == ManagerAction.Save && Revision == ""
             : current.Site == Site && current.Dock == Dock && current.Revision == Revision &&
-              (Kind == ManagerAction.Save || Kind == ManagerAction.Pause && current.Employee == Worker && current.Enabled);
+              (Kind == ManagerAction.Save || current.HasOrder && current.Employee == Worker &&
+                  (Kind == ManagerAction.Remove || Kind == ManagerAction.Pause && current.Enabled));
     }
 
     // Deliberately omit trunk contents and transaction references. A replacement
@@ -54,6 +55,7 @@ namespace Schedule2.Core.Logistics
             if (order == null) return bay;
             bay.Revision = order.Revision;
             bay.HasVan = order.HasCargo || order.VanId.Length != 0;
+            if (!order.HasOrder && !bay.HasVan && order.PendingPayment == null) return bay;
             if (order.Employee == worker)
             {
                 bay.Enabled = order.Enabled;

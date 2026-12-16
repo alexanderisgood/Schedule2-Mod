@@ -55,7 +55,11 @@ namespace Schedule2.Market
             if (_hostDirectory == null || !_nextRows.SequenceEqual(_hostRows))
             {
                 _hostDirectory = CustomerDirectory.Index(_nextRows.Select(row => new CustomerContact
-                    { Id = row.Id, Name = row.Name, Area = row.Area.ToString() }));
+                    {
+                        Id = row.Id, Name = row.Name,
+                        Area = Core.Bellhaven.BellhavenPlan.Find(row.Id) is { } local
+                            ? "Bellhaven / " + local.District.Name : row.Area.ToString()
+                    }));
                 (_hostRows, _nextRows) = (_nextRows, _hostRows);
                 _hostPayload = null;
             }

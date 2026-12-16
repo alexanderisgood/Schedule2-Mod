@@ -231,7 +231,7 @@ namespace Schedule2.Logistics
             }
             update();
             if (shown.Bays.Length == 0) Note("Waiting for the loading bays.", .3f, .6f);
-            Note(message.Length > 0 ? message : "Select a bay to set or pause its order.", 0, .082f);
+            Note(message.Length > 0 ? message : "Tap a bay to set, pause or remove an order.", 0, .082f);
         }
 
         private void Lockers(int page)
@@ -282,15 +282,30 @@ namespace Schedule2.Logistics
             string Receipt(ManagerBay bay) => bay.LastPaid > 0 ? $"{bay.Status}\nLast paid from bank · ${bay.LastPaid:N2}" : bay.Status;
             var status = Note(Receipt(order), .31f, .45f);
             WatchShop(items, capacity, DrawReview, () => status.text = Receipt(Job(_dock)!));
-            Button("Edit items", () => Edit(0), 0, .161f, .48f, .287f, Teal);
-            Button("Change shop", Shops, .51f, .161f, 1, .287f, Muted);
-            Button("‹  Bays", Sites, 0, .01f, .37f, .136f, Muted);
+            Button("Edit items", () => Edit(0), 0, .212f, .485f, .302f, Teal);
+            Button("Change shop", Shops, .515f, .212f, 1, .302f, Muted);
             Button(order.Enabled ? "Pause orders" : "Resume orders", () =>
             {
                 if (order.Enabled) Submit(new ManagerRequest { Kind = ManagerAction.Pause, Dock = _dock, Revision = _revision });
                 else Save();
-            }, .4f, .01f, 1, .136f, order.Enabled ? Red : Teal).interactable =
+            }, 0, .111f, .485f, .201f, order.Enabled ? Muted : Teal).interactable =
                 order.Enabled || (capacity > 0 && problem == null);
+            Button("Remove order", ConfirmRemoval, .515f, .111f, 1, .201f, Red);
+            Button("‹  Bays", Sites, 0, .01f, 1, .1f, Muted);
+        }
+
+        private void ConfirmRemoval()
+        {
+            Start("Remove order?");
+            Note(_bay + "  ·  " + _shop, .74f, .88f);
+            Note("This clears the saved order and stops future purchases for this bay.", .57f, .73f);
+            Note("You can still unload paid stock. Any payment already underway will finish.", .38f, .56f);
+            // Keep confirmation away from the first tap in case of a double-click.
+            Button("Cancel", DrawReview, 0, .22f, .42f, .35f, Muted);
+            Button("Confirm removal", () => Submit(new ManagerRequest
+            {
+                Kind = ManagerAction.Remove, Dock = _dock, Revision = _revision
+            }), .45f, .22f, 1, .35f, Red);
         }
 
         private void Shops() => Fetch(new ManagerRequest { Kind = ManagerAction.Shops }, () => DrawShops(0));

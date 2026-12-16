@@ -731,12 +731,15 @@ namespace Schedule2.Market
 
         private static string? NativeLocation(NPC buyer, object nativeCustomer)
         {
+            if (Core.Bellhaven.BellhavenPlan.Find(buyer.ID) is { Dealer: false } local)
+                return Bellhaven.Town.Ready ? local.LocationId : null;
             if (GameBridge.GetMember(nativeCustomer, "DefaultDeliveryLocation") is { } location &&
                 GameBridge.GetMember(location, "GUID") is { } id)
                 return id.ToString();
 
             return DeliveryLocation.GetAll()
-                .Where(location => location.CustomerStandPoint != null)
+                .Where(location => location.CustomerStandPoint is { } point && point != null &&
+                    !Core.Bellhaven.BellhavenPlan.Contains(point.position.x, point.position.z))
                 .OrderBy(location => (location.CustomerStandPoint!.position - buyer.Position).sqrMagnitude)
                 .FirstOrDefault()?.GUID;
         }

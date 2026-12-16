@@ -231,6 +231,7 @@ namespace Schedule2.Logistics
                     // Cargo that has already been paid for survives a paused order
                     // or a missing employee. Only new purchases require their pay.
                     string? state = ManagerVan.Check(job, bay, now);
+                    if (ManagerVan.CanForget(job)) { orders.Remove(job); continue; }
                     if (state != null) { job.Status = state; continue; }
                     if (!job.Enabled || job.Employee != id) { job.Status = "Paused"; continue; }
                     if (!paid) { job.Status = "Check locker and pay"; continue; }

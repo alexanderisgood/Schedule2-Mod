@@ -56,6 +56,7 @@ public sealed class ManagerRequestTests
     [InlineData(ManagerAction.Catalog)]
     [InlineData(ManagerAction.Shops)]
     [InlineData(ManagerAction.Pause)]
+    [InlineData(ManagerAction.Remove)]
     [InlineData((ManagerAction)99)]
     public void OnlySavingCanSupplyACart(ManagerAction kind)
     {
@@ -136,12 +137,14 @@ public sealed class ManagerRequestTests
         Assert.Single(jobs);
     }
 
-    [Fact]
-    public void PauseMustMatchActiveWorkerPropertyBayAndRevision()
+    [Theory]
+    [InlineData(ManagerAction.Pause)]
+    [InlineData(ManagerAction.Remove)]
+    public void ChangesMustMatchWorkerPropertyBayAndRevision(ManagerAction kind)
     {
         var job = Create();
         var request = NewOrder();
-        request.Kind = ManagerAction.Pause;
+        request.Kind = kind;
         request.Cart.Clear();
         Assert.False(request.Valid());
         request.Revision = View(job).Revision;
@@ -158,8 +161,56 @@ public sealed class ManagerRequestTests
         Assert.False(request.Matches(job));
         request.Worker = WorkerId;
         job.Pause();
-        request.Revision = View(job).Revision;
         Assert.False(request.Matches(job));
+        request.Revision = View(job).Revision;
+        Assert.Equal(kind == ManagerAction.Remove, request.Matches(job));
+    }
+
+    [Fact]
+    public void StaleConfirmationCannotRemoveAReplacementOrBeReplayed()
+    {
+        var job = Create();
+        var jobs = new List<ManagerOrder> { job };
+        var request = NewOrder();
+        request.Cart.Clear();
+        request.Kind = ManagerAction.Remove;
+        request.Revision = View(job).Revision;
+        Assert.True(request.Matches(job));
+        Configure(jobs, Bunker, WorkerId, "bay1", "Mart", new() { ["pot"] = 2 }, 10);
+        Assert.False(request.Matches(job));
+        request.Revision = View(job).Revision;
+        Assert.True(request.Matches(job));
+        job.Remove();
+        Assert.False(request.Matches(job));
+        Assert.False(request.Matches(null));
+        request.Revision = View(job).Revision;
+        Assert.False(request.Valid());
+        Assert.False(request.Matches(job));
+    }
+
+    [Fact]
+    public void ARemovedOrderAcceptsANewCartEvenIfThePaidVanLeavesWhileEditing()
+    {
+        var job = Create();
+        var stale = NewOrder();
+        stale.Revision = View(job).Revision;
+        job.VanId = "old";
+        job.Cargo = ["stock"];
+        job.Remove();
+        var bay = View(job);
+        Assert.True(bay.HasVan);
+        Assert.False(bay.Enabled);
+        Assert.Empty(bay.Cart);
+        Assert.Empty(bay.Store);
+        Assert.False(stale.Matches(job));
+        var fresh = NewOrder();
+        fresh.Revision = bay.Revision;
+        Assert.True(fresh.Matches(job));
+        Assert.True(fresh.Matches(null));
+        Assert.False(fresh.Matches(Create()));
+        job.Cargo = [];
+        job.Depart(90);
+        Assert.Equal("+ Set order", View(job).Status);
     }
 
     [Fact]

@@ -230,6 +230,12 @@ namespace Schedule2.Logistics
         internal static Component? Pending(ManagerOrder job) =>
             Preparing.TryGetValue(job, out var pending) ? pending.Car : null;
 
+        // An empty van can still be spawning or waiting for a player to
+        // close the trunk. Keep its record until Check has released it.
+        internal static bool CanForget(ManagerOrder job) =>
+            !job.HasOrder && job.PendingPayment == null && job.VanId.Length == 0 && !job.HasCargo &&
+            !Preparing.ContainsKey(job) && !Fleet.ContainsKey(job);
+
         private static bool Open(object storage) => GameBridge.GetMember(storage, "IsOpened") is true ||
             GameBridge.GetMember(storage, "CurrentPlayerAccessor") is Component user && user != null;
 

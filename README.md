@@ -2,9 +2,19 @@
 
 Schedule 2 is an unofficial gameplay expansion for *Schedule I*. Meet Dr. Vance in Westville, run a three-floor bunker and hire delivery drivers to move stock between properties and dealers. The mod also adds nine custom products, new equipment and interactive player effects.
 
-**[Download Schedule 2 v0.1.157 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.157/Schedule2-v0.1.157-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.157)
+**[Download Schedule 2 v0.1.160 for Windows](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.160/Schedule2-v0.1.160-Windows.zip)** · [Installation](#installation) · [Release notes and checksums](https://github.com/alexanderisgood/Schedule2-Mod/releases/tag/v0.1.160)
 
-For co-op, update the host and every joining player to v0.1.157 and restart both games. Back up your save before updating.
+For co-op, update the host and every joining player to v0.1.160 and restart both games. Back up your save before updating.
+
+**Bellhaven is open**
+
+Take the free yellow tram on the public road below Hyland Manor. Start at Netter’s Quay, cross the channel to Foundry Ward, climb Orchard Hill or follow the lights along Neon Mile. The town has 40 customers and four recruitable dealers. Check the southwest corner of the phone map for your next contact. [See the route and unlocks](docs/BELLHAVEN.md)
+
+![Bellhaven as seen from the harbour, with the windmill on the left and the fairground on the right](docs/Bellhaven.png)
+
+**Removing a Manager order**
+
+Open **Dispatch → Managers**, select the bay and choose **Remove order → Confirm removal**. Paid cargo stays available. To keep the shopping list, choose **Pause orders** instead.
 
 **Three bunker garages and faster employees**
 
@@ -219,6 +229,8 @@ For the bunker, tap **B1**, **B2** or **B3** to see that floor’s eight bays. S
 
 Tap **Start recurring order**. The first van is due in 30 game minutes. The Manager waits for pay, a clear bay, stock and enough bank funds. Each van is charged on arrival at the shop’s current prices. Open the bay in **Dispatch → Managers** to see the last amount paid from the bank. While **Checking bank** is displayed, the Manager holds that shipment and waits for confirmation without charging it again.
 
+To stop a recurring order, open **Dispatch → Managers**, select the property and floor, then tap the bay. **Pause orders** keeps the shopping list for later. **Remove order → Confirm removal** clears an active or paused order and stops future purchases for that bay. Any payment already underway will finish, and you can still unload paid cargo. Tap the bay again to set a new order.
+
 If an older save shows more than 30 minutes left, keep the order in place. On the next unpaused host check, the Manager treats that order as due and checks the usual delivery requirements. Open **Dispatch → Managers** and tap the bay to see what it’s waiting for. A van can take a moment to initialize before the Manager loads it and charges the bank.
 
 Walk up to the rear doors and choose **Open delivery van**. A Handler can also unload it using a route from the loading bay to a shelf.
@@ -290,7 +302,7 @@ The shop catalogue loads on each player’s machine. Other players can now see t
 1. Install **MelonLoader 0.7.3** into your *Schedule I* game directory. [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3)
 2. Extract **S1API.Forked 3.2.5** into the same directory, keeping its `Mods/` and `Plugins/` folders. [S1API.Forked 3.2.5](https://thunderstore.io/c/schedule-i/p/ifBars/S1API_Forked/v/3.2.5/)
 3. Install **MapExpansions 1.6.1** for your game branch to enable the Sublevel Bunker. [MapExpansions](https://thunderstore.io/c/schedule-i/p/DooDesch/MapExpansions/)
-4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.157/Schedule2-v0.1.157-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
+4. Close the game. Extract the [Windows release ZIP](https://github.com/alexanderisgood/Schedule2-Mod/releases/download/v0.1.160/Schedule2-v0.1.160-Windows.zip) into the game folder. Check that the DLL is at `<Schedule I>/Mods/Schedule2.dll`. Remove any older duplicate copies of the mod from `Mods/`.
 5. *(Optional AssetBundle Override)* If using a standalone bundle instead of the embedded resource, place `schedule2.bundle` at:
    `<Schedule I>/UserData/Schedule2/schedule2.bundle`
 

@@ -72,11 +72,18 @@ namespace Schedule2.Logistics
                     break;
                 case ManagerAction.Save:
                 case ManagerAction.Pause:
+                case ManagerAction.Remove:
                     var job = Job(request.Dock);
                     if (!bays.Any(b => b.Id == request.Dock) || !request.Matches(job))
                         menu.Message = "Bay changed. Check the current order before editing.";
                     else if (request.Kind == ManagerAction.Pause)
                         job!.Pause();
+                    else if (request.Kind == ManagerAction.Remove)
+                    {
+                        job!.Remove();
+                        if (ManagerVan.CanForget(job)) orders.Remove(job);
+                        menu.Message = "Order removed. No more repeats.";
+                    }
                     else
                     {
                         menu.Message = Save(site, id, request.Dock, request.Shop, request.Cart);
