@@ -146,7 +146,7 @@ namespace Schedule2.Core.Bellhaven
             new Street(Way.Avenue,5.4f,(-9,-13),(-9,2),(-9,14),(-9,28),(5,20),(19,19),(36,24),(51,30),(64,31),(76,37),(79,51),(68,57),(47,57),(29,47),(10,49),(-2,39),(-9,28)),
             new Street(Way.Avenue,5.7f,(64,-18),(64,3),(64,16),(64,31)),
             new Street(Way.Lane,3.8f,(19,19),(20,31),(29,47),(28,58),(19,71)),
-            new Street(Way.Rail,2.5f,(96,20),(88,33),(83,50),(76,60),(57,68),(30,70),(12,67))
+            new Street(Way.Rail,2.5f,(89,19),(88,33),(87,51),(78,63),(57,68),(27,70))
         };
 
         // Independent street addresses in stable resident order. The last

@@ -32,13 +32,13 @@ namespace Schedule2.Bellhaven
             Stall(-41,-46,-61,Mustard,"ORANGES");
             Stall(-37,-41,-55,Red,"LEMON ICE");
             Stall(-33,-35,-68,Teal,"JACK'S");
-            foreach(var p in new Point[]{(-55,-54),(-40,-54),(-49,-44),(-36,-42),(-32,-34),(-41,-31)})
+            foreach(var p in new Point[]{(-58,-51),(-38,-53),(-49,-46),(-36,-38),(-33,-32),(-41,-31)})
                 Lamp(p.x,p.z);
-            StringLights(At((-55,-54),4.67f),At((-49,-44),4.67f));
-            StringLights(At((-40,-54),4.67f),At((-36,-42),4.67f));
-            StringLights(At((-49,-44),4.67f),At((-36,-42),4.67f),true);
-            StringLights(At((-36,-42),4.67f),At((-32,-34),4.67f));
-            StringLights(At((-32,-34),4.67f),At((-41,-31),4.67f),true);
+            StringLights(At((-58,-51),4.67f),At((-49,-46),4.67f));
+            StringLights(At((-38,-53),4.67f),At((-36,-38),4.67f));
+            StringLights(At((-49,-46),4.67f),At((-36,-38),4.67f),true);
+            StringLights(At((-36,-38),4.67f),At((-33,-32),4.67f));
+            StringLights(At((-33,-32),4.67f),At((-41,-31),4.67f),true);
             Tables(-59,-42,18,Red);
             Tables(-75,-29,30,Teal);
             Bench(-73,-42,132);

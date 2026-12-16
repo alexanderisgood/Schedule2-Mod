@@ -33,7 +33,8 @@ namespace Schedule2.Bellhaven
         public int Order => 25;
         internal static bool Ready { get; private set; }
 
-        internal static Vector3 At((float x, float z) site) => new(X + site.x, Y + Ground(site.x, site.z), Z + site.z);
+        internal static Vector3 At((float x, float z) site) =>
+            new(X + site.x, Y + Core.Bellhaven.StreetGrade.Shared.Height(site), Z + site.z);
         internal static void Warn(string context, Exception ex) => Logger.Warning(context + " • " + ex.GetBaseException().Message);
         internal static void Bind(NPC npc, Resident person) => _sites?.Bind(npc, person);
 
@@ -56,7 +57,7 @@ namespace Schedule2.Bellhaven
             try
             {
                 _root = new GameObject("Schedule 2 • Bellhaven");
-                _root.transform.position = At((0, 0));
+                _root.transform.position = new Vector3(X, Y, Z);
                 _streets = new StreetMesh(_root.transform);
                 _road = new ManorRoad();
                 _streets.Build(_road.Open(), QuayLaundry.Registered);
@@ -100,7 +101,7 @@ namespace Schedule2.Bellhaven
                         if (here && !player.IsDead && !player.IsInVehicle)
                         {
                             Point local = (pos.x-X, pos.z-Z);
-                            float floor = road ? RoadHeight(pos.x) : Y + Ground(local.x,local.z);
+                            float floor = road ? RoadHeight(pos.x) : Y + Core.Bellhaven.StreetGrade.Shared.Height(local);
                             bool buried = pos.y < floor - 1.2f;
                             if (!Ready || buried || (checkSpawn && !CanResume(local, QuayLaundry.Registered)))
                                 Recover(Ready && !road ? IslandFeet : MainlandFeet, !Ready || road);

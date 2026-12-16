@@ -22,6 +22,7 @@ namespace Schedule2.Inventory
         private readonly GameObject?[] _views = new GameObject?[Size];
         private readonly object?[] _last = new object?[Size];
         private readonly int[] _quantities = new int[Size];
+        private readonly float[] _balances = new float[Size];
         private readonly object _nativeArray;
         private readonly ConstructorInfo _makeSet;
         private readonly MethodInfo _loadItem;
@@ -35,6 +36,10 @@ namespace Schedule2.Inventory
         {
             _inventory = inventory;
             var slotType = GameBridge.GetGameType("ScheduleOne.ItemFramework.ItemSlot")!;
+            // Use the native player slot's CanSlotAcceptCash=false for manual
+            // drops, swaps and controller moves. These slots are never selected
+            // or registered in the actual hotbar.
+            var playerSlot = GameBridge.GetGameType("ScheduleOne.PlayerScripts.HotbarSlot")!;
             var itemSet = GameBridge.GetGameType("ScheduleOne.Persistence.Datas.ItemSet")!;
             _loadItem = AccessTools.Method(GameBridge.GetGameType("ScheduleOne.Persistence.ItemDeserializer"),
                 "LoadItem", new[] { typeof(string) }) ?? throw new MissingMethodException("LoadItem");
@@ -46,7 +51,7 @@ namespace Schedule2.Inventory
             {
                 for (int i = 0; i < Size; i++)
                 {
-                    var slot = _slots[i] = Activator.CreateInstance(slotType)!;
+                    var slot = _slots[i] = Activator.CreateInstance(playerSlot)!;
                     slots.SetValue(slot, i);
                     var view = _views[i] = Object.Instantiate(prefab.gameObject, hotbar[i].transform, false);
                     view.SetActive(false);
@@ -86,9 +91,17 @@ namespace Schedule2.Inventory
         {
             if (data.Length != Size) return false;
             var items = new object?[Size];
+            string[]? repaired = null;
             for (int i = 0; i < Size; i++)
             {
                 if (string.IsNullOrEmpty(data[i])) continue;
+                // Only a recorded zero is evidence of a ghost. A real bill
+                // remains available for withdrawal, even with the pack off.
+                if (IsEmptyBill(data[i]))
+                {
+                    (repaired ??= (string[])data.Clone())[i] = "";
+                    continue;
+                }
                 items[i] = _loadItem.Invoke(null, new object[] { data[i] });
                 // A missing definition may be a co-op product still loading. Never
                 // replace the saved row with a partially decoded version.
@@ -99,7 +112,16 @@ namespace Schedule2.Inventory
                     .Invoke(_slots[i], new object?[] { items[i], true });
             _restored = true;
             Inspect(false);
+            if (repaired != null) BackpackStorage.Update(repaired);
             return true;
+        }
+
+        private static bool IsEmptyBill(string raw)
+        {
+            var item = CoopLink.Read<JObject>(raw);
+            return item?["ID"] is { Type: JTokenType.String } id && CarryCapacity.IsCash(id.Value<string>()) &&
+                item["CashBalance"] is { Type: JTokenType.Integer or JTokenType.Float } amount &&
+                amount.Value<double>() == 0;
         }
 
         private void Inspect(bool save)
@@ -111,7 +133,12 @@ namespace Schedule2.Inventory
                 var item = GameBridge.GetMember(_slots[i], "ItemInstance");
                 int count = item == null ? 0 : GameBridge.GetMember(_slots[i], "Quantity") as int? ?? 0;
                 if (item != null) HasContents = true;
-                if (!Equals(_last[i], item) || count != _quantities[i]) changed = true;
+                // A partial withdrawal changes Balance without changing Quantity.
+                float balance = item != null && CarryCapacity.IsCash(GameBridge.GetMember(item, "ID") as string) &&
+                    DispatchNative.Cast(item, GameBridge.GetGameType("ScheduleOne.ItemFramework.CashInstance")) is { } cash
+                    ? GameBridge.GetMember(cash, "Balance") as float? ?? 0 : 0;
+                if (!Equals(_last[i], item) || count != _quantities[i] || balance != _balances[i]) changed = true;
+                _balances[i] = balance;
                 _last[i] = item;
                 _quantities[i] = count;
             }
@@ -192,6 +219,7 @@ namespace Schedule2.Inventory
                 GameBridge.GetMember(manager, "draggedSlot") != null ||
                 GameBridge.GetMember(ui, "assignedSlot") is not { } source ||
                 GameBridge.GetMember(source, "ItemInstance") is not { } item ||
+                !CarryCapacity.CanPack(item) ||
                 GameBridge.NativeSingleton("ScheduleOne.UI.StorageMenu") is not { } menu ||
                 GameBridge.GetMember(menu, "IsOpen") is not true) return;
 
@@ -202,7 +230,7 @@ namespace Schedule2.Inventory
                 .Select(view => GameBridge.GetMember(view, "assignedSlot")).OfType<object>().ToArray();
             var bar = DispatchNative.Members(_inventory, "hotbarSlots").Take(Size).ToArray();
             var targets = QuickMoveTargets.StorageRoute(source, storage, bar, _slots, _enabled);
-            if (targets == null || item.GetType().Name == "CashInstance" ||
+            if (targets == null ||
                 DispatchNative.Method(item, "GetCopy", 1) is not { } duplicate ||
                 DispatchNative.Method(source, "ChangeQuantity", 2) is not { } debit) return;
 
@@ -244,7 +272,7 @@ namespace Schedule2.Inventory
 
         internal bool Fits(object item, int quantity)
         {
-            if (!_enabled || quantity <= 0) return false;
+            if (!_enabled || quantity <= 0 || !CarryCapacity.CanPack(item)) return false;
             foreach (var slot in _slots)
                 if (Room(slot, item) >= quantity) return true;
             return false;
@@ -252,7 +280,8 @@ namespace Schedule2.Inventory
 
         internal bool Stow(object item)
         {
-            if (!_enabled || GameBridge.GetMember(item, "Quantity") is not int amount || amount < 1) return false;
+            if (!_enabled || !CarryCapacity.CanPack(item) ||
+                GameBridge.GetMember(item, "Quantity") is not int amount || amount < 1) return false;
             // If the ordinary bar can hold this pickup, the original method and
             // its equip animation always win.
             foreach (var slot in DispatchNative.Members(_inventory, "hotbarSlots"))

@@ -1,4 +1,5 @@
 using System;
+using Schedule2.Core.Performance;
 
 namespace Schedule2.Core.Inventory
 {
@@ -9,6 +10,14 @@ namespace Schedule2.Core.Inventory
         public const float SpeedFactor = .85f;
 
         public static float Movement(float normal, bool worn) => worn ? normal * SpeedFactor : normal;
+
+        public static bool IsCash(string? id) => string.Equals(id, "cash", StringComparison.OrdinalIgnoreCase);
+
+        // IL2CPP can expose CashInstance through an ItemInstance wrapper. Cash
+        // has a balance separate from Quantity, which GetCopy does not carry.
+        // Leave unknown items to the game's own drag and transfer logic too.
+        public static bool CanPack(object? item) => item != null && item.GetType().Name != "CashInstance" &&
+            NativeMetadata.Read(item, "ID") is string { Length: > 0 } id && !IsCash(id);
     }
 
     // Capture the original capacity once per inventory. Reloads may replace the

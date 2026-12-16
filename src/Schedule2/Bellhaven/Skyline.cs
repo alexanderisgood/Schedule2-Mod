@@ -91,7 +91,7 @@ namespace Schedule2.Bellhaven
             Tables(62,-48,68,Magenta);
             Tables(33,-52,5,Teal);
             Tables(29,-20,37,Red);
-            foreach(var p in new Point[]{(57,-29),(49,-34),(57,-44),(51,-47),(61,-53),(54,-55),(65,-65),(86,-25),(90,-44)})
+            foreach(var p in new Point[]{(57,-29),(49,-34),(57,-44),(51,-47),(61,-53),(54,-55),(65,-64),(85,-25),(88,-43)})
                 Lamp(p.x,p.z);
             StringLights(At((57,-29),4.68f),At((49,-34),4.68f),true);
             StringLights(At((49,-34),4.68f),At((57,-44),4.68f));
@@ -177,10 +177,10 @@ namespace Schedule2.Bellhaven
             Bench(-61,17,-128);
             Lamp(-64,52);
             Lamp(-48,50);
-            Lamp(-39,44);
+            Lamp(-37,42);
             Lamp(-42,50);
-            Lamp(-65,35);
-            StringLights(At((-39,44),4.68f),At((-42,50),4.68f),true);
+            Lamp(-69,38);
+            StringLights(At((-37,42),4.68f),At((-42,50),4.68f),true);
             StringLights(At((-64,52),4.68f),At((-48,50),4.68f));
             for(int j=0;j<4;j++)
             {
@@ -259,27 +259,90 @@ namespace Schedule2.Bellhaven
             Drum(0,15.86f,0,4.58f,.14f,2.22f,Tile,14);
             Box(0,12.41f,-4.09f,6.63f,2.36f,.29f,Ink);
             Label(0,12.41f,-4.27f,6.23f,1.88f,"UNION");
-            Frame();
-            foreach(var (x,z,a,c) in new[]{(41,70,1,Red),(50,69,6,Teal),(85,43,15,Blue),(89,42,15,Mustard),
-                (87,33,18,Red),(81,23,-28,Teal),(78,61,32,Red),(70,66,28,Delft),(15,11,18,Red)})
+            Container(81,23,-28,Teal,false);
+            Container(15,11,108,Red,false);
+            int[] freight = { Red, Blue, Delft, Mustard, Teal, Red };
+            for (int i=0; i<FreightStops.Length; i++)
             {
-                bool across=x<60 || z>55;
-                Frame(x,z,a+(across?90:0));
-                Box(0,1.54f,0,3.07f,3.07f,7.91f,c,true);
-                foreach(int s in Sides)
-                {
-                    for(int j=0;j<13;j++) Box(1.56f*s,1.5f,-3.6f+j*.6f,.082f,2.81f,.14f,Ink);
-                    Box(0,1.5f,3.99f*s,2.82f,2.75f,.08f,Tile);
-                    Box(0,1.5f,4.07f*s,.19f,2.83f,.09f,Steel);
-                }
-                Box(0,3.13f,0,3.13f,.14f,8.02f,Slate);
+                var (centre, forward) = FreightCar(i);
+                Container(centre.x,centre.z,Bearing(forward),freight[i],true);
             }
+            var track = Streets[12].Path;
+            Buffers(track[0],track[1]);
+            Buffers(track[^1],track[^2]);
             Frame();
             Tables(14,31,8,Gold);
             Tables(43,59,84,Red);
             StringLights(At((9,35),7),At((8,32),6));
             Bench(58,23,131);
             Bench(6,37,-81);
+        }
+
+        private void Buffers(Point end,Point next)
+        {
+            Frame(end.x,end.z,Bearing(next-end));
+            Box(0,.91f,.39f,2.43f,.31f,.32f,Red,true);
+            foreach(int side in Sides)
+            {
+                float x=side*.715f;
+                Beam(new Vector3(x,.08f,.05f),new Vector3(x,.91f,.39f),.17f,Ink);
+                Beam(new Vector3(x,.08f,1.32f),new Vector3(x,.91f,.39f),.17f,Ink);
+                Box(x,.91f,.6f,.44f,.26f,.22f,Steel);
+                Box(side*.27f,.91f,.557f,.18f,.27f,.027f,Chalk,roll:-19*side);
+            }
+        }
+
+        private void Container(float x,float z,float angle,int c,bool onTrack)
+        {
+            Frame(x,z,angle);
+            if (onTrack)
+            {
+                Box(0,.819f,0,3.17f,.233f,8.48f,Ink);
+                Solid("Freight car",new Vector3(0,2,0),new Vector3(3.17f,4,8.48f));
+                foreach(int s in Sides)
+                {
+                    Box(0,.553f,s*2.49f,1.34f,.47f,.84f,Slate);
+                    foreach(int side in Sides)
+                    {
+                        Box(side*1.59f,.826f,s*3.58f,.031f,.106f,.58f,Gold);
+                        WheelSet(side,s*2.49f);
+                    }
+                }
+                Frame(x,z,angle,.93f);
+            }
+            Box(0,1.54f,0,3.07f,3.07f,7.91f,c,!onTrack);
+            foreach(int s in Sides)
+            {
+                for(int j=0;j<13;j++) Box(1.56f*s,1.5f,-3.6f+j*.6f,.082f,2.81f,.14f,Ink);
+                Box(0,1.5f,3.99f*s,2.82f,2.75f,.08f,Tile);
+                Box(0,1.5f,4.07f*s,.19f,2.83f,.09f,Steel);
+                foreach (int door in Sides)
+                {
+                    Box(door*.98f,1.5f,4.055f*s,.065f,2.74f,.09f,Steel);
+                    Box(door*.74f,1.06f,4.1f*s,.57f,.086f,.068f,Ink);
+                }
+                Box(.53f*s,2.28f,4.048f*s,.49f,.49f,.057f,Gold,roll:45);
+                Box(.53f*s,2.28f,4.077f*s,.28f,.28f,.032f,Ink,roll:45);
+                Box(s*1.607f,2.34f,-2.37f,.039f,.61f,1.39f,Chalk);
+                for(int i=0;i<3;i++) Box(s*1.636f,2.34f,-2.72f+i*.36f,.021f,.39f,.22f,c,pitch:22);
+            }
+            Box(0,3.13f,0,3.13f,.14f,8.02f,Slate);
+        }
+
+        private void WheelSet(int side,float z)
+        {
+            Vector3 hub = WorldPoint(.86f*side,.425f,z), axis = _basis*Vector3.right*(side*.28f);
+            Vector3 prev = Vector3.up*.33f;
+            for(int j=1;j<=8;j++)
+            {
+                float a = side*j*Mathf.PI/4;
+                Vector3 next = _basis * new Vector3(0,Mathf.Cos(a)*.33f,Mathf.Sin(a)*.33f);
+                Face(Slate,hub,hub+prev,hub+next);
+                Face(Ink,hub-axis,hub+next-axis,hub+prev-axis);
+                Face(Ink,hub+prev,hub+prev-axis,hub+next-axis,hub+next);
+                prev=next;
+            }
+            Box(side*.879f,.425f,z,.091f,.214f,.214f,Steel,pitch:45);
         }
     }
 }

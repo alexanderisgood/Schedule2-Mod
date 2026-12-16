@@ -165,11 +165,12 @@ namespace Schedule2.Inventory
             return !handled;
         }
 
-        private static void QuickMoveResult<T>(ref T __result) where T : class
+        private static void QuickMoveResult<T>(object __0, ref T __result) where T : class
         {
-            if (__result == null || !_worn) return;
+            if (__0 == null || __result == null || !_worn) return;
             try
             {
+                if (!CarryCapacity.CanPack(GameBridge.GetMember(__0, "ItemInstance"))) return;
                 if (_row?.ExpandTargets(__result) is T expanded) __result = expanded;
             }
             catch (Exception e) { Warn(e); }

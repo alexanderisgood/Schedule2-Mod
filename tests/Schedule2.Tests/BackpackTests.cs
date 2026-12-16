@@ -5,6 +5,22 @@ namespace Schedule2.Tests;
 
 public sealed class BackpackTests
 {
+    private sealed record ItemInstance(string? ID);
+    private sealed record CashInstance(string ID);
+
+    [Fact]
+    public void OnlyOrdinaryItemsUseQuantityBasedBackpackTransfers()
+    {
+        Assert.False(CarryCapacity.CanPack(new ItemInstance("cash")));
+        Assert.False(CarryCapacity.CanPack(new ItemInstance("CASH")));
+        Assert.False(CarryCapacity.CanPack(new CashInstance("other_money")));
+        Assert.False(CarryCapacity.CanPack(new ItemInstance(null)));
+        Assert.False(CarryCapacity.CanPack(new object()));
+        Assert.False(CarryCapacity.CanPack(null));
+        Assert.True(CarryCapacity.CanPack(new ItemInstance("cashregister")));
+        Assert.True(CarryCapacity.CanPack(new ItemInstance("soil")));
+    }
+
     [Theory]
     [InlineData(5, 0, 5, 10)]
     [InlineData(0, 5, 5, 10)]

@@ -20,14 +20,16 @@ namespace Schedule2.Core.Bellhaven
             public readonly int Layer, Index;
             public readonly Point[] Ring;
             public readonly T Paint;
+            public readonly bool CutOnly;
             public readonly float Left, Right, South, North;
 
-            public Patch(T paint, int layer, int index, Point[] ring)
+            public Patch(T paint, int layer, int index, Point[] ring, bool cutOnly)
             {
                 Paint = paint;
                 Layer = layer;
                 Index = index;
                 Ring = ring;
+                CutOnly = cutOnly;
                 Left = Right = ring[0].x;
                 North = South = ring[0].z;
                 for (int i = 1; i < ring.Length; i++)
@@ -45,7 +47,13 @@ namespace Schedule2.Core.Bellhaven
         private static float Side(Point a, Point b, Point p) =>
             (b.x-a.x)*(p.z-a.z) - (b.z-a.z)*(p.x-a.x);
 
-        public void Add(T paint, int layer, params Point[] ring)
+        public void Add(T paint, int layer, params Point[] ring) => Add(paint,layer,ring,false);
+
+        // Cut the footprint of a group of adjacent patches from lower layers
+        // in one operation. No extra ground is drawn below the final surface.
+        public void Mask(int layer, params Point[] ring) => Add(default!,layer,ring,true);
+
+        private void Add(T paint, int layer, Point[] ring, bool cutOnly)
         {
             if (ring.Length < 3) return;
             float area = 0;
@@ -56,7 +64,7 @@ namespace Schedule2.Core.Bellhaven
                 ring = (Point[])ring.Clone();
                 Array.Reverse(ring);
             }
-            _patches.Add(new Patch(paint, layer, _patches.Count, ring));
+            _patches.Add(new Patch(paint, layer, _patches.Count, ring, cutOnly));
         }
 
         private List<Point> Rent() => _pool.Count == 0 ? new List<Point>(8) : _pool.Pop();
@@ -76,7 +84,7 @@ namespace Schedule2.Core.Bellhaven
                 Point next = a[i];
                 var edge = next - last;
                 float span = Math.Max(Math.Abs(edge.x), Math.Abs(edge.z));
-                if (span < Epsilon) continue;
+                if (span < .0001f) continue;
                 int j = 0;
                 while (j < b.Count && Side(last, next, b[j]) <= Epsilon * span) j++;
                 if (j == b.Count) return true;
@@ -85,10 +93,35 @@ namespace Schedule2.Core.Bellhaven
             return false;
         }
 
+        private static bool Coincident(Point a,Point b) =>
+            Math.Abs(a.x-b.x)<.00002f && Math.Abs(a.z-b.z)<.00002f;
+
+        private static void Push(List<Point> ring,Point p)
+        {
+            if (ring.Count==0 || !Coincident(p,ring[ring.Count-1])) ring.Add(p);
+        }
+
         // Consume one polygon and return just the convex pieces outside the
         // cutter. Only the interior needs to pass through the following edges.
-        private void Subtract(List<Point> ring, Point[] cutter, List<List<Point>> result)
+        private void Subtract(List<Point> ring, Patch patch, List<List<Point>> result)
         {
+            // Once a long shore triangle is split, most pieces miss the
+            // remaining local detail. Test their bounds before clipping.
+            int mask = 15;
+            foreach (Point p in ring)
+            {
+                if (p.x > patch.Left) mask &= ~1;
+                if (p.x < patch.Right) mask &= ~2;
+                if (p.z > patch.South) mask &= ~4;
+                if (p.z < patch.North) mask &= ~8;
+                if (mask == 0) break;
+            }
+            if (mask != 0)
+            {
+                result.Add(ring);
+                return;
+            }
+            var cutter = patch.Ring;
             if (Separate(cutter, ring) || Separate(ring, cutter))
             {
                 result.Add(ring);
@@ -111,14 +144,16 @@ namespace Schedule2.Core.Bellhaven
                     if ((before > 0 && after < 0) || (before < 0 && after > 0))
                     {
                         Point hit = prev + (p-prev) * (before/(before-after));
-                        inside.Add(hit);
-                        outside.Add(hit);
+                        Push(inside,hit);
+                        Push(outside,hit);
                     }
-                    if (after >= 0) inside.Add(p);
-                    if (after <= 0) outside.Add(p);
+                    if (after >= 0) Push(inside,p);
+                    if (after <= 0) Push(outside,p);
                     prev = p;
                     before = after;
                 }
+                if (inside.Count>2 && Coincident(inside[0],inside[^1])) inside.RemoveAt(inside.Count-1);
+                if (outside.Count>2 && Coincident(outside[0],outside[^1])) outside.RemoveAt(outside.Count-1);
                 if (outside.Count > 2) result.Add(outside);
                 else GiveBack(outside);
                 GiveBack(ring);
@@ -154,6 +189,7 @@ namespace Schedule2.Core.Bellhaven
                     }
                     bin.Add(i);
                 }
+                if (p.CutOnly) continue;
                 // Broad beds and paving first, then the finer markings.
                 candidates.Sort();
                 var initial = Rent();
@@ -161,7 +197,7 @@ namespace Schedule2.Core.Bellhaven
                 parts.Add(initial);
                 foreach (var j in candidates)
                 {
-                    foreach (var part in parts) Subtract(part, _patches[j].Ring, next);
+                        foreach (var part in parts) Subtract(part, _patches[j], next);
                     parts.Clear();
                     (parts, next) = (next, parts);
                     if (parts.Count == 0) break;
@@ -169,8 +205,15 @@ namespace Schedule2.Core.Bellhaven
                 foreach (var part in parts)
                 {
                     for (int j = 2; j < part.Count; j++)
-                        if (Side(part[0], part[j-1], part[j]) > Epsilon)
+                    {
+                        // A nearly collinear remnant can become a vertical
+                        // spike after its ends are projected onto a kerb.
+                        var u=part[j-1]-part[0];
+                        var v=part[j]-part[0];
+                        float span=Math.Max(Math.Max(Math.Abs(u.x),Math.Abs(u.z)),Math.Max(Math.Abs(v.x),Math.Abs(v.z)));
+                        if (Side(part[0], part[j-1], part[j]) > Epsilon * Math.Max(1,span*2))
                             emit(p.Paint, part[0], part[j-1], part[j]);
+                    }
                     GiveBack(part);
                 }
                 parts.Clear();

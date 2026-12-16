@@ -4,6 +4,8 @@ Follow the **public road below Hyland Manor** east. Look for the two yellow arro
 
 ## A walk around the channel
 
+On the phone map, look for the clock at the centre of town. Eight landmark icons mark the sights, and each district’s name and contact progress sit just off the coast. The three bridges across the channel have different colours to help you find your crossing.
+
 The bridge opens onto **Netter’s Quay**. Follow the avenue towards the clock fountain. Turn right before the clock and follow the striped stalls to the fish auction and the moored boats.
 
 * **Neon Mile** follows the bend east of the clock. Look for the Lyric marquee, the giant record on Vinyl Works and the Ferris wheel at the end of the promenade.
@@ -46,3 +48,5 @@ Use the same mod build and matching dependencies on the host and each client. Pl
 Bellhaven keeps its resident IDs and contract locations from v0.1.160. The road replaced the tram in v0.1.161. You can resume on the bridge or inside the tunnel. If an older save puts you in the channel or inside a relocated house, the mod tries to move you to clear ground by the market.
 
 Starting with v0.1.162, the road, pavements, tunnel, cliffs and masonry use materials from the loaded Hyland Point map. If a material is unavailable, that surface uses Bellhaven’s own colours.
+
+In v0.1.163 the streets sit below the pavements. The four striped crossings rise to meet the kerbs, and the approaches to the bridges stay level. Look for the direction signs on lampposts and the parked freight cars along the outer edge of Foundry Ward. The siding is scenery. The road through Manor Tunnel still connects directly to Hyland Point.

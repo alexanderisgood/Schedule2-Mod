@@ -52,6 +52,8 @@ namespace Schedule2.Bellhaven
             Flush("Railhead and shipyard");
             Gardens(laundry);
             Frame();
+            StreetFurniture();
+            Frame();
             Flush("Verge planting");
             FinishPaving();
             FishMarket();

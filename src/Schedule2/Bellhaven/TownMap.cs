@@ -12,17 +12,29 @@ namespace Schedule2.Bellhaven
     // game's POIs, including static icons positioned before our first refresh.
     internal sealed class TownMap : IDisposable
     {
-        private static readonly Color Sea = new Color32(33, 60, 69, 255);
-        private static readonly Color32[] Palette =
+        private static Color32 Rgb(int rgb) => new((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
+        private static Color32 Pigment(Ink ink) => ink switch
         {
-            Sea, new Color32(75,144,147,255), new Color32(163,91,126,255),
-            new Color32(121,151,89,255), new Color32(181,109,79,255),
-            new Color32(252,238,192,255), new Color32(223,207,171,255),
-            new Color32(240,183,106,255), new Color32(63,69,74,255),
-            new Color32(41,65,74,255), new Color32(249,156,69,255), new Color32(255,227,75,255),
-            Color.clear, new Color32(78,111,84,255), new Color32(116,130,105,255)
+            Ink.Water => Rgb(0x19394E), Ink.Sound => Rgb(0x204C60), Ink.Shoal => Rgb(0x2E6878),
+            Ink.Foam => Rgb(0x7BBDC1), Ink.Ripple => Rgb(0x245066), Ink.Seawall => Rgb(0x18303C),
+            Ink.Quay => Rgb(0x54AEA6), Ink.Mile => Rgb(0xBF7398),
+            Ink.Orchard => Rgb(0x99BA6C), Ink.Works => Rgb(0xDA8C65),
+            Ink.Hill => Rgb(0x487761), Ink.Upland => Rgb(0x3F6A58), Ink.Forest => Rgb(0x35584E),
+            Ink.Ridge => Rgb(0x89947F), Ink.Rock => Rgb(0x606F67),
+            Ink.Garden => Rgb(0xACCA76), Ink.Tree => Rgb(0x4D875D),
+            Ink.Leaf => Rgb(0x7BA65C), Ink.Blossom => Rgb(0xFFC1CC),
+            Ink.Avenue => Rgb(0xFFF2CD), Ink.Lane => Rgb(0xDCDAC1), Ink.Trail => Rgb(0xF6BC65),
+            Ink.Kerb => Rgb(0x445258), Ink.Paving => Rgb(0xC59474), Ink.Rail => Rgb(0x303844),
+            Ink.Timber => Rgb(0xB97C50), Ink.Iron => Rgb(0xF25C4D), Ink.Shadow => Rgb(0x334A52),
+            Ink.Eave => Rgb(0xB5C4BD), Ink.Roof => Rgb(0x384754),
+            Ink.Badge => Rgb(0x142C3D), Ink.Porcelain => Rgb(0xFFFCED),
+            Ink.Landmark => Rgb(0xFFB94E), Ink.Market => Rgb(0xFFE172),
+            Ink.Clear => Color.clear,
+            _ => throw new ArgumentOutOfRangeException(nameof(ink))
         };
-        private readonly Text[] _labels = new Text[Wards.Length];
+
+        private static readonly Color32[] Palette = Enum.GetValues(typeof(Ink)).Cast<Ink>().Select(Pigment).ToArray();
+        private readonly Text[] _progress = new Text[Wards.Length];
         private Texture2D? _atlas;
         private readonly int[] _last = new int[Wards.Length];
         private RectTransform? _sheet, _content, _background;
@@ -54,21 +66,12 @@ namespace Schedule2.Bellhaven
             item.anchoredPosition = new Vector2(x, z);
         }
 
-        private RectTransform Shape(string name, Color color, float x, float z, float width, float depth)
+        private Text Caption(string text, int size, float x, float z, float width, float depth, bool bold = true)
         {
-            var rect = ClinicUI.Panel(name, _sheet!, color);
-            Place(rect, x*Scale, z*Scale, width*Scale, depth*Scale);
-            return rect;
-        }
-
-        private Text Caption(string text, int size, float x, float z, float width, float depth)
-        {
-            Shape(text, new Color32(21, 37, 46, 230), x, z, width, depth);
-            var label = ClinicUI.Label("Label", _sheet!, text, size, Color.white, TextAnchor.MiddleCenter);
-            label.resizeTextForBestFit = true;
-            label.resizeTextMinSize = 8;
-            label.resizeTextMaxSize = size;
-            Place(label.rectTransform, x*Scale, z*Scale, width*Scale-4, depth*Scale-2);
+            var label = ClinicUI.Label("Label", _sheet!, text, size, Pigment(Ink.Porcelain), TextAnchor.MiddleCenter);
+            if (bold) label.fontStyle = FontStyle.Bold;
+            ClinicUI.Fit(label, size*3/4);
+            Place(label.rectTransform, x*Scale, z*Scale, width*Scale, depth*Scale);
             return label;
         }
 
@@ -90,20 +93,21 @@ namespace Schedule2.Bellhaven
                 m.GetParameters().Length==2 && m.GetParameters()[1].ParameterType==typeof(int));
             upload.Invoke(_atlas, new[] { GameBridge.UnityArray(upload.GetParameters()[0].ParameterType,pixels), (object)0 });
             _atlas.Apply(false,true);
-            var paper=new GameObject("Channel and streets").AddComponent<RectTransform>();
+            var paper=new GameObject("Channel and streets") { layer = _sheet.gameObject.layer }.AddComponent<RectTransform>();
             paper.SetParent(_sheet,false);
             const float width=CoastWidth*Scale/PixelsPerMetre, height=CoastHeight*Scale/PixelsPerMetre;
             Place(paper,(CoastLeft-X)*Scale+width/2,(CoastBottom-Z)*Scale+height/2,width,height);
             var atlas=paper.gameObject.AddComponent<RawImage>();
             atlas.texture=_atlas;
             atlas.raycastTarget=true;
-            Caption("B E L L H A V E N", 32, 0, 95, 78, 11);
-            Caption("MANOR TUNNEL", 17, -166, -26, 42, 7);
-            Point[] labels={(-55,-36),(44,-45),(-52,46),(46,43)};
-            for(int i=0;i<labels.Length;i++)
+            Caption("B E L L H A V E N", 36, 0, TownLabelZ, 80, 11);
+            Caption("MANOR TUNNEL", 18, TunnelLabel.x, TunnelLabel.z, 39, 6);
+            for (int i = 0; i < WardLabels.Length; i++)
             {
-                _last[i]=int.MinValue;
-                _labels[i]=Caption(Wards[i].Name,19,labels[i].x,labels[i].z,49,12);
+                var p = WardLabels[i];
+                _last[i] = int.MinValue;
+                Caption(Wards[i].Name.ToUpperInvariant(), 24, p.x, p.z+2.65f, WardLabelWidth, 7);
+                _progress[i] = Caption("", 19, p.x, p.z-3, WardLabelWidth, 6, false);
             }
             Expand(container,background,true);
         }
@@ -129,11 +133,10 @@ namespace Schedule2.Bellhaven
                 int state = sites.Known[i] > 0 ? sites.Known[i] : !sites.Open[i] ? -2 : -1;
                 if (_last[i] == state) continue;
                 _last[i] = state;
-                _labels[i].color = state > 0 ? Color.white : new Color32(228,205,163,255);
-                string note = state > 0 ? state + " / " + CustomersPerWard + " contacts" :
+                _progress[i].color = state > 0 ? Rgb(0xA9E8DE) : Rgb(0xFFD89A);
+                _progress[i].text = state > 0 ? state + " / " + CustomersPerWard + " contacts" :
                     state == -2 ? "Unlock " + Regions[i] :
                     i == 0 ? "Meet " + People[0].First : "Meet " + Introductions + " in " + Wards[i-1].Name;
-                _labels[i].text = Wards[i].Name.ToUpperInvariant() + "\n" + note;
             }
         }
 

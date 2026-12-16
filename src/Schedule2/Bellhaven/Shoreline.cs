@@ -19,8 +19,9 @@ namespace Schedule2.Bellhaven
         };
 
         private PavingPlan<Surface>? _paving;
+        private PavingMesh<Surface>? _floor;
 
-        // Each asphalt triangle retains its original UV transform through
+        // Each textured triangle retains its original UV transform through
         // clipping at junctions, painted details and changes in gradient.
         private readonly struct Surface
         {
@@ -32,8 +33,8 @@ namespace Schedule2.Bellhaven
             public Surface(int color, Finish material = Finish.Paint) : this() =>
                 (Color, Material) = (color, material);
 
-            public Surface(Point a, Point b, Point c, Vector2 ta, Vector2 tb, Vector2 tc)
-                : this(Road, Finish.Asphalt)
+            public Surface(Point a, Point b, Point c, Vector2 ta, Vector2 tb, Vector2 tc,
+                int color = Road, Finish material = Finish.Asphalt) : this(color, material)
             {
                 _origin = a;
                 float inv = 1 / Cross(a,b,c);
@@ -72,16 +73,24 @@ namespace Schedule2.Bellhaven
                 }
             }
             if(signed>0) (b,c)=(c,b);
-            if (surface.Material == Finish.Asphalt && Available(Finish.Asphalt))
-                Append(_batches[(int)Finish.Asphalt],At(a),At(b),At(c),null,
-                    surface.Map(a),surface.Map(b),surface.Map(c),default);
-            else Face(surface.Color,At(a),At(b),At(c),finish:surface.Material);
+            _floor!.Add(surface,a,b,c,followProfile:surface.Color==Stone && surface.Material==Finish.Concrete);
+        }
+
+        private void Pave(Surface surface,PavingMesh<Surface>.Corner a,PavingMesh<Surface>.Corner b,
+            PavingMesh<Surface>.Corner c)
+        {
+            Vector3 Position(PavingMesh<Surface>.Corner p) => new(p.At.x,p.Height,p.At.z);
+            var va=Position(a); var vb=Position(b); var vc=Position(c);
+            if ((surface.Material == Finish.Asphalt || surface.Material == Finish.Pavement) && Available(surface.Material))
+                Append(_batches[(int)surface.Material],va,vb,vc,null,
+                    surface.Map(a.At),surface.Map(b.At),surface.Map(c.At),default);
+            else Face(surface.Color,va,vb,vc,finish:surface.Material);
         }
 
         private void Land(Point[] ring,bool north)
         {
-            // Ear clipping for the concave shoreline. Only this top surface
-            // gets a mesh collider, so the coloured details cannot snag feet.
+            // Ear clip the concave shoreline before cutting out the streets.
+            // The finished surface supplies collision, including the kerbs.
             var loop=new List<Point>(ring);
             if(!north) loop.Reverse();
             while(loop.Count>=3)
@@ -99,14 +108,12 @@ namespace Schedule2.Bellhaven
                     }
                     if(!clear) continue;
                     var baseLayer = new Surface(north ? Mortar : Paving, Finish.Concrete);
-                    GroundTri(new Surface(baseLayer.Color),a,b,c);
                     _paving!.Add(baseLayer,0,a,b,c);
                     loop.RemoveAt(i);
                     break;
                 }
                 if(loop.Count==size) throw new InvalidOperationException("Invalid Bellhaven coastline");
             }
-            Flush(north ? "North bank" : "Old harbour",false,true,collisionOnly:true);
         }
 
         private void Patch(int color, int layer, params Point[] ring) =>
@@ -212,7 +219,6 @@ namespace Schedule2.Bellhaven
             float middle=(start+end)/2, span=end-start;
             bool wood=x< -15, mill=x>0;
             int paint=mill?Red:wood?Wood:Teal;
-            Solid("Bridge deck",new Vector3(x,-.47f,middle),new Vector3(width,.94f,span));
             Box(x,-.5f,middle,width,.92f,span,wood?Oak:Stone);
             Patch(wood ? Wood : Stone,1,(x-width/2,start),(x+width/2,start),(x+width/2,end),(x-width/2,end));
             if(wood)
@@ -259,12 +265,11 @@ namespace Schedule2.Bellhaven
         {
             var p=road.Path;
             float half=road.Width*.5f;
-            Point Side(int i) => (p[Math.Min(i+1,p.Length-1)]-p[Math.Max(0,i-1)]).Unit.Right;
             float length=0;
             for(int i=1;i<p.Length;i++)
             {
                 var a=p[i-1]; var b=p[i];
-                Point u=Side(i-1),v=Side(i);
+                Point u=StreetGrade.Side(road,i-1),v=StreetGrade.Side(road,i);
                 float span=(b-a).Length;
                 void Strip(float inner,float outer,int color,int layer)
                 {
@@ -288,13 +293,22 @@ namespace Schedule2.Bellhaven
                 if(road.Kind==Way.Rail)
                 {
                     Strip(-half,half,Pebble,28);
-                    Strip(-.78f,-.65f,Ink,53);
-                    Strip(.65f,.78f,Ink,53);
+                    // A continuous steel head sits on top of each row of ties.
+                    var rise=Vector3.up*.061f;
+                    foreach (int side in Sides)
+                    {
+                        float x=side*.715f;
+                        Vector3 l=At(a+u*(x-.055f),.038f), r=At(a+u*(x+.055f),.038f);
+                        Vector3 q=At(b+v*(x-.055f),.038f), t=At(b+v*(x+.055f),.038f);
+                        Face(Ink,l,q,q+rise,l+rise);
+                        Face(Ink,t,r,r+rise,t+rise);
+                        Face(Steel,l+rise,q+rise,t+rise,r+rise);
+                    }
                     int count=Mathf.CeilToInt(span);
                     for(int j=0;j<count;j++)
                     {
                         var pt=a+(b-a)*(j/(float)count);
-                        Box(pt.x,.045f,pt.z,2.13f,.025f,.19f,Wood,yaw:Bearing(b-a));
+                        Box(pt.x,.023f,pt.z,2.13f,.046f,.19f,Wood,yaw:Bearing(b-a),bottom:false);
                     }
                 }
                 else if(road.Kind==Way.Trail)
@@ -305,9 +319,39 @@ namespace Schedule2.Bellhaven
                 else
                 {
                     bool ave=road.Kind==Way.Avenue;
-                    Strip(-half-1.25f,half+1.25f,Stone,13);
-                    Strip(-half-.21f,half+.21f,Chalk,24);
-                    Strip(-half,half,ave ? Road:Pebble,ave ? 45 : 35);
+                    // Each slab has its own square from Hyland's sidewalk atlas.
+                    // Inlay the expansion joints into the darker bed underneath.
+                    float walk = ave ? 1.72f : 1.44f;
+                    float Apron(int j) => road==Streets[0] ? Mathf.Lerp(1.25f,walk,j/5f) : walk;
+                    // Cut the entire reservation out of the underlying bank
+                    // once, before intersecting individual slabs and gutters.
+                    var left=u*(half+Apron(i-1));
+                    var right=v*(half+Apron(i));
+                    _paving!.Mask(12,a-left,b-right,b+right);
+                    _paving.Mask(12,a-left,b+right,a+left);
+                    foreach (int side in Sides)
+                    {
+                        float inner = (half+.235f)*side;
+                        Point l=a+u*inner, r=a+u*((half+Apron(i-1))*side);
+                        Point q=b+v*inner, t=b+v*((half+Apron(i))*side);
+                        float joint=Math.Min(.035f,.024f/span);
+                        var f=l+(q-l)*joint;
+                        var g=r+(t-r)*joint;
+                        int tint=ave ? Paving : Mortar;
+                        float x=(i+side)%3==0 ? .0054f : .3388f;
+                        float y=i%2==0 ? .3515f : .6721f;
+                        const float tile=.3098f;
+                        var tl=new Vector2(x,y); var tr=new Vector2(x,y+tile);
+                        var tq=new Vector2(x+tile,y); var tt=new Vector2(x+tile,y+tile);
+                        _paving!.Add(new Surface(Pebble),20,l,f,g,r);
+                        _paving.Add(new Surface(f,q,t,tl,tq,tt,tint,Finish.Pavement),20,f,q,t);
+                        _paving.Add(new Surface(f,t,g,tl,tt,tr,tint,Finish.Pavement),20,f,t,g);
+                        float toe=half*side, lip=(half+StreetGrade.Bevel)*side;
+                        Strip(lip,inner, i%4==0 ? Canvas : Chalk,24);
+                        Strip(toe,lip, Stone,31);
+                        Strip(toe,(half-.13f)*side, Slate,33);
+                    }
+                    Strip(-half+.13f,half-.13f,ave ? Road:Pebble,ave ? 45 : 35);
                     if(ave && !Available(Finish.Asphalt) && length%5<span && Math.Abs(a.z)>4 && (a-ClockSquare).Length>10)
                     {
                         var mid=(a+b)*.5f;
@@ -338,7 +382,29 @@ namespace Schedule2.Bellhaven
                 float x=side*(road.Width/2-.25f);
                 Inlay(x,-1.53f,.31f,.7f,Slate,60);
                 for(int s=-2;s<=2;s++) Inlay(x,-1.53f+s*.114f,.21f,.058f,Ink,61);
-                Inlay(side*(road.Width/2+.39f),0,.41f,1.66f,Mustard,60);
+                float landing=side*(road.Width/2+.39f);
+                Inlay(landing,0,.41f,1.66f,Mustard,60);
+                for(int j=-4;j<=4;j++) Inlay(landing,j*.18f,.305f,.057f,Gold,61);
+            }
+        }
+
+        // The four street-facing roller doors have space for a loading
+        // apron. Lay the paint below the footpath so it stops at the walk.
+        private void LoadingApron(int address, float depth)
+        {
+            var lot = Addresses[address];
+            int side = People[address].Slot%2==0 ? 1 : -1;
+            float half=lot.Depth*.315f;
+            Point AtDoor(float away,float across) =>
+                lot.Position(side*(lot.Width*.5f+away),-lot.Depth*.48f+across);
+            void Mark(int color,int layer,float x,float y,float w,float d) =>
+                Patch(color,layer,AtDoor(x,y),AtDoor(x+w,y),AtDoor(x+w,y+d),AtDoor(x,y+d));
+            Mark(Pebble,15,0,-half-.34f,depth,2*half+.68f);
+            foreach(int edge in Sides)
+            {
+                float y=edge*half;
+                Mark(Gold,16,.29f,y-.05f,depth-.54f,.10f);
+                Mark(Gold,16,.29f,y-edge*.05f,.10f,-edge*.47f);
             }
         }
 
@@ -389,11 +455,12 @@ namespace Schedule2.Bellhaven
             Oval((-30,24),11,9,Grass,7);
             Oval((71,-38),16,18,Clay,6);
             Oval((32,36),21,18,Stone,6);
+            LoadingApron(33,4f);
+            LoadingApron(35,6.8f);
+            LoadingApron(38,7.8f);
+            LoadingApron(43,6.2f);
             foreach(var road in Streets) Ribbon(road);
-            Crossing(Streets[0], 6);  // Lighthouse approach
-            Crossing(Streets[1], 18); // Neon Mile
-            Crossing(Streets[7], 26); // Cider terraces
-            Crossing(Streets[9], 36); // Foundry
+            foreach (var (road, station) in Crosswalks) Crossing(Streets[road], station);
             Oval(ClockSquare,12,11,Stone,63,32);
             Oval(ClockSquare,10.9f,9.9f,Chalk,66,32);
             Oval(ClockSquare,10.6f,9.6f,Khaki,68,32);
@@ -404,9 +471,12 @@ namespace Schedule2.Bellhaven
 
         private void FinishPaving()
         {
+            _floor=new PavingMesh<Surface>(StreetGrade.Shared.Height);
             _paving!.Draw((surface,a,b,c) => GroundTri(surface,a,b,c));
             _paving=null;
-            Flush("Promenades, orchard paths and old rails",false);
+            _floor.Draw(Pave);
+            _floor=null;
+            Flush("Promenades, orchard paths and old rails",false,true);
         }
     }
 }
